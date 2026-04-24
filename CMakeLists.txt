@@ -23,6 +23,7 @@ add_subdirectory(SVSegmentation)
 add_subdirectory(SVSolver)
 add_subdirectory(SVMeshing)
 add_subdirectory(SVModeling)
+add_subdirectory(SVHome)
 ## NEXT_MODULE
 
 #-----------------------------------------------------------------------------
