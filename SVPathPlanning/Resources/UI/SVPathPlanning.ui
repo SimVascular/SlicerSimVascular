@@ -6,8 +6,8 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>539</width>
-    <height>448</height>
+    <width>452</width>
+    <height>469</height>
    </rect>
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
@@ -16,30 +16,44 @@
      <property name="text">
       <string>Inputs</string>
      </property>
-     <layout class="QFormLayout" name="formLayout_2">
-      <item row="0" column="0">
-       <widget class="QLabel" name="label">
+     <layout class="QGridLayout" name="gridLayout">
+      <item row="1" column="2">
+       <widget class="ctkPushButton" name="changeTypePushButton">
         <property name="text">
-         <string>Current Path: </string>
+         <string>New Path</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="0">
+       <widget class="QLabel" name="pathPointNumberLabel">
+        <property name="text">
+         <string>Path Point Number:</string>
         </property>
        </widget>
       </item>
       <item row="1" column="0">
-       <widget class="QLabel" name="label_3">
+       <widget class="QLabel" name="currentPathLabel">
         <property name="text">
-         <string>Path point number: </string>
+         <string>Current Path:</string>
         </property>
        </widget>
       </item>
-      <item row="0" column="1">
-       <widget class="QLabel" name="label_6">
+      <item row="2" column="2">
+       <widget class="ctkPushButton" name="newPathPushButton">
+        <property name="text">
+         <string>Change Type</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="QLabel" name="currentPathLabelName">
         <property name="text">
          <string>TBD</string>
         </property>
        </widget>
       </item>
-      <item row="1" column="1">
-       <widget class="QLabel" name="label_7">
+      <item row="2" column="1">
+       <widget class="QLabel" name="pathPointNumberLabelName">
         <property name="text">
          <string>TBD</string>
         </property>
@@ -49,16 +63,47 @@
     </widget>
    </item>
    <item>
-    <widget class="ctkCollapsibleButton" name="ControlPointsCollapsibleButton">
+    <widget class="ctkCollapsibleButton" name="controlPointListButton">
      <property name="text">
-      <string>Control point list</string>
+      <string>Control Point List</string>
      </property>
-     <layout class="QFormLayout" name="formLayout_4">
-      <item row="1" column="0">
-       <widget class="qSlicerSimpleMarkupsWidget" name="SimpleMarkupsWidget"/>
+     <property name="contentsFrameShape">
+      <enum>QFrame::StyledPanel</enum>
+     </property>
+     <layout class="QGridLayout" name="gridLayout_2">
+      <item row="8" column="1">
+       <widget class="ctkPushButton" name="addManuallyPushButton">
+        <property name="text">
+         <string>Add Manually</string>
+        </property>
+       </widget>
+      </item>
+      <item row="5" column="0">
+       <widget class="qSlicerSimpleMarkupsWidget" name="pathBrowserSimpleMarkupsWidget"/>
+      </item>
+      <item row="10" column="1">
+       <widget class="ctkPushButton" name="deletePushButton">
+        <property name="text">
+         <string>Delete</string>
+        </property>
+       </widget>
+      </item>
+      <item row="7" column="1">
+       <widget class="ctkPushButton" name="addPushButton">
+        <property name="text">
+         <string>Add</string>
+        </property>
+       </widget>
+      </item>
+      <item row="12" column="1">
+       <widget class="ctkPushButton" name="smoothPushButton">
+        <property name="text">
+         <string>Smooth</string>
+        </property>
+       </widget>
       </item>
       <item row="1" column="1">
-       <widget class="ctkComboBox" name="AddingModeComboBox">
+       <widget class="ctkComboBox" name="addModeComboBox">
         <item>
          <property name="text">
           <string>Smart</string>
@@ -66,7 +111,7 @@
         </item>
         <item>
          <property name="text">
-          <string>Beginning </string>
+          <string>Beginning</string>
          </property>
         </item>
         <item>
@@ -87,37 +132,16 @@
        </widget>
       </item>
       <item row="0" column="1">
-       <widget class="QLabel" name="label_2">
+       <widget class="QLabel" name="addModeLabel">
         <property name="text">
-         <string>Adding Mode</string>
+         <string>Adding Mode:</string>
         </property>
        </widget>
       </item>
-      <item row="2" column="1">
-       <widget class="ctkPushButton" name="AddPushButton">
+      <item row="9" column="1">
+       <widget class="QLabel" name="spacer">
         <property name="text">
-         <string>Add</string>
-        </property>
-       </widget>
-      </item>
-      <item row="3" column="1">
-       <widget class="ctkPushButton" name="AddManuallyPushButton">
-        <property name="text">
-         <string>Add Manually</string>
-        </property>
-       </widget>
-      </item>
-      <item row="4" column="1">
-       <widget class="ctkPushButton" name="DeletePushButton">
-        <property name="text">
-         <string>Delete</string>
-        </property>
-       </widget>
-      </item>
-      <item row="5" column="1">
-       <widget class="ctkPushButton" name="SmoothPushButton">
-        <property name="text">
-         <string>Smooth</string>
+         <string/>
         </property>
        </widget>
       </item>
