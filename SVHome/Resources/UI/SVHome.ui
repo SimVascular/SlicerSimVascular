@@ -35,23 +35,23 @@
     </widget>
    </item>
    <item>
-    <widget class="ctkCollapsibleButton" name="CollapsibleButton">
+    <widget class="ctkCollapsibleButton" name="legacyCollapsibleButton">
      <property name="text">
-      <string>CollapsibleButton</string>
+      <string>Legacy</string>
      </property>
      <property name="contentsFrameShape">
       <enum>QFrame::StyledPanel</enum>
      </property>
      <layout class="QVBoxLayout" name="verticalLayout_3">
       <item>
-       <widget class="ctkPushButton" name="PushButton">
+       <widget class="ctkPushButton" name="loadLegacyProjPushButton">
         <property name="text">
          <string>Load Legacy SV Project</string>
         </property>
        </widget>
       </item>
       <item>
-       <widget class="ctkPushButton" name="PushButton_2">
+       <widget class="ctkPushButton" name="saveLegacyProjPushButton">
         <property name="text">
          <string>Save Legacy SV Project</string>
         </property>
