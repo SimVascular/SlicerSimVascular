@@ -6,8 +6,8 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>325</width>
-    <height>311</height>
+    <width>332</width>
+    <height>423</height>
    </rect>
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
@@ -28,6 +28,32 @@
        <widget class="ctkPushButton" name="loadDataManagerPushButton">
         <property name="text">
          <string>Load Data Manager</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="ctkCollapsibleButton" name="CollapsibleButton">
+     <property name="text">
+      <string>CollapsibleButton</string>
+     </property>
+     <property name="contentsFrameShape">
+      <enum>QFrame::StyledPanel</enum>
+     </property>
+     <layout class="QVBoxLayout" name="verticalLayout_3">
+      <item>
+       <widget class="ctkPushButton" name="PushButton">
+        <property name="text">
+         <string>Load Legacy SV Project</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="ctkPushButton" name="PushButton_2">
+        <property name="text">
+         <string>Save Legacy SV Project</string>
         </property>
        </widget>
       </item>
