@@ -224,7 +224,6 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         # TODO: Unload existing project of the same name?
 
         pdir = Path(project_dir)
-        print(pdir)
         project_dir_name = pdir.name
 
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
@@ -280,7 +279,6 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
 
             for f in files:
                 ext = f.suffix.lower()
-                print(f)
                 try:
                     if ext in {".vtp", ".vtu"}:
                         node = slicer.util.loadModel(f)
@@ -291,7 +289,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                         continue
                     shNode.CreateItem(groupFolderItemID, node)
                 except Exception as e:
-                    print(f"Failed to load {f}: {e}")
+                    raise RuntimeError(f"Failed to load {f}: {e}")
 
     def _load_model_folder(self, folder_dir: Path, shNode, modelsFolderItemID) -> None:
         """Groups model files by filename stem and loads each group into its own 
@@ -313,7 +311,6 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
 
             for f in files:
                 ext = f.suffix.lower()
-                print(f)
                 try:
                     if ext == ".vtp":
                         node = slicer.util.loadModel(f)
@@ -324,7 +321,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                         continue
                     shNode.CreateItem(groupFolderItemID, node)
                 except Exception as e:
-                    print(f"Failed to load {f}: {e}")
+                    raise RuntimeError(f"Failed to load {f}: {e}")
 
     def _load_image_folder(self, folder_dir: Path, shNode, imagesFolderItemID) -> vtkMRMLScalarVolumeNode:
         """Loads the Images folder. If Images/image_information.xml
@@ -404,8 +401,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         try:
             root = ET.parse(manifest_path).getroot()
         except ET.ParseError as e:
-            print(f"Failed to parse {manifest_path}: {e}")
-            return None
+            raise RuntimeError(f"Failed to parse {manifest_path}: {e}")
 
         timestep = root.find("timestep")
         if timestep is None:
@@ -426,9 +422,20 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         }
 
     def _load_paths_folder(self, folder_dir: Path, shNode, pathsFolderItemID) -> None:
-        """Placeholder for loading the Paths folder."""
-        # TODO: extension to read: .pth
-        pass
+        """Loads each .pth file in the Paths folder as a markups curve node
+        (see read_data_from_pth_file) and adds it under pathsFolderItemID."""
+        for f in folder_dir.iterdir():
+            if not f.is_file():
+                continue
+            if f.suffix.lower() != ".pth":
+                logging.warning(f"Detected unknown file {f} in paths folder")
+                continue
+            try:
+                node = self.read_data_from_pth_file(f)
+                if node is not None:
+                    shNode.CreateItem(pathsFolderItemID, node)
+            except Exception as e:
+                raise RuntimeError(f"Failed to load {f}: {e}")
 
     def _load_segmentations_folder(self, folder_dir: Path, shNode, segmentationsFolderItemID) -> None:
         """Placeholder for loading the Segmentations folder. SimVascular
@@ -518,8 +525,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         try:
             root = ET.parse(header_path).getroot()
         except ET.ParseError as e:
-            print(f"Failed to parse {header_path}: {e}")
-            return None
+            raise RuntimeError(f"Failed to parse {header_path}: {e}")
 
         transform_elem = root.find("transform_lps")
         if transform_elem is None:
@@ -533,6 +539,61 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                     matrix[row][col] = float(transform_elem.attrib[attr])
         return matrix
 
+    def read_data_from_pth_file(self, file_path: Path) -> slicer.vtkMRMLMarkupsCurveNode | None:
+        """Parses a SimVascular .pth file into a vtkMRMLMarkupsCurveNode.
+        A .pth file has two different point lists:
+        - <control_points>: the sparse points the user placed/edited.
+        - <path_points>: a dense set of points SimVascular resamples along
+          the spline through the control points (count set by the path's
+          "calculation_number" attribute), each carrying a tangent and
+          rotation -- the local reference frame SimVascular uses to cut
+          perpendicular cross-sections for segmentation. 
+            curve node generates its own dense, interpolated curve from the control points instead.
+        """
+
+        try:
+            text = file_path.read_text(encoding="utf-8")
+            if text.lstrip().startswith("<?xml"):
+                text = text.split("?>", 1)[1]
+            root = ET.fromstring(f"<root>{text}</root>")
+        except ET.ParseError as e:
+            raise RuntimeError(f"Error parsing {file_path}: {e}")
+
+        path_element = root.find("path")
+        if path_element is None:
+            print(f"Invalid .pth file: 'path' tag not found in {file_path}")
+            return None
+
+        curve_node = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsCurveNode", file_path.stem)
+        curve_node.SetCurveTypeToKochanekSpline()
+        curve_node.CreateDefaultDisplayNodes()
+
+        # Read all XML attributes from the <path> tag and save as node attributes
+        # This includes id, method, calculation_number, spacing, reslice_size, etc.
+        for attr_name, attr_value in path_element.attrib.items():
+            curve_node.SetAttribute(attr_name, attr_value)
+
+        display_node = curve_node.GetDisplayNode()
+        if display_node:
+            sv_point_size = path_element.get("point_size")
+            if sv_point_size:
+                try:
+                    # TODO: How to translate Simvascualr point size?
+                    display_node.SetGlyphScale(float(sv_point_size))
+                except ValueError:
+                    pass
+
+        # Read in the sparse, user-editable control points (see docstring).
+        control_points = root.findall(".//control_points/point")
+        for cp in control_points:
+            x = float(cp.get("x"))
+            y = float(cp.get("y"))
+            z = float(cp.get("z"))
+
+            # Coordinate conversion - LPS to RAS
+            curve_node.AddControlPoint(vtk.vtkVector3d(-x, -y, z))
+
+        return curve_node
 
 #
 # SVHomeTest
