@@ -1,10 +1,10 @@
 import logging
-import os
 from typing import Annotated
 
 import vtk
 import qt
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 import slicer
 from slicer.i18n import tr as _
@@ -173,11 +173,17 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if not folder_path:
             return None
         
-        # Check for a valid project file
-        valid = [
-            f for f in os.listdir(folder_path)
-            if f.lower().endswith((".proj", ".svproj"))
-        ]
+        # Check for a valid project file: a SimVascular project root has
+        # either the current marker file, the deprecated one, or (for
+        # genuinely old legacy projects predating both markers) the Images
+        # manifest -- mirrors the check in sv4gui_FileOpenProjectAction.cxx:
+        # https://github.com/SimVascular/SimVascular/blob/b8c30d7d6194f16246ae9a435514cc55f6f6ab0b/Code/Source/sv4gui/Plugins/org.sv.gui.qt.application/sv4gui_FileOpenProjectAction.cxx#L145
+        pdir = Path(folder_path)
+        valid = (
+            (pdir / "simvascular.proj").exists()
+            or (pdir / ".svproj").exists()
+            or (pdir / "Images" / "image_information.xml").exists()
+        )
 
         if valid:
             self.logic.load_legacy_project(folder_path)
@@ -233,15 +239,23 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
 
             if folder == "Meshes":
                 self._load_mesh_folder(folder_dir, shNode, folderItemID)
-                continue
             elif folder == "Models":
                 self._load_model_folder(folder_dir, shNode, folderItemID)
-                continue
             elif folder == "Images":
-                self_load_image_folder(folder_dir, shNode, folderItemID)
-                continue
+                volume_node = self._load_image_folder(folder_dir, shNode, folderItemID)
+                slicer.util.setSliceViewerLayers(background=volume_node)
+                for color in ("Red", "Yellow", "Green"):                                        
+                    sliceNode = slicer.mrmlScene.GetNodeByID(f"vtkMRMLSliceNode{color}")
+                    if sliceNode:
+                        sliceNode.SetSliceVisible(True)  
 
-        # load images, paths, segmentation,models, meshes, simulations
+            elif folder == "Paths":
+                self._load_paths_folder(folder_dir, shNode, folderItemID)
+            elif folder == "Segmentations":
+                self._load_segmentations_folder(folder_dir, shNode, folderItemID)
+            elif folder == "Simulations":
+                self._load_simulations_folder(folder_dir, shNode, folderItemID)
+
         return projectItemID
 
     def _load_mesh_folder(self, folder_dir: Path, shNode, meshesFolderItemID) -> None:
@@ -312,39 +326,122 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                 except Exception as e:
                     print(f"Failed to load {f}: {e}")
 
-    def _load_image_folder(self, folder_dir: Path, shNode, imagesFolderItemID) -> None:
-        """Loads files in the Images folder. .vti files are loaded as volume
-        nodes via read_vti_image; if a matching XXX.vti.hdr file is present
-        (sharing the base name with XXX.vti), its text contents are stored
-        as a "header" attribute on the volume node.
-        Any .xml files are loaded as text nodes via read_text_file."""
+    def _load_image_folder(self, folder_dir: Path, shNode, imagesFolderItemID) -> vtkMRMLScalarVolumeNode:
+        """Loads the Images folder. If Images/image_information.xml
+        (SimVascular's image manifest) is present, it's used to find the
+        exact image/header files and display name. Otherwise falls back to
+        scanning the directory for .vti/.vti.hdr pairs by filename.
+        Any .xml file is loaded as a text node since there's no VTK reader for it.
 
-        header_suffix = ".vti.hdr"
-        headers = {
-            f.name[: -len(header_suffix)]: f
-            for f in folder_dir.iterdir()
-            if f.is_file() and f.name.lower().endswith(header_suffix)
-        }
+        TODO: Can also be .dcm: https://github.com/SimVascular/SimVascular/blob/b8c30d7d6194f16246ae9a435514cc55f6f6ab0b/Code/Source/sv4gui/Modules/ProjectManagement/sv4gui_ProjectManager.cxx"""
+
+        manifest = self._read_image_info_manifest(folder_dir)
+        if manifest is not None:
+            logging.info(f"Using image manifest {folder_dir / 'image_information.xml'}")
+            image_dir = Path(manifest["path"]) if manifest["path"] else folder_dir
+            image_path = image_dir / manifest["image_file_name"]
+            header_name = manifest["image_header_file_name"]
+            header_path = (image_dir / header_name) if header_name else None
+            try:
+                volume_node = self.read_vti_image(image_path, header_path)
+                volume_node.SetName(manifest["image_name"])
+                if header_path is not None and header_path.exists():
+                    volume_node.SetAttribute("header", header_path.read_text(encoding="utf-8"))
+                shNode.CreateItem(imagesFolderItemID, volume_node)
+
+            except Exception as e:
+                raise RuntimeError(f"Failed to load {image_path}: {e}")
+            return volume_node
+
+        # No manifest -  fall back to scanning the directory directly. 
+        # Older projects (predating image_information.xml, with only a .svproj
+        # config file) name the header file "<imageName>.transform.xml"
+        # instead of "<name>.vti.hdr" 
+        header_suffixes = (".vti.hdr", ".transform.xml")
+        headers = {}
+        for f in folder_dir.iterdir():
+            if not f.is_file():
+                continue
+            for suffix in header_suffixes:
+                if f.name.lower().endswith(suffix):
+                    headers[f.name[: -len(suffix)]] = f
+                    logging.info(f"Using header information from {folder_dir / f.name}")
+                    break
 
         for f in folder_dir.iterdir():
-            if not f.is_file() or f.name.lower().endswith(header_suffix):
+            if not f.is_file() or f.name.lower().endswith(header_suffixes):
+                continue
+            # image_information.xml is the manifest checked above
+            if f.name == "image_information.xml":
                 continue
 
             ext = f.suffix.lower()
-            print(f)
             try:
                 if ext == ".vti":
-                    node = self.read_vti_image(f)
                     header_file = headers.get(f.stem)
+                    volume_node = self.read_vti_image(f, header_file)
                     if header_file is not None:
-                        node.SetAttribute("header", header_file.read_text(encoding="utf-8"))
-                elif ext == ".xml":
-                    node = self.read_text_file(f)
+                        volume_node.SetAttribute("header", header_file.read_text(encoding="utf-8"))
                 else:
+                    logging.warning("File {f} not recognized by project loader")
                     continue
-                shNode.CreateItem(imagesFolderItemID, node)
+                shNode.CreateItem(imagesFolderItemID, volume_node)
             except Exception as e:
-                print(f"Failed to load {f}: {e}")
+                raise RuntimeError(f"Failed to load {f}: {e}")
+        
+        return volume_node
+
+    def _read_image_info_manifest(self, images_dir: Path):
+        """Parses Images/image_information.xml (Simvascular's image maniest)
+        for the image's file name, header file name, and display name.
+        Returns None if the manifest is absent/unparseable so the caller
+        falls back to scanning the directory directly (legacy projects
+        predating the manifest)."""
+
+        manifest_path = images_dir / "image_information.xml"
+        if not manifest_path.exists():
+            return None
+        try:
+            root = ET.parse(manifest_path).getroot()
+        except ET.ParseError as e:
+            print(f"Failed to parse {manifest_path}: {e}")
+            return None
+
+        timestep = root.find("timestep")
+        if timestep is None:
+            return None
+
+        def text(tag):
+            elem = timestep.find(tag)
+            return elem.text.strip() if elem is not None and elem.text else ""
+
+        image_file_name = text("image_file_name")
+        if not image_file_name:
+            return None
+        return {
+            "path": text("path"),
+            "image_file_name": image_file_name,
+            "image_header_file_name": text("image_header_file_name"),
+            "image_name": text("image_name") or Path(image_file_name).stem,
+        }
+
+    def _load_paths_folder(self, folder_dir: Path, shNode, pathsFolderItemID) -> None:
+        """Placeholder for loading the Paths folder."""
+        # TODO: extension to read: .pth
+        pass
+
+    def _load_segmentations_folder(self, folder_dir: Path, shNode, segmentationsFolderItemID) -> None:
+        """Placeholder for loading the Segmentations folder. SimVascular
+        stores each segmentation as a .ctgr (contour group) or .s3d (3D)
+        file"""
+        # TODO: extensions to read: .ctgr, .s3d
+        pass
+
+    def _load_simulations_folder(self, folder_dir: Path, shNode, simulationsFolderItemID) -> None:
+        """Placeholder for loading the Simulations folder. SimVascular
+        stores each simulation job as a .sjb file"""
+        # TODO: extension to read: .sjb
+        pass
 
     def read_text_file(self, file_path: Path):
         """Reads a plain-text file (e.g. .msh, .mdl) into a vtkMRMLTextNode,
@@ -358,8 +455,8 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         node.SetText(text)
         return node
 
-    def read_vti_image(self, file_path: Path):
-        
+    def read_vti_image(self, file_path: Path, header_path: Path | None = None):
+
         ext = file_path.suffix.lower()
         if ext != ".vti":
             raise ValueError("The provided file is not a VTI file")
@@ -367,21 +464,38 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         reader = vtk.vtkXMLImageDataReader()
         reader.SetFileName(file_path)
         reader.Update()
-        imageData = reader.GetOutput() 
+        imageData = reader.GetOutput()
+
+        origin = imageData.GetOrigin()
+        spacing = imageData.GetSpacing()
+
+        # Slicer requires vtkImageData attached to a volume node to have
+        # origin (0,0,0), spacing (1,1,1), and identity direction. All
+        # geometry is carried by the IJKToRAS matrix instead.
+        imageData.SetOrigin(0.0, 0.0, 0.0)
+        imageData.SetSpacing(1.0, 1.0, 1.0)
 
         volumeNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeNode", file_path.name)
         volumeNode.SetAndObserveImageData(imageData)
 
-        origin = imageData.GetOrigin()
-        spacing = imageData.GetSpacing()
-        volumeNode.SetOrigin(origin)
-        volumeNode.SetSpacing(spacing)
+        # Linear (rotation*scale) part of the IJK->LPS transform. SimVascular
+        # stores this in the project's <name>.vti.hdr file as the
+        # "transform_lps" element and reapplies it on top of the .vti's own
+        # geometry.
+        linear_lps = self._read_image_header_transform(header_path) if header_path else None
+        if linear_lps is None:
+            linear_lps = [[spacing[0], 0, 0], [0, spacing[1], 0], [0, 0, spacing[2]]]
 
-        # LPS to RAS conversion - Flip first two coords
+        # LPS to RAS conversion - negate the X and Y rows of the linear part
+        # and the origin.
         ijkToRAS = vtk.vtkMatrix4x4()
-        ijkToRAS.SetElement(0, 0, -1) 
-        ijkToRAS.SetElement(1, 1, -1)  
-        ijkToRAS.SetElement(2, 2,  1)  
+        for row in range(3):
+            sign = -1 if row < 2 else 1
+            for col in range(3):
+                ijkToRAS.SetElement(row, col, sign * linear_lps[row][col])
+        ijkToRAS.SetElement(0, 3, -origin[0])
+        ijkToRAS.SetElement(1, 3, -origin[1])
+        ijkToRAS.SetElement(2, 3, origin[2])
         volumeNode.SetIJKToRASMatrix(ijkToRAS)
 
         # # Need to be able to load/save as vti
@@ -391,6 +505,33 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
 
         return volumeNode
 
+    def _read_image_header_transform(self, header_path: Path):
+        """Parses the transform_lps 3x3 matrix (t00..t22) out of a
+        SimVascular .vti.hdr file -- the same element
+        sv4guiProjectManager::setTransformFromImageHeaderFile reads and
+        reapplies to the image's geometry on every project load. Returns
+        None if the file is missing or has no transform_lps element, so the
+        caller falls back to axis-aligned spacing."""
+
+        if not header_path.exists():
+            return None
+        try:
+            root = ET.parse(header_path).getroot()
+        except ET.ParseError as e:
+            print(f"Failed to parse {header_path}: {e}")
+            return None
+
+        transform_elem = root.find("transform_lps")
+        if transform_elem is None:
+            return None
+
+        matrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+        for row in range(3):
+            for col in range(3):
+                attr = f"t{row}{col}"
+                if attr in transform_elem.attrib:
+                    matrix[row][col] = float(transform_elem.attrib[attr])
+        return matrix
 
 
 #
