@@ -12,6 +12,49 @@
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
    <item>
+    <widget class="qMRMLSubjectHierarchyTreeView" name="projectSubjectHierarchyTreeView">
+     <property name="editTriggers">
+      <set>QAbstractItemView::EditKeyPressed</set>
+     </property>
+     <property name="levelFilter">
+      <stringlist notr="true"/>
+     </property>
+     <property name="nodeTypes">
+      <stringlist notr="true"/>
+     </property>
+     <property name="hideChildNodeTypes">
+      <stringlist notr="true"/>
+     </property>
+     <property name="idColumnVisible">
+      <bool>false</bool>
+     </property>
+     <property name="colorColumnVisible">
+      <bool>false</bool>
+     </property>
+     <property name="transformColumnVisible">
+      <bool>false</bool>
+     </property>
+     <property name="pluginAllowList">
+      <stringlist notr="true"/>
+     </property>
+     <property name="pluginBlockList">
+      <stringlist notr="true"/>
+     </property>
+     <property name="includeItemAttributeNamesFilter">
+      <stringlist notr="true"/>
+     </property>
+     <property name="includeNodeAttributeNamesFilter">
+      <stringlist notr="true"/>
+     </property>
+     <property name="excludeItemAttributeNamesFilter">
+      <stringlist notr="true"/>
+     </property>
+     <property name="excludeNodeAttributeNamesFilter">
+      <stringlist notr="true"/>
+     </property>
+    </widget>
+   </item>
+   <item>
     <widget class="ctkCollapsibleButton" name="inputsCollapsibleButton">
      <property name="text">
       <string>Inputs</string>
@@ -121,6 +164,17 @@
  </widget>
  <customwidgets>
   <customwidget>
+   <class>qMRMLWidget</class>
+   <extends>QWidget</extends>
+   <header>qMRMLWidget.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>qMRMLSubjectHierarchyTreeView</class>
+   <extends>QTreeView</extends>
+   <header>qMRMLSubjectHierarchyTreeView.h</header>
+  </customwidget>
+  <customwidget>
    <class>ctkCollapsibleButton</class>
    <extends>QWidget</extends>
    <header>ctkCollapsibleButton.h</header>
@@ -131,13 +185,24 @@
    <extends>QPushButton</extends>
    <header>ctkPushButton.h</header>
   </customwidget>
-  <customwidget>
-   <class>qMRMLWidget</class>
-   <extends>QWidget</extends>
-   <header>qMRMLWidget.h</header>
-   <container>1</container>
-  </customwidget>
  </customwidgets>
  <resources/>
- <connections/>
+ <connections>
+  <connection>
+   <sender>SVHome</sender>
+   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
+   <receiver>projectSubjectHierarchyTreeView</receiver>
+   <slot>setMRMLScene(vtkMRMLScene*)</slot>
+   <hints>
+    <hint type="sourcelabel">
+     <x>165</x>
+     <y>211</y>
+    </hint>
+    <hint type="destinationlabel">
+     <x>165</x>
+     <y>39</y>
+    </hint>
+   </hints>
+  </connection>
+ </connections>
 </ui>
