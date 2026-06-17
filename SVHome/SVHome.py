@@ -105,7 +105,15 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.EndCloseEvent, self.onSceneEndClose)
 
         # Buttons
-        self.ui.loadLegacyProjPushButton.connect("clicked(bool)", self.onLoadLegacyProjPushButton)
+        self.ui.loadLegacyProjPushButton.clicked.connect(self.onLoadLegacyProjPushButton)
+        
+        # Connect buttons to switch modules
+        self.ui.pathPlanningPushButton.clicked.connect(lambda : self.switchModule("SVPathPlanning"))
+        self.ui.meshingPushButton.clicked.connect(lambda : self.switchModule("SVMeshing"))
+        self.ui.modelingPushButton.clicked.connect(lambda : self.switchModule("SVModeling"))
+        self.ui.segmentationPushButton.clicked.connect(lambda : self.switchModule("SVSegmentation"))
+        self.ui.romSimulationPushButton.clicked.connect(lambda : self.switchModule("SVSolver"))
+
 
         # Make sure parameter node is initialized (needed for module reload)
         self.initializeParameterNode()
@@ -157,6 +165,10 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             # Note: in the .ui file, a Qt dynamic property called "SlicerParameterName" is set on each
             # ui element that needs connection.
             self._parameterNodeGuiTag = self._parameterNode.connectGui(self.ui)
+    
+    def switchModule(self, moduleName: str) -> None:
+        """Navigate to the specified module"""
+        slicer.util.selectModule(moduleName)
 
     def onLoadLegacyProjPushButton(self) -> None:
         """Loads a legacy projects"""
