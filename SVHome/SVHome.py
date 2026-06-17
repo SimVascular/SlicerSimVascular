@@ -1,5 +1,4 @@
 import logging
-from typing import Annotated
 
 import vtk
 import qt
@@ -166,8 +165,8 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         #DICOM to VTI
         # or VTI directly
         folder_path: str = qt.QFileDialog.getExistingDirectory(
-            slicer.util.mainWindow(), # parent
-            'Load Legacy Project', # title of dialog'
+            slicer.util.mainWindow(),
+            'Load Legacy Project', 
         )
 
         if not folder_path:
@@ -221,14 +220,14 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
 
     def load_legacy_project(self, project_dir: str):
 
-        # TODO: Unload existing project of the same name?
-
         pdir = Path(project_dir)
         project_dir_name = pdir.name
 
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         projectItemID = shNode.CreateSubjectItem(shNode.GetSceneItemID(), project_dir_name)
-        for folder in ["Images", "Paths", "Segmentations", "Meshes", "Models", "Simulations"]:
+        # Set node attribute to later identify simvascular related nodes
+        shNode.SetItemAttribute(projectItemID, "SimVascularProject", "1")
+        for folder in ["Images", "Paths", "Segmentations", "Meshes", "Models", "Simulations", "svFSI", "ROMSimulations"]: # svFSI renamed from MultiPhysics?
 
             folderItemID = shNode.CreateFolderItem(projectItemID, folder)
 
@@ -242,6 +241,8 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                 self._load_model_folder(folder_dir, shNode, folderItemID)
             elif folder == "Images":
                 volume_node = self._load_image_folder(folder_dir, shNode, folderItemID)
+                
+                # display the loaded volume
                 slicer.util.setSliceViewerLayers(background=volume_node)
                 for color in ("Red", "Yellow", "Green"):                                        
                     sliceNode = slicer.mrmlScene.GetNodeByID(f"vtkMRMLSliceNode{color}")
@@ -263,8 +264,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         meshesFolderItemID. .vtp/.vtu files are loaded as model nodes via
         slicer.util.loadModel (source file name stored as a node attribute,
         since same-stem model nodes otherwise share the same default name).
-        .msh files have no VTK reader, so their raw contents are loaded into
-        a vtkMRMLTextNode instead."""
+        .msh files are loaded into a vtkMRMLTextNode."""
 
         mesh_extensions = {".vtp", ".vtu", ".msh"}
 
@@ -295,8 +295,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         """Groups model files by filename stem and loads each group into its own 
         subfolder under modelsFolderItemID. .vtp files are loaded as model nodes via
         slicer.util.loadModel (source file name stored as a node attribute).
-        .mdl files have no VTK reader, so their raw XML metadata is loaded
-        into a vtkMRMLTextNode instead."""
+        .mdl files are loaded into a vtkMRMLTextNode."""
 
         model_extensions = {".vtp", ".mdl"}
 
@@ -431,7 +430,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                 logging.warning(f"Detected unknown file {f} in paths folder")
                 continue
             try:
-                node = self.read_data_from_pth_file(f)
+                node = self._read_data_from_pth_file(f)
                 if node is not None:
                     shNode.CreateItem(pathsFolderItemID, node)
             except Exception as e:
@@ -508,8 +507,6 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         # # Need to be able to load/save as vti
         # # C++ - file reader writer plugin without it whining. - in Python
 
-        slicer.util.setSliceViewerLayers(background=volumeNode)
-
         return volumeNode
 
     def _read_image_header_transform(self, header_path: Path):
@@ -539,7 +536,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                     matrix[row][col] = float(transform_elem.attrib[attr])
         return matrix
 
-    def read_data_from_pth_file(self, file_path: Path) -> slicer.vtkMRMLMarkupsCurveNode | None:
+    def _read_data_from_pth_file(self, file_path: Path) -> slicer.vtkMRMLMarkupsCurveNode | None:
         """Parses a SimVascular .pth file into a vtkMRMLMarkupsCurveNode.
         A .pth file has two different point lists:
         - <control_points>: the sparse points the user placed/edited.
