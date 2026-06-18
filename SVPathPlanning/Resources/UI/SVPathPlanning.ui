@@ -17,47 +17,79 @@
       <string>Inputs</string>
      </property>
      <layout class="QGridLayout" name="gridLayout">
-      <item row="1" column="2">
-       <widget class="ctkPushButton" name="changeTypePushButton">
-        <property name="text">
-         <string>New Path</string>
-        </property>
-       </widget>
-      </item>
-      <item row="2" column="0">
-       <widget class="QLabel" name="pathPointNumberLabel">
-        <property name="text">
-         <string>Path Point Number:</string>
-        </property>
-       </widget>
-      </item>
-      <item row="1" column="0">
-       <widget class="QLabel" name="currentPathLabel">
-        <property name="text">
-         <string>Current Path:</string>
-        </property>
-       </widget>
-      </item>
-      <item row="2" column="2">
+      <item row="3" column="4">
        <widget class="ctkPushButton" name="newPathPushButton">
         <property name="text">
          <string>Change Type</string>
         </property>
        </widget>
       </item>
-      <item row="1" column="1">
-       <widget class="QLabel" name="currentPathLabelName">
+      <item row="3" column="1">
+       <widget class="QLabel" name="pathPointNumberLabelName">
         <property name="text">
-         <string>TBD</string>
+         <string/>
         </property>
        </widget>
       </item>
-      <item row="2" column="1">
-       <widget class="QLabel" name="pathPointNumberLabelName">
-        <property name="text">
-         <string>TBD</string>
+      <item row="2" column="2">
+       <widget class="qMRMLNodeComboBox" name="currentPathNodeComboBox">
+        <property name="nodeTypes">
+         <stringlist notr="true"/>
+        </property>
+        <property name="hideChildNodeTypes">
+         <stringlist notr="true"/>
+        </property>
+        <property name="interactionNodeSingletonTag">
+         <string notr="true"/>
         </property>
        </widget>
+      </item>
+      <item row="2" column="0">
+       <widget class="QLabel" name="currentPathLabel">
+        <property name="text">
+         <string>Current Path:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="4">
+       <widget class="ctkPushButton" name="changeTypePushButton">
+        <property name="text">
+         <string>New Path</string>
+        </property>
+       </widget>
+      </item>
+      <item row="3" column="0">
+       <widget class="QLabel" name="pathPointNumberLabel">
+        <property name="text">
+         <string>Path Point Number:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="3">
+       <spacer name="horizontalSpacer">
+        <property name="orientation">
+         <enum>Qt::Horizontal</enum>
+        </property>
+        <property name="sizeHint" stdset="0">
+         <size>
+          <width>40</width>
+          <height>20</height>
+         </size>
+        </property>
+       </spacer>
+      </item>
+      <item row="3" column="3">
+       <spacer name="horizontalSpacer_2">
+        <property name="orientation">
+         <enum>Qt::Horizontal</enum>
+        </property>
+        <property name="sizeHint" stdset="0">
+         <size>
+          <width>40</width>
+          <height>20</height>
+         </size>
+        </property>
+       </spacer>
       </item>
      </layout>
     </widget>
@@ -70,95 +102,122 @@
      <property name="contentsFrameShape">
       <enum>QFrame::StyledPanel</enum>
      </property>
-     <layout class="QGridLayout" name="gridLayout_2">
-      <item row="8" column="1">
-       <widget class="ctkPushButton" name="addManuallyPushButton">
-        <property name="text">
-         <string>Add Manually</string>
+     <layout class="QHBoxLayout" name="horizontalLayout">
+      <item>
+       <widget class="qSlicerSimpleMarkupsWidget" name="pathBrowserSimpleMarkupsWidget">
+        <property name="nodeSelectorVisible">
+         <bool>false</bool>
         </property>
        </widget>
       </item>
-      <item row="5" column="0">
-       <widget class="qSlicerSimpleMarkupsWidget" name="pathBrowserSimpleMarkupsWidget"/>
-      </item>
-      <item row="10" column="1">
-       <widget class="ctkPushButton" name="deletePushButton">
-        <property name="text">
-         <string>Delete</string>
-        </property>
-       </widget>
-      </item>
-      <item row="7" column="1">
-       <widget class="ctkPushButton" name="addPushButton">
-        <property name="text">
-         <string>Add</string>
-        </property>
-       </widget>
-      </item>
-      <item row="12" column="1">
-       <widget class="ctkPushButton" name="smoothPushButton">
-        <property name="text">
-         <string>Smooth</string>
-        </property>
-       </widget>
-      </item>
-      <item row="1" column="1">
-       <widget class="ctkComboBox" name="addModeComboBox">
-        <item>
-         <property name="text">
-          <string>Smart</string>
-         </property>
+      <item>
+       <layout class="QGridLayout" name="gridLayout_2">
+        <item row="5" column="0">
+         <widget class="ctkPushButton" name="addPushButton">
+          <property name="text">
+           <string>Add</string>
+          </property>
+         </widget>
         </item>
-        <item>
-         <property name="text">
-          <string>Beginning</string>
-         </property>
+        <item row="9" column="0">
+         <widget class="ctkPushButton" name="deletePushButton">
+          <property name="text">
+           <string>Delete</string>
+          </property>
+         </widget>
         </item>
-        <item>
-         <property name="text">
-          <string>End</string>
-         </property>
+        <item row="7" column="0">
+         <widget class="ctkPushButton" name="addManuallyPushButton">
+          <property name="text">
+           <string>Add Manually</string>
+          </property>
+         </widget>
         </item>
-        <item>
-         <property name="text">
-          <string>Before</string>
-         </property>
+        <item row="8" column="0">
+         <spacer name="verticalSpacer_2">
+          <property name="orientation">
+           <enum>Qt::Vertical</enum>
+          </property>
+          <property name="sizeHint" stdset="0">
+           <size>
+            <width>20</width>
+            <height>40</height>
+           </size>
+          </property>
+         </spacer>
         </item>
-        <item>
-         <property name="text">
-          <string>After</string>
-         </property>
+        <item row="0" column="0">
+         <widget class="QLabel" name="addModeLabel">
+          <property name="text">
+           <string>Adding Mode:</string>
+          </property>
+         </widget>
         </item>
-       </widget>
-      </item>
-      <item row="0" column="1">
-       <widget class="QLabel" name="addModeLabel">
-        <property name="text">
-         <string>Adding Mode:</string>
-        </property>
-       </widget>
-      </item>
-      <item row="9" column="1">
-       <widget class="QLabel" name="spacer">
-        <property name="text">
-         <string/>
-        </property>
-       </widget>
+        <item row="1" column="0">
+         <widget class="ctkComboBox" name="addModeComboBox">
+          <item>
+           <property name="text">
+            <string>Smart</string>
+           </property>
+          </item>
+          <item>
+           <property name="text">
+            <string>Beginning</string>
+           </property>
+          </item>
+          <item>
+           <property name="text">
+            <string>End</string>
+           </property>
+          </item>
+          <item>
+           <property name="text">
+            <string>Before</string>
+           </property>
+          </item>
+          <item>
+           <property name="text">
+            <string>After</string>
+           </property>
+          </item>
+         </widget>
+        </item>
+        <item row="11" column="0">
+         <widget class="ctkPushButton" name="smoothPushButton">
+          <property name="text">
+           <string>Smooth</string>
+          </property>
+         </widget>
+        </item>
+        <item row="2" column="0">
+         <spacer name="verticalSpacer_3">
+          <property name="orientation">
+           <enum>Qt::Vertical</enum>
+          </property>
+          <property name="sizeHint" stdset="0">
+           <size>
+            <width>20</width>
+            <height>40</height>
+           </size>
+          </property>
+         </spacer>
+        </item>
+        <item row="10" column="0">
+         <spacer name="verticalSpacer_4">
+          <property name="orientation">
+           <enum>Qt::Vertical</enum>
+          </property>
+          <property name="sizeHint" stdset="0">
+           <size>
+            <width>20</width>
+            <height>40</height>
+           </size>
+          </property>
+         </spacer>
+        </item>
+       </layout>
       </item>
      </layout>
-    </widget>
-   </item>
-   <item>
-    <widget class="QPushButton" name="applyButton">
-     <property name="enabled">
-      <bool>false</bool>
-     </property>
-     <property name="toolTip">
-      <string>Run the algorithm.</string>
-     </property>
-     <property name="text">
-      <string>Apply</string>
-     </property>
     </widget>
    </item>
    <item>
@@ -178,20 +237,9 @@
  </widget>
  <customwidgets>
   <customwidget>
-   <class>ctkCollapsibleButton</class>
+   <class>qMRMLNodeComboBox</class>
    <extends>QWidget</extends>
-   <header>ctkCollapsibleButton.h</header>
-   <container>1</container>
-  </customwidget>
-  <customwidget>
-   <class>ctkComboBox</class>
-   <extends>QComboBox</extends>
-   <header>ctkComboBox.h</header>
-  </customwidget>
-  <customwidget>
-   <class>ctkPushButton</class>
-   <extends>QPushButton</extends>
-   <header>ctkPushButton.h</header>
+   <header>qMRMLNodeComboBox.h</header>
   </customwidget>
   <customwidget>
    <class>qMRMLWidget</class>
@@ -209,6 +257,22 @@
    <class>qSlicerSimpleMarkupsWidget</class>
    <extends>qSlicerWidget</extends>
    <header>qSlicerSimpleMarkupsWidget.h</header>
+  </customwidget>
+  <customwidget>
+   <class>ctkCollapsibleButton</class>
+   <extends>QWidget</extends>
+   <header>ctkCollapsibleButton.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>ctkComboBox</class>
+   <extends>QComboBox</extends>
+   <header>ctkComboBox.h</header>
+  </customwidget>
+  <customwidget>
+   <class>ctkPushButton</class>
+   <extends>QPushButton</extends>
+   <header>ctkPushButton.h</header>
   </customwidget>
  </customwidgets>
  <resources/>
