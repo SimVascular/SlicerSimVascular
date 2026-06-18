@@ -56,7 +56,7 @@ class SVPathPlanningParameterNode:
     """
     The parameters needed by module.
     """
-    pass
+    currentPath: slicer.vtkMRMLMarkupsCurveNode
 
 
 #
@@ -97,6 +97,9 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic = SVPathPlanningLogic()
 
         # Connections
+        self.ui.currentPathNodeComboBox.currentNodeChanged.connect(self.onCurrentPathChanged)
+        # The default node type is a vtkMRMLMarkupsFiducialNode
+        self.ui.pathBrowserSimpleMarkupsWidget.markupsSelectorComboBox().nodeTypes = ["vtkMRMLMarkupsCurveNode"]
 
         # These connections ensure that we update parameter node when scene is closed
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartCloseEvent, self.onSceneStartClose)
@@ -155,6 +158,13 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             # Note: in the .ui file, a Qt dynamic property called "SlicerParameterName" is set on each
             # ui element that needs connection.
             self._parameterNodeGuiTag = self._parameterNode.connectGui(self.ui)
+            self.addObserver(self._parameterNode, vtk.vtkCommand.ModifiedEvent, self.onParameterNodeModified)
+    
+    def onParameterNodeModified(self, caller, event) -> None:
+        pass
+
+    def onCurrentPathChanged(self, node: slicer.vtkMRMLMarkupsCurveNode):
+        self.ui.pathBrowserSimpleMarkupsWidget.setCurrentNode(node)
 
 
 #

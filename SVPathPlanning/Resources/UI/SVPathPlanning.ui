@@ -34,13 +34,18 @@
       <item row="2" column="2">
        <widget class="qMRMLNodeComboBox" name="currentPathNodeComboBox">
         <property name="nodeTypes">
-         <stringlist notr="true"/>
+         <stringlist notr="true">
+          <string>vtkMRMLMarkupsCurveNode</string>
+         </stringlist>
         </property>
         <property name="hideChildNodeTypes">
          <stringlist notr="true"/>
         </property>
         <property name="interactionNodeSingletonTag">
          <string notr="true"/>
+        </property>
+        <property name="slicerParameterName" stdset="0">
+         <string>currentPath</string>
         </property>
        </widget>
       </item>
@@ -276,5 +281,38 @@
   </customwidget>
  </customwidgets>
  <resources/>
- <connections/>
+ <connections>
+  <connection>
+   <sender>SVPathPlanning</sender>
+   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
+   <receiver>currentPathNodeComboBox</receiver>
+   <slot>setMRMLScene(vtkMRMLScene*)</slot>
+   <hints>
+    <hint type="sourcelabel">
+     <x>225</x>
+     <y>234</y>
+    </hint>
+    <hint type="destinationlabel">
+     <x>180</x>
+     <y>52</y>
+    </hint>
+   </hints>
+  </connection>
+  <connection>
+   <sender>SVPathPlanning</sender>
+   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
+   <receiver>pathBrowserSimpleMarkupsWidget</receiver>
+   <slot>setMRMLScene(vtkMRMLScene*)</slot>
+   <hints>
+    <hint type="sourcelabel">
+     <x>225</x>
+     <y>234</y>
+    </hint>
+    <hint type="destinationlabel">
+     <x>175</x>
+     <y>282</y>
+    </hint>
+   </hints>
+  </connection>
+ </connections>
 </ui>
