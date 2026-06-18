@@ -4,6 +4,8 @@ set(MODULE_NAME SVHome)
 #-----------------------------------------------------------------------------
 set(MODULE_PYTHON_SCRIPTS
   ${MODULE_NAME}.py
+  SVHomeLib/__init__.py
+  SVHomeLib/SVHomeSubjectHierarchyPlugin.py
   )
 
 set(MODULE_PYTHON_RESOURCES

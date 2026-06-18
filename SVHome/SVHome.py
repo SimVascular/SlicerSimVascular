@@ -38,14 +38,24 @@ class SVHome(ScriptedLoadableModule):
         # TODO: update with short description of the module and a link to online module documentation
         # _() function marks text as translatable to other languages
         self.parent.helpText = _("""
-This is an example of scripted loadable module bundled in an extension.
-See more information in <a href="https://github.com/organization/projectname#SVHome">module documentation</a>.
-""")
+        This is an example of scripted loadable module bundled in an extension.
+        See more information in <a href="https://github.com/organization/projectname#SVHome">module documentation</a>.
+        """)
         # TODO: replace with organization, grant and thanks
         self.parent.acknowledgementText = _("""
-This file was originally developed by Jean-Christophe Fillion-Robin, Kitware Inc., Andras Lasso, PerkLab,
-and Steve Pieper, Isomics, Inc. and was partially funded by NIH grant 3P41RR013218-12S1.
-""")
+        This file was originally developed by Jean-Christophe Fillion-Robin, Kitware Inc., Andras Lasso, PerkLab,
+        and Steve Pieper, Isomics, Inc. and was partially funded by NIH grant 3P41RR013218-12S1.
+        """)
+        slicer.app.connect("startupCompleted()", self.onStartupCompleted)
+
+    def onStartupCompleted(self):
+        """Register the Subject Hierarchy plugin once the app is initialized."""
+        from SVHomeLib.SVHomeSubjectHierarchyPlugin import SVHomeSubjectHierarchyPlugin
+        scriptedPlugin = slicer.qSlicerSubjectHierarchyScriptedPlugin(None)
+        scriptedPlugin.setPythonSource(SVHomeSubjectHierarchyPlugin.filePath)
+        pluginHandler = slicer.qSlicerSubjectHierarchyPluginHandler.instance()
+        pluginHandler.registerPlugin(scriptedPlugin)
+        print("SVHomeSubjectHierarchyPlugin loaded")
 
 
 
@@ -113,7 +123,6 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.modelingPushButton.clicked.connect(lambda : self.switchModule("SVModeling"))
         self.ui.segmentationPushButton.clicked.connect(lambda : self.switchModule("SVSegmentation"))
         self.ui.romSimulationPushButton.clicked.connect(lambda : self.switchModule("SVSolver"))
-
 
         # Make sure parameter node is initialized (needed for module reload)
         self.initializeParameterNode()
@@ -488,7 +497,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         spacing = imageData.GetSpacing()
 
         # Slicer requires vtkImageData attached to a volume node to have
-        # origin (0,0,0), spacing (1,1,1), and identity direction. All
+        # origin (0,0,0), spacing (1,1,1), and identity direction.All
         # geometry is carried by the IJKToRAS matrix instead.
         imageData.SetOrigin(0.0, 0.0, 0.0)
         imageData.SetSpacing(1.0, 1.0, 1.0)
