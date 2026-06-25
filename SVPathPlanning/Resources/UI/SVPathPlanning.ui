@@ -6,8 +6,8 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>452</width>
-    <height>469</height>
+    <width>454</width>
+    <height>480</height>
    </rect>
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
@@ -25,7 +25,7 @@
        </widget>
       </item>
       <item row="3" column="1">
-       <widget class="QLabel" name="pathPointNumberLabelName">
+       <widget class="QLabel" name="pathPointNumberLabel">
         <property name="text">
          <string/>
         </property>
@@ -64,7 +64,7 @@
        </widget>
       </item>
       <item row="3" column="0">
-       <widget class="QLabel" name="pathPointNumberLabel">
+       <widget class="QLabel" name="pathPointNumberLabelName">
         <property name="text">
          <string>Path Point Number:</string>
         </property>
@@ -113,32 +113,14 @@
         <property name="nodeSelectorVisible">
          <bool>false</bool>
         </property>
+        <property name="optionsVisible">
+         <bool>false</bool>
+        </property>
        </widget>
       </item>
       <item>
        <layout class="QGridLayout" name="gridLayout_2">
-        <item row="5" column="0">
-         <widget class="ctkPushButton" name="addPushButton">
-          <property name="text">
-           <string>Add</string>
-          </property>
-         </widget>
-        </item>
         <item row="9" column="0">
-         <widget class="ctkPushButton" name="deletePushButton">
-          <property name="text">
-           <string>Delete</string>
-          </property>
-         </widget>
-        </item>
-        <item row="7" column="0">
-         <widget class="ctkPushButton" name="addManuallyPushButton">
-          <property name="text">
-           <string>Add Manually</string>
-          </property>
-         </widget>
-        </item>
-        <item row="8" column="0">
          <spacer name="verticalSpacer_2">
           <property name="orientation">
            <enum>Qt::Vertical</enum>
@@ -151,10 +133,24 @@
           </property>
          </spacer>
         </item>
-        <item row="0" column="0">
-         <widget class="QLabel" name="addModeLabel">
+        <item row="10" column="0">
+         <widget class="ctkPushButton" name="deletePushButton">
           <property name="text">
-           <string>Adding Mode:</string>
+           <string>Delete</string>
+          </property>
+         </widget>
+        </item>
+        <item row="12" column="0">
+         <widget class="ctkPushButton" name="smoothPushButton">
+          <property name="text">
+           <string>Smooth</string>
+          </property>
+         </widget>
+        </item>
+        <item row="8" column="0">
+         <widget class="ctkPushButton" name="addManuallyPushButton">
+          <property name="text">
+           <string>Add Manually</string>
           </property>
          </widget>
         </item>
@@ -187,14 +183,7 @@
           </item>
          </widget>
         </item>
-        <item row="11" column="0">
-         <widget class="ctkPushButton" name="smoothPushButton">
-          <property name="text">
-           <string>Smooth</string>
-          </property>
-         </widget>
-        </item>
-        <item row="2" column="0">
+        <item row="3" column="0">
          <spacer name="verticalSpacer_3">
           <property name="orientation">
            <enum>Qt::Vertical</enum>
@@ -207,7 +196,21 @@
           </property>
          </spacer>
         </item>
-        <item row="10" column="0">
+        <item row="6" column="0">
+         <widget class="ctkPushButton" name="addPushButton">
+          <property name="text">
+           <string>Add</string>
+          </property>
+         </widget>
+        </item>
+        <item row="0" column="0">
+         <widget class="QLabel" name="addModeLabel">
+          <property name="text">
+           <string>Adding Mode:</string>
+          </property>
+         </widget>
+        </item>
+        <item row="11" column="0">
          <spacer name="verticalSpacer_4">
           <property name="orientation">
            <enum>Qt::Vertical</enum>
