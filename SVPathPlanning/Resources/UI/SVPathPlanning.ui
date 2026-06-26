@@ -6,8 +6,8 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>454</width>
-    <height>480</height>
+    <width>456</width>
+    <height>491</height>
    </rect>
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
@@ -18,7 +18,7 @@
      </property>
      <layout class="QGridLayout" name="gridLayout">
       <item row="3" column="4">
-       <widget class="ctkPushButton" name="newPathPushButton">
+       <widget class="ctkPushButton" name="changeTypePushButton">
         <property name="text">
          <string>Change Type</string>
         </property>
@@ -57,7 +57,7 @@
        </widget>
       </item>
       <item row="2" column="4">
-       <widget class="ctkPushButton" name="changeTypePushButton">
+       <widget class="ctkPushButton" name="newPathPushButton">
         <property name="text">
          <string>New Path</string>
         </property>

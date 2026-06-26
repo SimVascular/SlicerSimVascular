@@ -59,6 +59,124 @@ class EnterPointCoordinatesDialog(qt.QDialog):
         returncode: int = self.exec_()
         return (returncode, [self.spinBoxes[0].value, self.spinBoxes[1].value, self.spinBoxes[2].value])
 
+
+class ChangeTypeDialog(qt.QDialog):
+    """Dialog for changing path curve type and subdivision settings."""
+
+    CURVE_TYPES = {
+        "Linear": 0,
+        "Spline": 1,
+        "Kochanek Spline": 2,
+        "Polynomial": 3,
+    }
+
+    def __init__(self, curveNode: slicer.vtkMRMLMarkupsCurveNode, parent="mainWindow"):
+        super().__init__(slicer.util.mainWindow() if parent == "mainWindow" else parent)
+        self._curveNode = curveNode
+        self.setWindowTitle("Change Path Type")
+        self.setWindowModality(qt.Qt.WindowModal)
+        self.setup()
+
+    def setup(self) -> None:
+        formLayout = qt.QFormLayout()
+
+        formLayout.addRow("Path:", qt.QLabel(self._curveNode.GetName()))
+
+        self.curveTypeCombo = qt.QComboBox()
+        for name in self.CURVE_TYPES:
+            self.curveTypeCombo.addItem(name)
+
+        currentType = self._curveNode.GetCurveType()
+        currentName = "Kochanek Spline" # Default option
+        for k,v in self.CURVE_TYPES.items():
+            if v == currentType:
+                currentName = k
+        self.curveTypeCombo.setCurrentText(currentName)
+        formLayout.addRow("Curve Type:", self.curveTypeCombo)
+
+        # SV option - Subdivision Type options
+        self.subdivTypeCombo = qt.QComboBox()
+        self.subdivTypeCombo.addItem("Subdivision Number")
+        self.subdivTypeCombo.addItem("Total Number")
+        self.subdivTypeCombo.addItem("Spacing Based")
+        formLayout.addRow("Subdivision Type:", self.subdivTypeCombo)
+
+        savedType = self._curveNode.GetAttribute("SVPathPlanning.SubdivisionType") or "Subdivision Number"
+        self.subdivTypeCombo.setCurrentText(savedType)
+
+        self.valueSpinBox = qt.QDoubleSpinBox()
+        self.valueSpinBox.setRange(0.001, 10000)
+        self.valueSpinBox.setDecimals(3)
+        savedValueStr = self._curveNode.GetAttribute("SVPathPlanning.SubdivisionValue")
+        if savedValueStr is not None:
+            self.valueSpinBox.setValue(float(savedValueStr))
+        else:
+            self.valueSpinBox.setValue(float(self._curveNode.GetNumberOfPointsPerInterpolatingSegment()))
+        self._numberSpacingLabel = qt.QLabel("Number:")
+        formLayout.addRow(self._numberSpacingLabel, self.valueSpinBox)
+        if savedType == "Spacing Based":
+            self._numberSpacingLabel.setText("Spacing:")
+
+        buttonBox = qt.QDialogButtonBox()
+        buttonBox.setStandardButtons(qt.QDialogButtonBox.Ok | qt.QDialogButtonBox.Cancel)
+        buttonBox.accepted.connect(self.validateInputs)
+        buttonBox.rejected.connect(self.reject)
+
+        mainLayout = qt.QVBoxLayout()
+        mainLayout.addLayout(formLayout)
+        mainLayout.addWidget(buttonBox)
+        self.setLayout(mainLayout)
+
+        self.subdivTypeCombo.currentIndexChanged.connect(self._onSubdivTypeChanged)
+
+    def validateInputs(self) -> None:
+        subdivType = self.subdivTypeCombo.currentText
+        value = self.valueSpinBox.value
+        if subdivType == "Total Number":
+            nControlPoints = self._curveNode.GetNumberOfControlPoints()
+            if int(value) < 2 or int(value) <= nControlPoints:
+                qt.QMessageBox.warning(self, "Total Number Not Valid",
+                                       f"Please give a valid number >= 2 and greater than the number of control points ({nControlPoints}).")
+                return
+        elif subdivType == "Subdivision Number":
+            if int(value) < 1:
+                qt.QMessageBox.warning(self, "Subdivision Number Not Valid", "Please give a valid number >= 1.")
+                return
+        elif subdivType == "Spacing Based":
+            if value <= 0:
+                qt.QMessageBox.warning(self, "Spacing Not Valid", "Please give a valid value > 0.")
+                return
+        self.accept()
+
+    def customexec_(self) -> tuple[int, int, str, float]:
+        """Returns (returncode, curveType, subdivType, value)."""
+        returncode = self.exec_()
+        curveType = self.CURVE_TYPES[self.curveTypeCombo.currentText]
+        subdivType = self.subdivTypeCombo.currentText
+        value = self.valueSpinBox.value
+        return (returncode, curveType, subdivType, value)
+
+    def _onSubdivTypeChanged(self, index: int) -> None:
+        if index == 2:
+            self._numberSpacingLabel.setText("Spacing:")
+            spacing = self._get_min_volume_spacing()
+            if spacing != -1.0:
+                self.valueSpinBox.setValue(spacing)
+                self.valueSpinBox.setToolTip("Value based on minimum image spacing.")
+            else:
+                self.valueSpinBox.setToolTip("No image found. Please enter a spacing value manually.")
+        else:
+            self._numberSpacingLabel.setText("Number:")
+            self.valueSpinBox.setValue(10.0 if index == 0 else 100.0)
+            self.valueSpinBox.setToolTip("")
+
+    def _get_min_volume_spacing(self) -> float:
+        volumeNode = slicer.mrmlScene.GetFirstNodeByClass("vtkMRMLScalarVolumeNode")
+        if volumeNode is None:
+            return -1.0
+        return min(volumeNode.GetSpacing())
+
+
 class SVPathPlanning(ScriptedLoadableModule):
     """Uses ScriptedLoadableModule base class, available at:
     https://github.com/Slicer/Slicer/blob/main/Base/Python/slicer/ScriptedLoadableModule.py
@@ -142,7 +260,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         
         # Initialize markups widget
         node = self.ui.currentPathNodeComboBox.currentNode()
-        self.ui.pathBrowserSimpleMarkupsWidget.setCurrentNode(node)
+        self.onCurrentPathChanged(node)
 
         # These connections ensure that we update parameter node when scene is closed
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartCloseEvent, self.onSceneStartClose)
@@ -152,6 +270,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.addPushButton.clicked.connect(self.onAddButtonClicked)
         self.ui.addManuallyPushButton.clicked.connect(self.onAddManuallyButtonClicked)
         self.ui.deletePushButton.clicked.connect(self.onDeleteButtonClicked)
+        self.ui.changeTypePushButton.clicked.connect(self.onChangeTypeButtonClicked)
 
         # Make sure parameter node is initialized (needed for module reload)
         self.initializeParameterNode()
@@ -209,13 +328,34 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         pass
 
     def onCurrentPathChanged(self, node: slicer.vtkMRMLMarkupsCurveNode):
+        self.ui.changeTypePushButton.enabled = node is not None
         if node is None:
+            self.ui.changeTypePushButton.enabled = False
             return
         self.ui.pathBrowserSimpleMarkupsWidget.setCurrentNode(node)
 
-        # NOTE: This will not match the point number reported in legacy simvascular 
+        # NOTE: This will not match the point number reported in legacy simvascular
         # because I am not loading the path points - only the control points and creating a markup curve.
+        # TODO: When creating the loaded path, set n_interpolating to maintain the similar number of path points
         self.ui.pathPointNumberLabel.text = node.GetCurve().GetNumberOfPoints()
+
+        self.ui.changeTypePushButton.enabled = True
+
+    def onChangeTypeButtonClicked(self) -> None:
+        curveNode = self.ui.currentPathNodeComboBox.currentNode()
+        if curveNode is None:
+            return
+        dlg = ChangeTypeDialog(curveNode)
+        returncode, curveType, subdivType, value = dlg.customexec_()
+        if not returncode:
+            return
+        # Save selecions as node attributes
+        curveNode.SetAttribute("SVPathPlanning.SubdivisionType", subdivType)
+        curveNode.SetAttribute("SVPathPlanning.SubdivisionValue", str(value))
+        pointsPerSegment = self.logic.compute_points_per_segment(curveNode, subdivType, value)
+        curveNode.SetCurveType(curveType)
+        curveNode.SetNumberOfPointsPerInterpolatingSegment(pointsPerSegment)
+        self._updatePathPointCount(curveNode)
 
     def _getCurrentAddingMode(self) -> str:
         return self.ui.addModeComboBox.currentText
@@ -395,11 +535,6 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
     def getParameterNode(self):
         return SVPathPlanningParameterNode(super().getParameterNode())
     
-    def get_path_points(self, path: slicer.vtkMRMLMarkupsCurveNode) -> list[pathPoint] | None:
-        """ Returns the curve Points along with their tangent/rotation
-        using GetCurvePointToWorldTransformAtPointIndex() """
-        pass
-
     def compute_insertion_index(
         self,
         curveNode: slicer.vtkMRMLMarkupsCurveNode,
@@ -448,6 +583,31 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
                 best_insert = k + 1
 
         return best_insert
+
+    def compute_points_per_segment(
+        self,
+        curveNode: slicer.vtkMRMLMarkupsCurveNode,
+        subdivType: str,
+        value: float,
+    ) -> int:
+        if subdivType == "Total Number":
+            nSegments = max(1, curveNode.GetNumberOfControlPoints() - 1)
+            return max(1, (int(value) - 1) // nSegments)
+        elif subdivType == "Spacing Based":
+            nc = curveNode.GetNumberOfControlPoints()
+            if nc < 2:
+                return 1
+            # Compute the average distance between control points
+            positions = []
+            for i in range(nc):
+                p = [0.0, 0.0, 0.0]
+                curveNode.GetNthControlPointPosition(i, p)
+                positions.append(np.array(p))
+            distances = [np.linalg.norm(positions[i + 1] - positions[i]) for i in range(nc - 1)]
+            avg_l = sum(distances) / len(distances)
+            return max(1, int(avg_l / value))
+        else:
+            return int(value)
 
     @staticmethod
     def _point_to_segment_distance(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> float:
