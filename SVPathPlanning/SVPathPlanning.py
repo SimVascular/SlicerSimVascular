@@ -460,6 +460,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         curveNode.EndModify(wasModifying)
 
         self._relabelControlPoints(curveNode)
+        self.logic.recompute_path_if_needed(curveNode)
         self._updatePathPointCount(curveNode)
 
     def onAddButtonClicked(self) -> None:
@@ -538,6 +539,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         curveNode.EndModify(wasModifying)
 
         self._relabelControlPoints(curveNode)
+        self.logic.recompute_path_if_needed(curveNode)
         self._updatePathPointCount(curveNode)
 
     def onDeleteButtonClicked(self) -> None:
@@ -552,6 +554,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         curveNode.RemoveNthControlPoint(idx)
         self._relabelControlPoints(curveNode)
+        self.logic.recompute_path_if_needed(curveNode)
         self._updatePathPointCount(curveNode)
 
 
@@ -650,6 +653,19 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
             return max(1, int(avg_l / value))
         else:
             return int(value)
+
+    def recompute_path_if_needed(self, curveNode: slicer.vtkMRMLMarkupsCurveNode) -> None:
+        """ If the path's subdivision type is "Total Number", update the number of 
+        points per interpolating segment as control points are added/deleted to maintain the
+        specified total number of points."""
+        subdivType = curveNode.GetAttribute("SVPathPlanning.SubdivisionType")
+        if subdivType != "Total Number":
+            return
+        savedValueStr = curveNode.GetAttribute("SVPathPlanning.SubdivisionValue")
+        if savedValueStr is None:
+            return
+        pointsPerSegment = self.compute_points_per_segment(curveNode, subdivType, float(savedValueStr))
+        curveNode.SetNumberOfPointsPerInterpolatingSegment(pointsPerSegment)
 
     @staticmethod
     def _point_to_segment_distance(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> float:
