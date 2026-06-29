@@ -301,6 +301,9 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.newPathPushButton.clicked.connect(self.onNewPathButtonClicked)
         self.ui.changeTypePushButton.clicked.connect(self.onChangeTypeButtonClicked)
         self.ui.smoothPushButton.clicked.connect(self.onSmoothButtonClicked)
+        self.ui.pathBrowserSimpleMarkupsWidget.tableWidget().currentCellChanged.connect(
+            self.onControlPointRowChanged
+        )
 
         # Make sure parameter node is initialized (needed for module reload)
         self.initializeParameterNode()
@@ -557,6 +560,17 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._relabelControlPoints(curveNode)
         self.logic.recompute_path_if_needed(curveNode)
         self._updatePathPointCount(curveNode)
+
+    def onControlPointRowChanged(self, currentRow: int, currentColumn: int, previousRow: int, previousColumn: int) -> None:
+        if currentRow < 0:
+            return
+        row = currentRow
+        curveNode = self.ui.currentPathNodeComboBox.currentNode()
+        if curveNode is None:
+            return
+        slicer.modules.markups.logic().JumpSlicesToNthPointInMarkup(
+            curveNode.GetID(), row, True
+        )
 
     def onSmoothButtonClicked(self) -> None:
         curveNode = self.ui.currentPathNodeComboBox.currentNode()
