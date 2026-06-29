@@ -61,7 +61,7 @@ class EnterPointCoordinatesDialog(qt.QDialog):
 
 
 class ChangeTypeDialog(qt.QDialog):
-    """Dialog for changing path curve type and subdivision settings."""
+    """Dialog for creating a path or changing the path curve type and subdivision settings."""
 
     CURVE_TYPES = {
         "Linear": 0,
@@ -70,28 +70,32 @@ class ChangeTypeDialog(qt.QDialog):
         "Polynomial": 3,
     }
 
-    def __init__(self, curveNode: slicer.vtkMRMLMarkupsCurveNode, parent="mainWindow"):
+    def __init__(self, curveNode: slicer.vtkMRMLMarkupsCurveNode = None, parent="mainWindow"):
         super().__init__(slicer.util.mainWindow() if parent == "mainWindow" else parent)
         self._curveNode = curveNode
-        self.setWindowTitle("Change Path Type")
+        self.setWindowTitle("Create New Path" if curveNode is None else "Change Path Type")
         self.setWindowModality(qt.Qt.WindowModal)
         self.setup()
 
     def setup(self) -> None:
         formLayout = qt.QFormLayout()
 
-        formLayout.addRow("Path:", qt.QLabel(self._curveNode.GetName()))
+        if self._curveNode is None:
+            self.nameLineEdit = qt.QLineEdit()
+            formLayout.addRow("Path Name:", self.nameLineEdit)
+        else:
+            formLayout.addRow("Path:", qt.QLabel(self._curveNode.GetName()))
 
         self.curveTypeCombo = qt.QComboBox()
         for name in self.CURVE_TYPES:
             self.curveTypeCombo.addItem(name)
-
-        currentType = self._curveNode.GetCurveType()
-        currentName = "Kochanek Spline" # Default option
-        for k,v in self.CURVE_TYPES.items():
-            if v == currentType:
-                currentName = k
-        self.curveTypeCombo.setCurrentText(currentName)
+        if self._curveNode is not None:
+            currentType = self._curveNode.GetCurveType()
+            currentName = "Kochanek Spline"
+            for k, v in self.CURVE_TYPES.items():
+                if v == currentType:
+                    currentName = k
+            self.curveTypeCombo.setCurrentText(currentName)
         formLayout.addRow("Curve Type:", self.curveTypeCombo)
 
         # SV option - Subdivision Type options
@@ -101,21 +105,27 @@ class ChangeTypeDialog(qt.QDialog):
         self.subdivTypeCombo.addItem("Spacing Based")
         formLayout.addRow("Subdivision Type:", self.subdivTypeCombo)
 
-        savedType = self._curveNode.GetAttribute("SVPathPlanning.SubdivisionType") or "Subdivision Number"
-        self.subdivTypeCombo.setCurrentText(savedType)
-
         self.valueSpinBox = qt.QDoubleSpinBox()
         self.valueSpinBox.setRange(0.001, 10000)
         self.valueSpinBox.setDecimals(3)
-        savedValueStr = self._curveNode.GetAttribute("SVPathPlanning.SubdivisionValue")
-        if savedValueStr is not None:
-            self.valueSpinBox.setValue(float(savedValueStr))
-        else:
-            self.valueSpinBox.setValue(float(self._curveNode.GetNumberOfPointsPerInterpolatingSegment()))
+
+        savedType = "Total Number"
+        self.subdivTypeCombo.setCurrentText(savedType) # Default options
+        self.valueSpinBox.setValue(100.0)
+
+        if self._curveNode is not None:
+            savedType = self._curveNode.GetAttribute("SVPathPlanning.SubdivisionType") or "Subdivision Number"
+            self.subdivTypeCombo.setCurrentText(savedType)
+            savedValueStr = self._curveNode.GetAttribute("SVPathPlanning.SubdivisionValue")
+            self.valueSpinBox.setValue(
+                float(savedValueStr) if savedValueStr is not None
+                else float(self._curveNode.GetNumberOfPointsPerInterpolatingSegment())
+            )
+            
         self._numberSpacingLabel = qt.QLabel("Number:")
         formLayout.addRow(self._numberSpacingLabel, self.valueSpinBox)
         if savedType == "Spacing Based":
-            self._numberSpacingLabel.setText("Spacing:")
+            self._numberSpacingLabel.setText("Spacing (mm):")
 
         buttonBox = qt.QDialogButtonBox()
         buttonBox.setStandardButtons(qt.QDialogButtonBox.Ok | qt.QDialogButtonBox.Cancel)
@@ -130,14 +140,31 @@ class ChangeTypeDialog(qt.QDialog):
         self.subdivTypeCombo.currentIndexChanged.connect(self._onSubdivTypeChanged)
 
     def validateInputs(self) -> None:
+        if self._curveNode is None:
+            name = self.nameLineEdit.text.strip()
+            if not name:
+                qt.QMessageBox.warning(self, "Path Name Empty", "Please give a path name.")
+                return
+            if not all(c.isalnum() or c in '_-' for c in name):
+                qt.QMessageBox.warning(self, "Path Name Not Valid",
+                    "Path names can only contain letters, numbers, hyphens, and underscores.")
+                return
+            if slicer.mrmlScene.GetFirstNodeByName(name):
+                qt.QMessageBox.warning(self, "Path Already Exists",
+                    f"A node named '{name}' already exists. Please use a different name.")
+                return
         subdivType = self.subdivTypeCombo.currentText
         value = self.valueSpinBox.value
         if subdivType == "Total Number":
-            nControlPoints = self._curveNode.GetNumberOfControlPoints()
-            if int(value) < 2 or int(value) <= nControlPoints:
-                qt.QMessageBox.warning(self, "Total Number Not Valid",
-                                       f"Please give a valid number >= 2 and greater than the number of control points ({nControlPoints}).")
+            if int(value) < 2:
+                qt.QMessageBox.warning(self, "Total Number Not Valid", "Please give a valid number >= 2.")
                 return
+            if self._curveNode is not None:
+                nControlPoints = self._curveNode.GetNumberOfControlPoints()
+                if int(value) <= nControlPoints:
+                    qt.QMessageBox.warning(self, "Total Number Not Valid",
+                                           f"Please give a valid number greater than the number of control points ({nControlPoints}).")
+                    return
         elif subdivType == "Subdivision Number":
             if int(value) < 1:
                 qt.QMessageBox.warning(self, "Subdivision Number Not Valid", "Please give a valid number >= 1.")
@@ -148,13 +175,14 @@ class ChangeTypeDialog(qt.QDialog):
                 return
         self.accept()
 
-    def customexec_(self) -> tuple[int, int, str, float]:
-        """Returns (returncode, curveType, subdivType, value)."""
+    def customexec_(self) -> tuple[int, str | None, int, str, float]:
+        """Returns (returncode, name, curveType, subdivType, value). name is None in edit mode."""
         returncode = self.exec_()
+        name = self.nameLineEdit.text.strip() if self._curveNode is None else None
         curveType = self.CURVE_TYPES[self.curveTypeCombo.currentText]
         subdivType = self.subdivTypeCombo.currentText
         value = self.valueSpinBox.value
-        return (returncode, curveType, subdivType, value)
+        return (returncode, name, curveType, subdivType, value)
 
     def _onSubdivTypeChanged(self, index: int) -> None:
         if index == 2:
@@ -270,6 +298,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.addPushButton.clicked.connect(self.onAddButtonClicked)
         self.ui.addManuallyPushButton.clicked.connect(self.onAddManuallyButtonClicked)
         self.ui.deletePushButton.clicked.connect(self.onDeleteButtonClicked)
+        self.ui.newPathPushButton.clicked.connect(self.onNewPathButtonClicked)
         self.ui.changeTypePushButton.clicked.connect(self.onChangeTypeButtonClicked)
 
         # Make sure parameter node is initialized (needed for module reload)
@@ -341,12 +370,25 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         self.ui.changeTypePushButton.enabled = True
 
+    def onNewPathButtonClicked(self) -> None:
+        dlg = ChangeTypeDialog()
+        returncode, name, curveType, subdivType, value = dlg.customexec_()
+        if not returncode:
+            return
+        curveNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsCurveNode", name)
+        curveNode.SetAttribute("SVPathPlanning.SubdivisionType", subdivType)
+        curveNode.SetAttribute("SVPathPlanning.SubdivisionValue", str(value))
+        pointsPerSegment = self.logic.compute_points_per_segment(curveNode, subdivType, value)
+        curveNode.SetCurveType(curveType)
+        curveNode.SetNumberOfPointsPerInterpolatingSegment(pointsPerSegment)
+        self.ui.currentPathNodeComboBox.setCurrentNode(curveNode)
+
     def onChangeTypeButtonClicked(self) -> None:
         curveNode = self.ui.currentPathNodeComboBox.currentNode()
         if curveNode is None:
             return
         dlg = ChangeTypeDialog(curveNode)
-        returncode, curveType, subdivType, value = dlg.customexec_()
+        returncode, _, curveType, subdivType, value = dlg.customexec_()
         if not returncode:
             return
         # Save selecions as node attributes
