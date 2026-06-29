@@ -300,6 +300,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.deletePushButton.clicked.connect(self.onDeleteButtonClicked)
         self.ui.newPathPushButton.clicked.connect(self.onNewPathButtonClicked)
         self.ui.changeTypePushButton.clicked.connect(self.onChangeTypeButtonClicked)
+        self.ui.smoothPushButton.clicked.connect(self.onSmoothButtonClicked)
 
         # Make sure parameter node is initialized (needed for module reload)
         self.initializeParameterNode()
@@ -557,6 +558,18 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic.recompute_path_if_needed(curveNode)
         self._updatePathPointCount(curveNode)
 
+    def onSmoothButtonClicked(self) -> None:
+        curveNode = self.ui.currentPathNodeComboBox.currentNode()
+        if curveNode is None:
+            slicer.util.warningDisplay("Please select a path first.")
+            return
+        if curveNode.GetNumberOfControlPoints() < 3:
+            slicer.util.warningDisplay("At least 3 control points are needed to smooth.")
+            return
+        self.logic.smooth_control_points(curveNode)
+        self._relabelControlPoints(curveNode)
+        self._updatePathPointCount(curveNode)
+
 
 #
 # SVPathPlanningLogic
@@ -653,6 +666,37 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
             return max(1, int(avg_l / value))
         else:
             return int(value)
+
+    def smooth_control_points(
+        self,
+        curveNode: slicer.vtkMRMLMarkupsCurveNode,
+        numModes: int = 2,
+    ) -> None:
+        n = curveNode.GetNumberOfControlPoints()
+        if n < 3:
+            return
+
+        pts = np.zeros((n, 3))
+        for i in range(n):
+            curveNode.GetNthControlPointPosition(i, pts[i])
+
+        # Mirror points to create a closed curve, preventing
+        # FFT boundary artifacts on the open curve (matches SV smoothCurve approach)
+        mirrored = np.concatenate([pts, pts[::-1]], axis=0)
+        N = len(mirrored)
+
+        smoothed_mirrored = np.zeros((N, 3))
+        for dim in range(3):
+            spectrum = np.fft.rfft(mirrored[:, dim])
+            spectrum[numModes:] = 0.0
+            smoothed_mirrored[:, dim] = np.fft.irfft(spectrum, n=N)
+
+        smoothed = smoothed_mirrored[:n]
+
+        wasModifying = curveNode.StartModify()
+        for i in range(n):
+            curveNode.SetNthControlPointPosition(i, *smoothed[i])
+        curveNode.EndModify(wasModifying)
 
     def recompute_path_if_needed(self, curveNode: slicer.vtkMRMLMarkupsCurveNode) -> None:
         """ If the path's subdivision type is "Total Number", update the number of 
