@@ -301,6 +301,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.newPathPushButton.clicked.connect(self.onNewPathButtonClicked)
         self.ui.changeTypePushButton.clicked.connect(self.onChangeTypeButtonClicked)
         self.ui.smoothPushButton.clicked.connect(self.onSmoothButtonClicked)
+        self.ui.resamplePushButton.clicked.connect(self.onResampleButtonClicked)
         self.ui.pathBrowserSimpleMarkupsWidget.tableWidget().currentCellChanged.connect(
             self.onControlPointRowChanged
         )
@@ -580,9 +581,32 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if curveNode.GetNumberOfControlPoints() < 3:
             slicer.util.warningDisplay("At least 3 control points are needed to smooth.")
             return
-        self.logic.smooth_control_points(curveNode)
+        numModes = self.ui.numModesSpinBox.value
+        self.logic.smooth_control_points(curveNode, numModes=numModes)
         self._relabelControlPoints(curveNode)
         self._updatePathPointCount(curveNode)
+        logging.info(
+            f"Smoothed control points of '{curveNode.GetName()}' with {numModes} Fourier mode(s). "
+            f"{curveNode.GetNumberOfControlPoints()} control points."
+        )
+
+    def onResampleButtonClicked(self) -> None:
+        curveNode = self.ui.currentPathNodeComboBox.currentNode()
+        if curveNode is None:
+            slicer.util.warningDisplay("Please select a path first.")
+            return
+        if curveNode.GetNumberOfControlPoints() < 3:
+            slicer.util.warningDisplay("At least 3 control points are needed to resample.")
+            return
+        nBefore = curveNode.GetNumberOfControlPoints()
+        factor = self.ui.resampleFactorSpinBox.value
+        self.logic.resample_control_points(curveNode, factor)
+        self._relabelControlPoints(curveNode)
+        self._updatePathPointCount(curveNode)
+        logging.info(
+            f"Resampled control points of '{curveNode.GetName()}' with factor {factor}x: "
+            f"{nBefore} → {curveNode.GetNumberOfControlPoints()} control points."
+        )
 
 
 #
@@ -711,6 +735,19 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
         for i in range(n):
             curveNode.SetNthControlPointPosition(i, *smoothed[i])
         curveNode.EndModify(wasModifying)
+
+    def resample_control_points(
+        self,
+        curveNode: slicer.vtkMRMLMarkupsCurveNode,
+        resampleFactor: float = 2.0,
+    ) -> None:
+        n = curveNode.GetNumberOfControlPoints()
+        if n < 3:
+            return
+        newN = max(3, round(n * resampleFactor))
+        totalLength = curveNode.GetCurveLengthWorld()
+        sampleDist = totalLength / newN
+        curveNode.ResampleCurveWorld(sampleDist)
 
     def recompute_path_if_needed(self, curveNode: slicer.vtkMRMLMarkupsCurveNode) -> None:
         """ If the path's subdivision type is "Total Number", update the number of 
