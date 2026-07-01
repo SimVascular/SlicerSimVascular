@@ -6,6 +6,7 @@ set(MODULE_PYTHON_SCRIPTS
   ${MODULE_NAME}.py
   SVHomeLib/__init__.py
   SVHomeLib/SVHomeSubjectHierarchyPlugin.py
+  SVHomeLib/path_io.py
   )
 
 set(MODULE_PYTHON_RESOURCES

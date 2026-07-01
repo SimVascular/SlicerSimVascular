@@ -16,6 +16,7 @@ from slicer.parameterNodeWrapper import (
 )
 
 from slicer import vtkMRMLScalarVolumeNode
+from SVHomeLib.path_io import read_pth_file
 
 
 #
@@ -558,60 +559,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         return matrix
 
     def _read_data_from_pth_file(self, file_path: Path) -> slicer.vtkMRMLMarkupsCurveNode | None:
-        """Parses a SimVascular .pth file into a vtkMRMLMarkupsCurveNode.
-        A .pth file has two different point lists:
-        - <control_points>: the sparse points the user placed/edited.
-        - <path_points>: a dense set of points SimVascular resamples along
-          the spline through the control points (count set by the path's
-          "calculation_number" attribute), each carrying a tangent and
-          rotation -- the local reference frame SimVascular uses to cut
-          perpendicular cross-sections for segmentation. 
-            curve node generates its own dense, interpolated curve from the control points instead.
-        """
-
-        try:
-            text = file_path.read_text(encoding="utf-8")
-            if text.lstrip().startswith("<?xml"):
-                text = text.split("?>", 1)[1]
-            root = ET.fromstring(f"<root>{text}</root>")
-        except ET.ParseError as e:
-            raise RuntimeError(f"Error parsing {file_path}: {e}")
-
-        path_element = root.find("path")
-        if path_element is None:
-            print(f"Invalid .pth file: 'path' tag not found in {file_path}")
-            return None
-
-        curve_node = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsCurveNode", file_path.stem)
-        curve_node.SetCurveTypeToKochanekSpline()
-        curve_node.CreateDefaultDisplayNodes()
-
-        # Read all XML attributes from the <path> tag and save as node attributes
-        # This includes id, method, calculation_number, spacing, reslice_size, etc.
-        for attr_name, attr_value in path_element.attrib.items():
-            curve_node.SetAttribute(attr_name, attr_value)
-
-        display_node = curve_node.GetDisplayNode()
-        if display_node:
-            sv_point_size = path_element.get("point_size")
-            if sv_point_size:
-                try:
-                    # TODO: How to translate Simvascualr point size?
-                    display_node.SetGlyphScale(float(sv_point_size))
-                except ValueError:
-                    pass
-
-        # Read in the sparse, user-editable control points (see docstring).
-        control_points = root.findall(".//control_points/point")
-        for cp in control_points:
-            x = float(cp.get("x"))
-            y = float(cp.get("y"))
-            z = float(cp.get("z"))
-
-            # Coordinate conversion - LPS to RAS
-            curve_node.AddControlPoint(vtk.vtkVector3d(-x, -y, z))
-
-        return curve_node
+        return read_pth_file(file_path)
 
 #
 # SVHomeTest
