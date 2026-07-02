@@ -16,7 +16,7 @@ from slicer.parameterNodeWrapper import (
 )
 
 from slicer import vtkMRMLScalarVolumeNode
-from SVHomeLib.path_io import read_pth_file
+from SVHomeLib.path_io import read_legacy_pth_file, write_legacy_pth_file
 
 
 #
@@ -117,7 +117,8 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         # Buttons
         self.ui.loadLegacyProjPushButton.clicked.connect(self.onLoadLegacyProjPushButton)
-        
+        self.ui.saveLegacyProjPushButton.clicked.connect(self.onSaveLegacyProjPushButton)
+
         # Connect buttons to switch modules
         self.ui.pathPlanningPushButton.clicked.connect(lambda : self.switchModule("SVPathPlanning"))
         self.ui.meshingPushButton.clicked.connect(lambda : self.switchModule("SVMeshing"))
@@ -216,7 +217,19 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 f"Please choose a different folder.",
                 windowTitle="Invalid Project"
             )
-        
+
+    def onSaveLegacyProjPushButton(self) -> None:
+        """Saves the current paths to a legacy SimVascular project directory."""
+        folder_path: str = qt.QFileDialog.getExistingDirectory(
+            slicer.util.mainWindow(),
+            'Save Legacy Project',
+        )
+
+        if not folder_path:
+            return None
+
+        self.logic.save_legacy_project(folder_path)
+
 
 #
 # SVHomeLogic
@@ -279,6 +292,31 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                 self._load_simulations_folder(folder_dir, shNode, folderItemID)
 
         return projectItemID
+
+    def save_legacy_project(self, project_dir: str) -> None:
+        pdir = Path(project_dir)
+        self._save_legacy_paths_folder(pdir / "Paths")
+
+    def _save_legacy_paths_folder(self, folder_dir: Path) -> None:
+        """Writes every SVPath-tagged markups curve node in the scene out as a
+        legacy .pth file (see write_legacy_pth_file)."""
+        path_nodes = [
+            node for node in slicer.util.getNodesByClass("vtkMRMLMarkupsCurveNode")
+            if node.GetAttribute("SVPath") == "1"
+        ]
+        if not path_nodes:
+            slicer.util.infoDisplay("No paths in the scene to save.")
+            return
+
+        folder_dir.mkdir(parents=True, exist_ok=True)
+        for node in path_nodes:
+            file_path = folder_dir / f"{node.GetName()}.pth"
+            try:
+                write_legacy_pth_file(node, file_path)
+            except Exception as e:
+                raise RuntimeError(f"Failed to save path '{node.GetName()}' to {file_path}: {e}")
+
+        slicer.util.infoDisplay(f"Saved {len(path_nodes)} path(s) to {folder_dir}")
 
     def _load_mesh_folder(self, folder_dir: Path, shNode, meshesFolderItemID) -> None:
         """Groups mesh files by filename stem (e.g. XXX.vtp, XXX.vtu, XXX.msh
@@ -559,7 +597,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         return matrix
 
     def _read_data_from_pth_file(self, file_path: Path) -> slicer.vtkMRMLMarkupsCurveNode | None:
-        return read_pth_file(file_path)
+        return read_legacy_pth_file(file_path)
 
 #
 # SVHomeTest

@@ -21,8 +21,16 @@ class PathMethod(IntEnum):
             PathMethod.SPACING: "Spacing Based",
         }[self]
 
+    @classmethod
+    def from_subdiv_type(cls, subdiv_type: str) -> "PathMethod":
+        return {
+            "Total Number": cls.TOTAL_NUMBER,
+            "Subdivision Number": cls.SUBDIVISION,
+            "Spacing Based": cls.SPACING,
+        }[subdiv_type]
 
-def read_pth_file(file_path: Path) -> slicer.vtkMRMLMarkupsCurveNode | None:
+
+def read_legacy_pth_file(file_path: Path) -> slicer.vtkMRMLMarkupsCurveNode | None:
     """Parses a SimVascular .pth file into a vtkMRMLMarkupsCurveNode.
     A .pth file has two different point lists:
     - <control_points>: the sparse points the user placed/edited.
@@ -48,6 +56,7 @@ def read_pth_file(file_path: Path) -> slicer.vtkMRMLMarkupsCurveNode | None:
     curve_node = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsCurveNode", file_path.stem)
     curve_node.SetCurveTypeToKochanekSpline()
     curve_node.CreateDefaultDisplayNodes()
+    curve_node.SetAttribute("SVPath", "1")
 
     # Read all XML attributes from the <path> tag and save as node attributes
     # This includes id, method, calculation_number, spacing, reslice_size, etc.
@@ -96,3 +105,93 @@ def read_pth_file(file_path: Path) -> slicer.vtkMRMLMarkupsCurveNode | None:
 
     curve_node.SetNumberOfPointsPerInterpolatingSegment(pts_per_seg)
     return curve_node
+
+def _ras_to_lps_matrix() -> vtk.vtkMatrix4x4:
+    """SimVascular .pth files store points/vectors in LPS; Slicer curve nodes use RAS.
+    This is a pure axis flip with no translation, so the same matrix can transform
+    both positions and direction vectors (tangent/rotation)."""
+    matrix = vtk.vtkMatrix4x4()
+    matrix.Identity()
+    matrix.SetElement(0, 0, -1)
+    matrix.SetElement(1, 1, -1)
+    return matrix
+
+
+def write_legacy_pth_file(curve_node: slicer.vtkMRMLMarkupsCurveNode, file_path: str | Path) -> None:
+    """Serializes a vtkMRMLMarkupsCurveNode into a legacy SimVascular .pth file.
+    Inverse of read_legacy_pth_file (see its docstring for the file format)."""
+    file_path = Path(file_path)
+    subdiv_type = curve_node.GetAttribute("SVPathPlanning.SubdivisionType")
+    subdiv_value_str = curve_node.GetAttribute("SVPathPlanning.SubdivisionValue")
+    if subdiv_type and subdiv_value_str:
+        method = PathMethod.from_subdiv_type(subdiv_type)
+        subdiv_value = float(subdiv_value_str)
+        if method == PathMethod.SPACING:
+            spacing = subdiv_value
+            calculation_number = int(curve_node.GetAttribute("calculation_number") or 100)
+        else:
+            calculation_number = int(subdiv_value)
+            spacing = float(curve_node.GetAttribute("spacing") or 0.1)
+    else:
+        method = PathMethod(int(curve_node.GetAttribute("method") or 0))
+        calculation_number = int(curve_node.GetAttribute("calculation_number") or 100)
+        spacing = float(curve_node.GetAttribute("spacing") or 0.1)
+
+    path_attrs = {
+        "id": curve_node.GetAttribute("id") or "0",
+        "method": str(int(method)),
+        "calculation_number": str(calculation_number),
+        "spacing": str(spacing),
+        "version": curve_node.GetAttribute("version") or "1.0",
+    }
+    # Not every .pth file has these attributes - only write them back if they were
+    # actually present on the node (e.g. from a previously loaded .pth file).
+    for optional_attr in ("reslice_size", "point_2D_display_size", "point_size"):
+        value = curve_node.GetAttribute(optional_attr)
+        if value is not None:
+            path_attrs[optional_attr] = value
+
+    path_element = ET.Element("path", path_attrs)
+    timestep_element = ET.SubElement(path_element, "timestep", {"id": "0"})
+    path_element_tag = ET.SubElement(timestep_element, "path_element", {
+        "method": path_attrs["method"],
+        "calculation_number": path_attrs["calculation_number"],
+        "spacing": path_attrs["spacing"],
+    })
+
+    ras_to_lps = _ras_to_lps_matrix()
+
+    # Write the sparse, user-editable control points (see read_legacy_pth_file docstring).
+    control_points_element = ET.SubElement(path_element_tag, "control_points")
+    nc = curve_node.GetNumberOfControlPoints()
+    for i in range(nc):
+        pos = [0.0, 0.0, 0.0]
+        curve_node.GetNthControlPointPosition(i, pos)
+        x, y, z, _ = ras_to_lps.MultiplyPoint((*pos, 1.0))
+        ET.SubElement(control_points_element, "point", {
+            "id": str(i), "x": str(x), "y": str(y), "z": str(z),
+        })
+
+    # Write the dense, resampled path points with their tangent/rotation frame.
+    path_points_element = ET.SubElement(path_element_tag, "path_points")
+    num_points = curve_node.GetCurve().GetNumberOfPoints()
+    curve_point_matrix = vtk.vtkMatrix4x4()
+    lps_matrix = vtk.vtkMatrix4x4()
+    for i in range(num_points):
+        curve_node.GetCurvePointToWorldTransformAtPointIndex(i, curve_point_matrix)
+        # Apply the RAS-to-LPS flip to the whole frame before extracting pos/tangent/rotation.
+        vtk.vtkMatrix4x4.Multiply4x4(ras_to_lps, curve_point_matrix, lps_matrix)
+        pos = [lps_matrix.GetElement(r, 3) for r in range(3)]
+        rotation = [lps_matrix.GetElement(r, 0) for r in range(3)]
+        tangent = [lps_matrix.GetElement(r, 2) for r in range(3)]
+
+        path_point_element = ET.SubElement(path_points_element, "path_point", {"id": str(i)})
+        ET.SubElement(path_point_element, "pos", {"x": str(pos[0]), "y": str(pos[1]), "z": str(pos[2])})
+        ET.SubElement(path_point_element, "tangent", {"x": str(tangent[0]), "y": str(tangent[1]), "z": str(tangent[2])})
+        ET.SubElement(path_point_element, "rotation", {"x": str(rotation[0]), "y": str(rotation[1]), "z": str(rotation[2])})
+
+    ET.indent(path_element, space="    ")
+    xml_body = ET.tostring(path_element, encoding="unicode")
+    file_path.write_text(
+        f'<?xml version="1.0" encoding="UTF-8" ?>\n<format version="1.0" />\n{xml_body}\n', encoding="utf-8"
+    )

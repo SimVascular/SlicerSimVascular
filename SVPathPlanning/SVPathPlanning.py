@@ -19,6 +19,16 @@ from slicer.parameterNodeWrapper import (
 # SVPathPlanning
 #
 
+@dataclass
+class PathPoint:
+    """A point along the dense, interpolated path curve, with the local
+    tangent/rotation frame needed to serialize the legacy .pth 'path_points' format."""
+    pos: np.ndarray
+    tangent: np.ndarray
+    rotation: np.ndarray
+    id: int
+
+
 class EnterPointCoordinatesDialog(qt.QDialog):
     """ Enter Point Coordinates dialog """
 
@@ -282,6 +292,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic = SVPathPlanningLogic()
 
         # Connections
+        self.ui.currentPathNodeComboBox.addAttribute("vtkMRMLMarkupsCurveNode", "SVPath", "1") # Filter for SVPath nodes
         self.ui.currentPathNodeComboBox.currentNodeChanged.connect(self.onCurrentPathChanged)
         # The default node type is a vtkMRMLMarkupsFiducialNode
         self.ui.pathBrowserSimpleMarkupsWidget.markupsSelectorComboBox().nodeTypes = ["vtkMRMLMarkupsCurveNode"]
@@ -381,12 +392,35 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if not returncode:
             return
         curveNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsCurveNode", name)
+        curveNode.SetAttribute("SVPath", "1")
         curveNode.SetAttribute("SVPathPlanning.SubdivisionType", subdivType)
         curveNode.SetAttribute("SVPathPlanning.SubdivisionValue", str(value))
         pointsPerSegment = self.logic.compute_points_per_segment(curveNode, subdivType, value)
         curveNode.SetCurveType(curveType)
         curveNode.SetNumberOfPointsPerInterpolatingSegment(pointsPerSegment)
+        self._addNodeToPathsFolder(curveNode)
         self.ui.currentPathNodeComboBox.setCurrentNode(curveNode)
+
+    def _addNodeToPathsFolder(self, node: slicer.vtkMRMLNode) -> None:
+        """Places `node` under a "Paths" subject hierarchy folder. If the scene has a
+        SimVascular project loaded, reuses that project's existing "Paths" folder.
+        Otherwise creates/reuses a top-level one."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        sceneItemID = shNode.GetSceneItemID()
+
+        parentItemID = sceneItemID
+        childItemIDs = vtk.vtkIdList()
+        shNode.GetItemChildren(sceneItemID, childItemIDs)
+        for i in range(childItemIDs.GetNumberOfIds()):
+            itemID = childItemIDs.GetId(i)
+            if shNode.GetItemAttribute(itemID, "SimVascularProject"):
+                parentItemID = itemID
+                break
+
+        pathsFolderItemID = shNode.GetItemChildWithName(parentItemID, "Paths")
+        if not pathsFolderItemID:
+            pathsFolderItemID = shNode.CreateFolderItem(parentItemID, "Paths")
+        shNode.CreateItem(pathsFolderItemID, node)
 
     def onChangeTypeButtonClicked(self) -> None:
         curveNode = self.ui.currentPathNodeComboBox.currentNode()
@@ -595,8 +629,8 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if curveNode is None:
             slicer.util.warningDisplay("Please select a path first.")
             return
-        if curveNode.GetNumberOfControlPoints() < 3:
-            slicer.util.warningDisplay("At least 3 control points are needed to resample.")
+        if curveNode.GetNumberOfControlPoints() < 2:
+            slicer.util.warningDisplay("At least 2 control points are needed to resample.")
             return
         nBefore = curveNode.GetNumberOfControlPoints()
         factor = self.ui.resampleFactorSpinBox.value
@@ -742,9 +776,9 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
         resampleFactor: float = 2.0,
     ) -> None:
         n = curveNode.GetNumberOfControlPoints()
-        if n < 3:
+        if n < 2:
             return
-        newN = max(3, round(n * resampleFactor))
+        newN = max(2, round(n * resampleFactor))
         totalLength = curveNode.GetCurveLengthWorld()
         sampleDist = totalLength / newN
         curveNode.ResampleCurveWorld(sampleDist)
@@ -792,6 +826,25 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
             toIndex -= 1
         curveNode.InsertControlPoint(toIndex, pos, label)
         curveNode.EndModify(wasModifying)
+
+    def get_path_point(
+        self,
+        curveNode: slicer.vtkMRMLMarkupsCurveNode,
+        index: int,
+    ) -> PathPoint:
+        """Get the position, tangent, and rotation of the dense curve point at `index`.
+        Tangent/rotation come from vtkMRMLMarkupsCurveNode::GetCurvePointToWorldTransformAtPointIndex.
+        """
+        matrix = vtk.vtkMatrix4x4()
+        curveNode.GetCurvePointToWorldTransformAtPointIndex(index, matrix)
+        pos = np.array([matrix.GetElement(r, 3) for r in range(3)])
+        rotation = np.array([matrix.GetElement(r, 0) for r in range(3)])
+        tangent = np.array([matrix.GetElement(r, 2) for r in range(3)])
+        return PathPoint(pos=pos, tangent=tangent, rotation=rotation, id=index)
+
+    def get_path_points(self, curveNode: slicer.vtkMRMLMarkupsCurveNode) -> list[PathPoint]:
+        numPoints = curveNode.GetCurve().GetNumberOfPoints()
+        return [self.get_path_point(curveNode, i) for i in range(numPoints)]
 
 #
 # SVPathPlanningTest

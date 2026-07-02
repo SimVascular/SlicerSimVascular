@@ -6,7 +6,7 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>456</width>
+    <width>520</width>
     <height>491</height>
    </rect>
   </property>
@@ -40,6 +40,12 @@
         </property>
         <property name="hideChildNodeTypes">
          <stringlist notr="true"/>
+        </property>
+        <property name="addEnabled">
+         <bool>false</bool>
+        </property>
+        <property name="removeEnabled">
+         <bool>false</bool>
         </property>
         <property name="interactionNodeSingletonTag">
          <string notr="true"/>
@@ -199,6 +205,9 @@
           <property name="toolTip">
            <string>Number of Fourier modes to keep (lower = more smoothing)</string>
           </property>
+          <property name="suffix">
+           <string> modes</string>
+          </property>
           <property name="minimum">
            <number>1</number>
           </property>
@@ -207,9 +216,6 @@
           </property>
           <property name="value">
            <number>2</number>
-          </property>
-          <property name="suffix">
-           <string> modes</string>
           </property>
          </widget>
         </item>
@@ -225,23 +231,23 @@
           <property name="toolTip">
            <string>Resample factor. Result has round(N x factor) control points. Values &lt; 1 downsample.</string>
           </property>
-          <property name="minimum">
-           <double>0.1</double>
-          </property>
-          <property name="maximum">
-           <double>20.0</double>
-          </property>
-          <property name="singleStep">
-           <double>0.1</double>
+          <property name="suffix">
+           <string>x</string>
           </property>
           <property name="decimals">
            <number>1</number>
           </property>
-          <property name="value">
-           <double>2.0</double>
+          <property name="minimum">
+           <double>0.100000000000000</double>
           </property>
-          <property name="suffix">
-           <string>x</string>
+          <property name="maximum">
+           <double>20.000000000000000</double>
+          </property>
+          <property name="singleStep">
+           <double>0.100000000000000</double>
+          </property>
+          <property name="value">
+           <double>2.000000000000000</double>
           </property>
          </widget>
         </item>
