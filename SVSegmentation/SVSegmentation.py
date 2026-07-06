@@ -1,7 +1,7 @@
 import logging
-import os
 from typing import Annotated
 
+import numpy as np
 import vtk
 
 import slicer
@@ -15,6 +15,7 @@ from slicer.parameterNodeWrapper import (
 )
 
 from slicer import vtkMRMLScalarVolumeNode
+from SVPathPlanning import SVPathPlanningLogic
 
 
 #
@@ -32,7 +33,7 @@ class SVSegmentation(ScriptedLoadableModule):
         self.parent.title = _("SVSegmentation")  # TODO: make this more human readable by adding spaces
         # TODO: set categories (folders where the module shows up in the module selector)
         self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular")]
-        self.parent.dependencies = []  # TODO: add here list of module names that this module requires
+        self.parent.dependencies = ["SVPathPlanning"]
         self.parent.contributors = ["John Doe (AnyWare Corp.)"]  # TODO: replace with "Firstname Lastname (Organization)"
         # TODO: update with short description of the module and a link to online module documentation
         # _() function marks text as translatable to other languages
@@ -55,9 +56,13 @@ and Steve Pieper, Isomics, Inc. and was partially funded by NIH grant 3P41RR0132
 @parameterNodeWrapper
 class SVSegmentationParameterNode:
     """
-    The parameters needed by module.
+    inputPath - the path (markups curve) to reslice along.
+    inputVolume - the volume to reformat.
+    resliceSize - in-plane field of view (mm) of the reformatted cross-section square.
     """
-    pass
+    inputPath: slicer.vtkMRMLMarkupsCurveNode
+    inputVolume: vtkMRMLScalarVolumeNode
+    resliceSize: Annotated[float, WithinRange(0.1, 500)] = 5.0
 
 
 #
@@ -103,9 +108,20 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartCloseEvent, self.onSceneStartClose)
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.EndCloseEvent, self.onSceneEndClose)
 
-        # Buttons
+        # Filter the path selector to only show path nodes
+        self.ui.inputPathSelector.addAttribute("vtkMRMLMarkupsCurveNode", "SVPath", "1")
+
+        self.ui.inputPathSelector.currentNodeChanged.connect(self.onInputPathChanged)
+        self.ui.inputVolumeSelector.currentNodeChanged.connect(self.onInputVolumeChanged)
+        self.ui.resliceDoubleSlider.valueChanged.connect(self.onResliceSliderValueChanged)
+        self.ui.sliceSizeDoubleSpinBox.valueChanged.connect(self.onResliceSizeChanged)
+
         # Make sure parameter node is initialized (needed for module reload)
         self.initializeParameterNode()
+
+        # Initialize slice nodes
+        self.onInputPathChanged(self.ui.inputPathSelector.currentNode())
+        self.onInputVolumeChanged(self.ui.inputVolumeSelector.currentNode())
 
     def cleanup(self) -> None:
         """Called when the application closes and the module widget is destroyed."""
@@ -156,6 +172,62 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             # ui element that needs connection.
             self._parameterNodeGuiTag = self._parameterNode.connectGui(self.ui)
 
+    def onInputPathChanged(self, curveNode) -> None:
+        if curveNode is not None:
+            resliceSizeAttr = curveNode.GetAttribute("reslice_size")
+            if resliceSizeAttr:
+                self._parameterNode.resliceSize = float(resliceSizeAttr)
+        self._updateResliceSliderRange()
+        self._checkCanReslice()
+        self._updateReslice()
+
+    def onInputVolumeChanged(self, volumeNode) -> None:
+        if volumeNode is not None:
+            slicer.util.setSliceViewerLayers(background=volumeNode)
+        self._checkCanReslice()
+        self._updateReslice()
+
+    def onResliceSliderValueChanged(self, value: float) -> None:
+        self._updateReslice(value)
+
+    def onResliceSizeChanged(self, value: float) -> None:
+        self._updateReslice()
+
+    def _updateResliceSliderRange(self) -> None:
+        curveNode = self.ui.inputPathSelector.currentNode()
+        numPoints = curveNode.GetCurve().GetNumberOfPoints() if curveNode else 0
+        slider = self.ui.resliceDoubleSlider
+        wasBlocked = slider.blockSignals(True)
+        if numPoints <= 1:
+            slider.minimum = 0
+            slider.maximum = 0
+        else:
+            slider.minimum = 0
+            slider.maximum = numPoints - 1
+            slider.singleStep = 1
+        slider.value = 0
+        slider.blockSignals(wasBlocked)
+
+    def _checkCanReslice(self, caller=None, event=None) -> None:
+        curveNode = self.ui.inputPathSelector.currentNode()
+        volumeNode = self.ui.inputVolumeSelector.currentNode()
+        canReslice = bool(curveNode and volumeNode)
+        numPoints = curveNode.GetCurve().GetNumberOfPoints() if canReslice else 0
+        self.ui.resliceDoubleSlider.enabled = canReslice and numPoints > 1
+        self.ui.sliceSizeDoubleSpinBox.enabled = canReslice
+
+    def _updateReslice(self, sliderValue: float | None = None) -> None:
+        curveNode = self.ui.inputPathSelector.currentNode()
+        volumeNode = self.ui.inputVolumeSelector.currentNode()
+        if not curveNode or not volumeNode:
+            return
+        if sliderValue is None:
+            sliderValue = self.ui.resliceDoubleSlider.value
+        redSliceNode = slicer.mrmlScene.GetNodeByID("vtkMRMLSliceNodeRed")
+        self.logic.updateReslice(
+            curveNode, volumeNode, self.ui.sliceSizeDoubleSpinBox.value, redSliceNode, sliderValue
+        )
+
 
 #
 # SVSegmentationLogic
@@ -179,7 +251,38 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
     def getParameterNode(self):
         return SVSegmentationParameterNode(super().getParameterNode())
 
-    
+    def updateSliceToPathPoint(self, sliceNode, curveNode, pointIndex: int, fovMm: float) -> None:
+        """Reformat sliceNode to the cross-section perpendicular to curveNode's
+        tangent at the given dense curve-point index."""
+        if not sliceNode or not curveNode:
+            return
+        path_logic = slicer.util.getModuleLogic("SVPathPlanning")
+        pathPoint = path_logic.get_path_point(curveNode, pointIndex)
+        with slicer.util.RenderBlocker():
+            # N must be the slice's normal (perpendicular to the vessel), which is the
+            # tangent direction; T is an in-plane axis, which is the curve's own normal.
+            sliceNode.SetSliceToRASByNTP(
+                *pathPoint.tangent,
+                *pathPoint.rotation,
+                *pathPoint.pos,
+                0,
+            )
+            sliceNode.JumpSliceByCentering(*pathPoint.pos)
+            currentFov = sliceNode.GetFieldOfView()
+            sliceNode.SetFieldOfView(fovMm, fovMm, currentFov[2])
+
+    def updateReslice(
+        self, curveNode, volumeNode, resliceSize: float, sliceNode, sliderValue: float
+    ) -> None:
+        if not curveNode or not volumeNode or not sliceNode:
+            return
+        numPoints = curveNode.GetCurve().GetNumberOfPoints()
+        if numPoints == 0:
+            return
+        pointIndex = int(max(0, min(numPoints - 1, round(sliderValue))))
+        self.updateSliceToPathPoint(sliceNode, curveNode, pointIndex, resliceSize)
+
+
 #
 # SVSegmentationTest
 #
