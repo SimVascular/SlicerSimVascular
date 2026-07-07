@@ -3,6 +3,7 @@ from typing import Annotated
 
 import numpy as np
 import vtk
+import qt
 
 import slicer
 from slicer.i18n import tr as _
@@ -16,6 +17,64 @@ from slicer.parameterNodeWrapper import (
 
 from slicer import vtkMRMLScalarVolumeNode
 from SVPathPlanning import SVPathPlanningLogic
+
+
+#
+# CreateContourGroupDialog
+#
+
+
+class CreateContourGroupDialog(qt.QDialog):
+    """Dialog for creating a new contour group (segmentation node) and choosing its path."""
+
+    def __init__(self, parent="mainWindow"):
+        super().__init__(slicer.util.mainWindow() if parent == "mainWindow" else parent)
+        self.setWindowTitle("Create New Contour Group")
+        self.setWindowModality(qt.Qt.WindowModal)
+        self._nameEdited = False
+        self.setup()
+
+    def setup(self) -> None:
+        formLayout = qt.QFormLayout()
+
+        self.pathNodeCombo = slicer.qMRMLNodeComboBox()
+        self.pathNodeCombo.nodeTypes = ["vtkMRMLMarkupsCurveNode"]
+        self.pathNodeCombo.addAttribute("vtkMRMLMarkupsCurveNode", "SVPath", "1")
+        self.pathNodeCombo.noneEnabled = False
+        self.pathNodeCombo.addEnabled = False
+        self.pathNodeCombo.removeEnabled = False
+        self.pathNodeCombo.setMRMLScene(slicer.mrmlScene)
+        formLayout.addRow("Path:", self.pathNodeCombo)
+
+        self.nameLineEdit = qt.QLineEdit()
+        formLayout.addRow("Group Name:", self.nameLineEdit)
+
+        buttonBox = qt.QDialogButtonBox()
+        buttonBox.setStandardButtons(qt.QDialogButtonBox.Ok | qt.QDialogButtonBox.Cancel)
+        mainLayout = qt.QVBoxLayout()
+        mainLayout.addLayout(formLayout)
+        mainLayout.addWidget(buttonBox)
+        self.setLayout(mainLayout)
+        buttonBox.accepted.connect(self.accept)
+        buttonBox.rejected.connect(self.reject)
+
+        self.pathNodeCombo.currentNodeChanged.connect(self._onPathChanged)
+        self.nameLineEdit.textEdited.connect(self._onNameEdited)
+        self._onPathChanged(self.pathNodeCombo.currentNode())
+
+    def _onPathChanged(self, pathNode) -> None:
+        if pathNode is not None and not self._nameEdited:
+            self.nameLineEdit.text = pathNode.GetName()
+
+    def _onNameEdited(self, _text) -> None:
+        self._nameEdited = True
+
+    def customexec_(self) -> tuple:
+        """Returns (returncode, name, pathNode)."""
+        returncode = self.exec_()
+        name = self.nameLineEdit.text.strip()
+        pathNode = self.pathNodeCombo.currentNode()
+        return (returncode, name, pathNode)
 
 
 #
@@ -106,6 +165,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._parameterNode = None
         self._parameterNodeGuiTag = None
         self._previousLayout = None
+        self._currentPathNode = None
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -137,10 +197,11 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartCloseEvent, self.onSceneStartClose)
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.EndCloseEvent, self.onSceneEndClose)
 
-        # Filter the path selector to only show path nodes
-        self.ui.inputPathSelector.addAttribute("vtkMRMLMarkupsCurveNode", "SVPath", "1")
+        # Filter the contour group selector to only show SimVascular contour-group segmentation nodes
+        self.ui.contourGroupMRMLNodeComboBox.addAttribute("vtkMRMLSegmentationNode", "SVContourGroup", "1")
 
-        self.ui.inputPathSelector.currentNodeChanged.connect(self.onInputPathChanged)
+        self.ui.contourGroupMRMLNodeComboBox.currentNodeChanged.connect(self.onContourGroupChanged)
+        self.ui.newGroupPushButton.clicked.connect(self.onNewGroupButtonClicked)
         self.ui.inputVolumeSelector.currentNodeChanged.connect(self.onInputVolumeChanged)
         self.ui.resliceDoubleSlider.valueChanged.connect(self.onResliceSliderValueChanged)
         self.ui.sliceSizeDoubleSpinBox.valueChanged.connect(self.onResliceSizeChanged)
@@ -149,7 +210,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.initializeParameterNode()
 
         # Initialize slice nodes
-        self.onInputPathChanged(self.ui.inputPathSelector.currentNode())
+        self.onContourGroupChanged(self.ui.contourGroupMRMLNodeComboBox.currentNode())
         self.onInputVolumeChanged(self.ui.inputVolumeSelector.currentNode())
 
     def cleanup(self) -> None:
@@ -211,14 +272,56 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             # ui element that needs connection.
             self._parameterNodeGuiTag = self._parameterNode.connectGui(self.ui)
 
-    def onInputPathChanged(self, curveNode) -> None:
-        if curveNode is not None:
-            resliceSizeAttr = curveNode.GetAttribute("reslice_size")
+    def onContourGroupChanged(self, segNode) -> None:
+        pathNode = None
+        if segNode is not None:
+            pathNodeID = segNode.GetAttribute("SVSegmentation.PathNodeID")
+            pathNode = slicer.mrmlScene.GetNodeByID(pathNodeID) if pathNodeID else None
+            if pathNode is None:
+                raise RuntimeError(
+                    f"Contour group '{segNode.GetName()}' has no associated path "
+                    "Every contour group must be linked to a path."
+                )
+        self._currentPathNode = pathNode
+        self.ui.pathNameLabel.text = pathNode.GetName() if pathNode else ""
+        if pathNode is not None:
+            resliceSizeAttr = pathNode.GetAttribute("reslice_size")
             if resliceSizeAttr:
                 self._parameterNode.resliceSize = float(resliceSizeAttr)
         self._updateResliceSliderRange()
         self._checkCanReslice()
         self._updateReslice()
+
+    def onNewGroupButtonClicked(self) -> None:
+        dlg = CreateContourGroupDialog()
+        returncode, name, pathNode = dlg.customexec_()
+        if not returncode or pathNode is None:
+            return
+        groupName = name or f"{pathNode.GetName()} segmentation"
+        segNode = self.logic.createContourGroup(groupName, pathNode, self.ui.inputVolumeSelector.currentNode())
+        self._addNodeToSegmentationsFolder(segNode)
+        self.ui.contourGroupMRMLNodeComboBox.setCurrentNode(segNode)
+
+    def _addNodeToSegmentationsFolder(self, node: slicer.vtkMRMLNode) -> None:
+        """Places `node` under a "Segmentations" subject hierarchy folder. If the scene has a
+        SimVascular project loaded, reuses that project's existing "Segmentations" folder.
+        Otherwise creates/reuses a top-level one."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        sceneItemID = shNode.GetSceneItemID()
+
+        parentItemID = sceneItemID
+        childItemIDs = vtk.vtkIdList()
+        shNode.GetItemChildren(sceneItemID, childItemIDs)
+        for i in range(childItemIDs.GetNumberOfIds()):
+            itemID = childItemIDs.GetId(i)
+            if shNode.GetItemAttribute(itemID, "SimVascularProject"):
+                parentItemID = itemID
+                break
+
+        segmentationsFolderItemID = shNode.GetItemChildWithName(parentItemID, "Segmentations")
+        if not segmentationsFolderItemID:
+            segmentationsFolderItemID = shNode.CreateFolderItem(parentItemID, "Segmentations")
+        shNode.CreateItem(segmentationsFolderItemID, node)
 
     def onInputVolumeChanged(self, volumeNode) -> None:
         if volumeNode is not None:
@@ -233,7 +336,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._updateReslice()
 
     def _updateResliceSliderRange(self) -> None:
-        curveNode = self.ui.inputPathSelector.currentNode()
+        curveNode = self._currentPathNode
         numPoints = curveNode.GetCurve().GetNumberOfPoints() if curveNode else 0
         slider = self.ui.resliceDoubleSlider
         wasBlocked = slider.blockSignals(True)
@@ -248,7 +351,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         slider.blockSignals(wasBlocked)
 
     def _checkCanReslice(self, caller=None, event=None) -> None:
-        curveNode = self.ui.inputPathSelector.currentNode()
+        curveNode = self._currentPathNode
         volumeNode = self.ui.inputVolumeSelector.currentNode()
         canReslice = bool(curveNode and volumeNode)
         numPoints = curveNode.GetCurve().GetNumberOfPoints() if canReslice else 0
@@ -256,7 +359,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.sliceSizeDoubleSpinBox.enabled = canReslice
 
     def _updateReslice(self, sliderValue: float | None = None) -> None:
-        curveNode = self.ui.inputPathSelector.currentNode()
+        curveNode = self._currentPathNode
         volumeNode = self.ui.inputVolumeSelector.currentNode()
         if not curveNode or not volumeNode:
             return
@@ -289,6 +392,16 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
 
     def getParameterNode(self):
         return SVSegmentationParameterNode(super().getParameterNode())
+
+    def createContourGroup(self, name: str, pathNode, volumeNode) -> "slicer.vtkMRMLSegmentationNode":
+        """Create a new contour-group segmentation node associated with path curve node."""
+        segNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLSegmentationNode", name)
+        segNode.CreateDefaultDisplayNodes()
+        segNode.SetAttribute("SVContourGroup", "1")
+        segNode.SetAttribute("SVSegmentation.PathNodeID", pathNode.GetID())
+        if volumeNode is not None:
+            segNode.SetReferenceImageGeometryParameterFromVolumeNode(volumeNode)
+        return segNode
 
     def updateSliceToPathPoint(self, sliceNode, curveNode, pointIndex: int, fovMm: float) -> None:
         """Reformat sliceNode to the cross-section perpendicular to curveNode's
