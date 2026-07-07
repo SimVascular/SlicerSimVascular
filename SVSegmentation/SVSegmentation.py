@@ -75,6 +75,29 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     https://github.com/Slicer/Slicer/blob/main/Base/Python/slicer/ScriptedLoadableModule.py
     """
 
+    # Custom layout - Red and Yellow slice views stacked on the left, 3D view on the right.
+    _LAYOUT_ID = 503  # arbitrary id >= 100
+    _LAYOUT_XML = """
+    <layout type="horizontal">
+     <item>
+      <layout type="vertical">
+       <item>
+        <view class="vtkMRMLSliceNode" singletontag="Red">
+        </view>
+       </item>
+       <item>
+        <view class="vtkMRMLSliceNode" singletontag="Yellow">
+        </view>
+       </item>
+      </layout>
+     </item>
+     <item>
+      <view class="vtkMRMLViewNode" singletontag="1">
+      </view>
+     </item>
+    </layout>
+    """
+
     def __init__(self, parent=None) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
         ScriptedLoadableModuleWidget.__init__(self, parent)
@@ -82,6 +105,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic = None
         self._parameterNode = None
         self._parameterNodeGuiTag = None
+        self._previousLayout = None
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -97,6 +121,11 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # "mrmlSceneChanged(vtkMRMLScene*)" signal in is connected to each MRML widget's.
         # "setMRMLScene(vtkMRMLScene*)" slot.
         uiWidget.setMRMLScene(slicer.mrmlScene)
+
+        # Register custom layout: Red and Yellow slice views stacked on the left, 3D view on the right.
+        layoutNode = slicer.app.layoutManager().layoutLogic().GetLayoutNode()
+        if not layoutNode.IsLayoutDescription(self._LAYOUT_ID):
+            layoutNode.AddLayoutDescription(self._LAYOUT_ID, self._LAYOUT_XML)
 
         # Create logic class. Logic implements all computations that should be possible to run
         # in batch mode, without a graphical user interface.
@@ -132,12 +161,22 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # Make sure parameter node exists and observed
         self.initializeParameterNode()
 
+        # Switch to the custom layout, remembering the previous one so it can be restored on exit
+        layoutManager = slicer.app.layoutManager()
+        self._previousLayout = layoutManager.layout
+        layoutManager.setLayout(self._LAYOUT_ID)
+
     def exit(self) -> None:
         """Called each time the user opens a different module."""
         # Do not react to parameter node changes (GUI will be updated when the user enters into the module)
         if self._parameterNode:
             self._parameterNode.disconnectGui(self._parameterNodeGuiTag)
             self._parameterNodeGuiTag = None
+
+        # Restore the layout that was active before this module was entered
+        if self._previousLayout is not None:
+            slicer.app.layoutManager().setLayout(self._previousLayout)
+            self._previousLayout = None
 
     def onSceneStartClose(self, caller, event) -> None:
         """Called just before the scene is closed."""
