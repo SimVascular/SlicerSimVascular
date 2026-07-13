@@ -1,4 +1,5 @@
 import logging
+from enum import Enum
 from typing import Annotated
 
 import numpy as np
@@ -17,6 +18,24 @@ from slicer.parameterNodeWrapper import (
 
 from slicer import vtkMRMLScalarVolumeNode
 from SVPathPlanning import SVPathPlanningLogic
+
+
+#
+# ContourType
+#
+
+
+class ContourType(Enum):
+    POLYGON = "Polygon"
+    SPLINE_POLYGON = "SplinePolygon"
+    CIRCLE = "Circle"  # placement not implemented yet
+    ELLIPSE = "Ellipse"  # placement not implemented yet
+
+
+_CONTOUR_CURVE_TYPE = {
+    ContourType.POLYGON: 0, # Linear
+    ContourType.SPLINE_POLYGON: 1, # Cardinal Spline
+}
 
 
 #
@@ -206,6 +225,12 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.resliceDoubleSlider.valueChanged.connect(self.onResliceSliderValueChanged)
         self.ui.sliceSizeDoubleSpinBox.valueChanged.connect(self.onResliceSizeChanged)
 
+        # Circle/Ellipse contour placement is not implemented yet.
+        self.ui.circleRadioButton.enabled = False
+        self.ui.ellipseRadioButton.enabled = False
+        self.ui.splinePolyRadioButton.checked = True
+        self.ui.placeContourPushButton.clicked.connect(self.onPlaceContourButtonClicked)
+
         # Make sure parameter node is initialized (needed for module reload)
         self.initializeParameterNode()
 
@@ -290,6 +315,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 self._parameterNode.resliceSize = float(resliceSizeAttr)
         self._updateResliceSliderRange()
         self._checkCanReslice()
+        self._checkCanPlaceContour()
         self._updateReslice()
 
     def onNewGroupButtonClicked(self) -> None:
@@ -301,6 +327,33 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         segNode = self.logic.createContourGroup(groupName, pathNode, self.ui.inputVolumeSelector.currentNode())
         self._addNodeToSegmentationsFolder(segNode)
         self.ui.contourGroupMRMLNodeComboBox.setCurrentNode(segNode)
+
+    def _checkCanPlaceContour(self) -> None:
+        curveNode = self._currentPathNode
+        numPoints = curveNode.GetCurve().GetNumberOfPoints() if curveNode else 0
+        self.ui.placeContourPushButton.enabled = numPoints > 1
+
+    def onPlaceContourButtonClicked(self) -> None:
+        groupNode = self.ui.contourGroupMRMLNodeComboBox.currentNode()
+        if groupNode is None or self._currentPathNode is None:
+            return
+        if self.ui.polygonRadioButton.checked:
+            contourType = ContourType.POLYGON
+        elif self.ui.splinePolyRadioButton.checked:
+            contourType = ContourType.SPLINE_POLYGON
+        else:
+            return
+        pathPointIndex = int(round(self.ui.resliceDoubleSlider.value))
+        contourNode = self.logic.createContourNode(groupNode, contourType, pathPointIndex)
+
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        shNode.SetItemParent(shNode.GetItemByDataNode(contourNode), shNode.GetItemByDataNode(groupNode))
+
+        interactionNode = slicer.app.applicationLogic().GetInteractionNode()
+        selectionNode = slicer.app.applicationLogic().GetSelectionNode()
+        selectionNode.SetReferenceActivePlaceNodeID(contourNode.GetID())
+        interactionNode.SetPlaceModePersistence(1)
+        interactionNode.SetCurrentInteractionMode(interactionNode.Place)
 
     def _addNodeToSegmentationsFolder(self, node: slicer.vtkMRMLNode) -> None:
         """Places `node` under a "Segmentations" subject hierarchy folder. If the scene has a
@@ -402,6 +455,20 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         if volumeNode is not None:
             segNode.SetReferenceImageGeometryParameterFromVolumeNode(volumeNode)
         return segNode
+
+    def createContourNode(
+        self, groupNode, contourType: ContourType, pathPointIndex: int
+    ) -> "slicer.vtkMRMLMarkupsClosedCurveNode":
+        """Create a new contour markups node of the given style, belonging to groupNode,
+        at the given dense path-point index."""
+        name = f"{groupNode.GetName()}_contour_{pathPointIndex}"
+        contourNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsClosedCurveNode", name)
+        contourNode.SetCurveType(_CONTOUR_CURVE_TYPE[contourType])
+        contourNode.SetAttribute("SVContour", "1")
+        contourNode.SetAttribute("SVSegmentation.ContourGroupID", groupNode.GetID())
+        contourNode.SetAttribute("SVSegmentation.ContourType", contourType.value)
+        contourNode.SetAttribute("SVSegmentation.PathPointIndex", str(pathPointIndex))
+        return contourNode
 
     def updateSliceToPathPoint(self, sliceNode, curveNode, pointIndex: int, fovMm: float) -> None:
         """Reformat sliceNode to the cross-section perpendicular to curveNode's
