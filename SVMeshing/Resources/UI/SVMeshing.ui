@@ -6,8 +6,8 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>325</width>
-    <height>311</height>
+    <width>519</width>
+    <height>1157</height>
    </rect>
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
@@ -18,14 +18,14 @@
      </property>
      <layout class="QFormLayout" name="formLayout_2">
       <item row="0" column="0">
-       <widget class="QLabel" name="label">
+       <widget class="QLabel" name="inputModelLabel">
         <property name="text">
-         <string>Input volume:</string>
+         <string>Input model:</string>
         </property>
        </widget>
       </item>
       <item row="0" column="1">
-       <widget class="qMRMLNodeComboBox" name="inputSelector">
+       <widget class="qMRMLNodeComboBox" name="inputModelSelector">
         <property name="toolTip">
          <string>Pick the input to the algorithm.</string>
         </property>
@@ -48,109 +48,223 @@
         </property>
        </widget>
       </item>
-      <item row="2" column="0">
-       <widget class="QLabel" name="label_3">
-        <property name="text">
-         <string>Image threshold:</string>
-        </property>
-       </widget>
-      </item>
-      <item row="2" column="1">
-       <widget class="ctkSliderWidget" name="imageThresholdSliderWidget">
-        <property name="toolTip">
-         <string>Set threshold value for computing the output image. Voxels that have intensities lower than this value will set to zero.</string>
-        </property>
-        <property name="singleStep">
-         <double>0.100000000000000</double>
-        </property>
-        <property name="minimum">
-         <double>-100.000000000000000</double>
-        </property>
-        <property name="maximum">
-         <double>500.000000000000000</double>
-        </property>
-        <property name="value">
-         <double>0.500000000000000</double>
-        </property>
-        <property name="SlicerParameterName" stdset="0">
-         <string>imageThreshold</string>
-        </property>
-       </widget>
-      </item>
-     </layout>
-    </widget>
-   </item>
-   <item>
-    <widget class="ctkCollapsibleButton" name="outputsCollapsibleButton">
-     <property name="text">
-      <string>Outputs</string>
-     </property>
-     <layout class="QFormLayout" name="formLayout_4">
-      <item row="0" column="0">
-       <widget class="QLabel" name="label_2">
-        <property name="text">
-         <string>Thresholded volume:</string>
-        </property>
-       </widget>
-      </item>
-      <item row="0" column="1">
-       <widget class="qMRMLNodeComboBox" name="outputSelector">
-        <property name="toolTip">
-         <string>Pick the output to the algorithm.</string>
-        </property>
-        <property name="nodeTypes">
-         <stringlist notr="true">
-          <string>vtkMRMLScalarVolumeNode</string>
-         </stringlist>
-        </property>
-        <property name="showChildNodeTypes">
-         <bool>false</bool>
-        </property>
-        <property name="noneEnabled">
-         <bool>true</bool>
-        </property>
-        <property name="addEnabled">
-         <bool>true</bool>
-        </property>
-        <property name="removeEnabled">
-         <bool>true</bool>
-        </property>
-        <property name="SlicerParameterName" stdset="0">
-         <string>thresholdedVolume</string>
-        </property>
-       </widget>
-      </item>
       <item row="1" column="0">
-       <widget class="QLabel" name="label_5">
+       <widget class="QLabel" name="mesTypeLabel">
         <property name="text">
-         <string>Inverted volume:</string>
+         <string>Mesh type:</string>
         </property>
        </widget>
       </item>
       <item row="1" column="1">
-       <widget class="qMRMLNodeComboBox" name="invertedOutputSelector">
-        <property name="toolTip">
-         <string>Result with inverted threshold will be written into this volume</string>
+       <widget class="ctkComboBox" name="meshTypeComboBox">
+        <item>
+         <property name="text">
+          <string>TetGen</string>
+         </property>
+        </item>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="ctkPushButton" name="createMeshPushButton">
+     <property name="text">
+      <string>Create mesh</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="initGlobalMaxEdgeSizeLabel">
+     <property name="text">
+      <string>Global Max Edge Size:</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="ctkCollapsibleButton" name="advancedOptionsCollapsibleButton">
+     <property name="text">
+      <string>Advanced Options</string>
+     </property>
+     <layout class="QVBoxLayout" name="verticalLayout_2">
+      <item>
+       <widget class="QGroupBox" name="miscAdvOptionsGroupBox">
+        <property name="title">
+         <string/>
+        </property>
+        <layout class="QFormLayout" name="formLayout">
+         <item row="0" column="0">
+          <widget class="ctkCheckBox" name="boundaryLayerMeshingCheckBox">
+           <property name="text">
+            <string>Boundary layer meshing</string>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="0">
+          <widget class="QLabel" name="label_7">
+           <property name="text">
+            <string>Portion of edge size:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="2" column="0">
+          <widget class="QLabel" name="label_8">
+           <property name="text">
+            <string>Number of layers:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="3" column="0">
+          <widget class="QLabel" name="label_9">
+           <property name="text">
+            <string>Layer decreasing ratio:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="4" column="0">
+          <widget class="ctkCheckBox" name="extrudeBoundaryLayerCheckBox">
+           <property name="text">
+            <string>Extrude boundary layer inward from wall</string>
+           </property>
+          </widget>
+         </item>
+         <item row="5" column="0">
+          <widget class="ctkCheckBox" name="constantBoundaryCheckBox">
+           <property name="text">
+            <string>Use constant boundary later thickness</string>
+           </property>
+          </widget>
+         </item>
+         <item row="6" column="0">
+          <widget class="ctkCheckBox" name="convertBoundaryLayerCheckBox">
+           <property name="text">
+            <string>Convert boundary layer to new region/domain</string>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="1">
+          <widget class="ctkDoubleSpinBox" name="portionEdgeSizeDoubleSpinBox"/>
+         </item>
+         <item row="2" column="1">
+          <widget class="ctkDoubleSpinBox" name="numberOfLayersDoubleSpinBox"/>
+         </item>
+         <item row="3" column="1">
+          <widget class="ctkDoubleSpinBox" name="layerDecreasingRatioDoubleSpinBox"/>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item>
+       <widget class="QGroupBox" name="radiusBasedMeshingGroupBox">
+        <property name="title">
+         <string/>
+        </property>
+        <layout class="QFormLayout" name="formLayout_4">
+         <item row="0" column="0">
+          <widget class="ctkCheckBox" name="CheckBox_5">
+           <property name="text">
+            <string>Radius-based meshing</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item>
+       <widget class="QGroupBox" name="meshingTypeGroupBox">
+        <property name="title">
+         <string/>
+        </property>
+        <layout class="QGridLayout" name="gridLayout">
+         <item row="0" column="0">
+          <widget class="ctkCheckBox" name="surfaceMeshingCheckBox">
+           <property name="text">
+            <string>Surface meshing</string>
+           </property>
+          </widget>
+         </item>
+         <item row="0" column="1">
+          <widget class="ctkCheckBox" name="volumeMeshingCheckBox">
+           <property name="text">
+            <string>Volume meshing</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item>
+       <widget class="QGroupBox" name="fastMeshingGroupBox">
+        <property name="title">
+         <string/>
+        </property>
+        <layout class="QFormLayout" name="formLayout_5">
+         <item row="0" column="0">
+          <widget class="ctkCheckBox" name="fastMeshingCheckBox">
+           <property name="text">
+            <string>Fast meshing (cap mesh may not be desirable)</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item>
+       <widget class="QGroupBox" name="multipleRegionsGroupBox">
+        <property name="title">
+         <string/>
+        </property>
+        <layout class="QFormLayout" name="formLayout_6">
+         <item row="0" column="0">
+          <widget class="ctkCheckBox" name="CheckBox_9">
+           <property name="text">
+            <string>Allow multiple regions</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="ctkCollapsibleButton" name="localSizeCollapsibleButton">
+     <property name="text">
+      <string>Local Size</string>
+     </property>
+     <property name="contentsFrameShape">
+      <enum>QFrame::StyledPanel</enum>
+     </property>
+     <layout class="QVBoxLayout" name="verticalLayout_3">
+      <item>
+       <widget class="qMRMLSubjectHierarchyTreeView" name="localSizeSubjectHierarchyTreeView">
+        <property name="levelFilter">
+         <stringlist notr="true"/>
         </property>
         <property name="nodeTypes">
-         <stringlist notr="true">
-          <string>vtkMRMLScalarVolumeNode</string>
-         </stringlist>
+         <stringlist notr="true"/>
         </property>
-        <property name="showChildNodeTypes">
-         <bool>false</bool>
+        <property name="hideChildNodeTypes">
+         <stringlist notr="true"/>
         </property>
-        <property name="noneEnabled">
-         <bool>true</bool>
+        <property name="pluginAllowList">
+         <stringlist notr="true"/>
         </property>
-        <property name="addEnabled">
-         <bool>true</bool>
+        <property name="pluginBlockList">
+         <stringlist notr="true"/>
         </property>
-        <property name="removeEnabled">
-         <bool>true</bool>
+        <property name="includeItemAttributeNamesFilter">
+         <stringlist notr="true"/>
         </property>
-        <property name="SlicerParameterName" stdset="0">
-         <string>invertedVolume</string>
+        <property name="includeNodeAttributeNamesFilter">
+         <stringlist notr="true"/>
+        </property>
+        <property name="excludeItemAttributeNamesFilter">
+         <stringlist notr="true"/>
+        </property>
+        <property name="excludeNodeAttributeNamesFilter">
+         <stringlist notr="true"/>
         </property>
        </widget>
       </item>
@@ -158,48 +272,277 @@
     </widget>
    </item>
    <item>
-    <widget class="ctkCollapsibleButton" name="advancedCollapsibleButton">
+    <widget class="ctkCollapsibleButton" name="regionalRefinementCollapsibleButton">
      <property name="text">
-      <string>Advanced</string>
+      <string>Regional Refinement</string>
      </property>
-     <property name="collapsed">
-      <bool>true</bool>
+     <property name="contentsFrameShape">
+      <enum>QFrame::StyledPanel</enum>
+     </property>
+     <layout class="QGridLayout" name="gridLayout_3">
+      <item row="0" column="1">
+       <widget class="ctkCheckBox" name="sphereCheckBox">
+        <property name="text">
+         <string>Sphere</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="ctkPushButton" name="localRefinementAddPushButton">
+        <property name="text">
+         <string>Add</string>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="0" rowspan="2">
+       <widget class="qMRMLNodeAttributeTableView" name="MRMLNodeAttributeTableView"/>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="ctkCollapsibleButton" name="advancedFlagsCollapsibleButton">
+     <property name="text">
+      <string>Advanced flags</string>
+     </property>
+     <property name="contentsFrameShape">
+      <enum>QFrame::StyledPanel</enum>
      </property>
      <layout class="QFormLayout" name="formLayout_3">
-      <item row="0" column="0">
-       <widget class="QLabel" name="label_4">
+      <item row="1" column="0">
+       <widget class="ctkCheckBox" name="optimizationLevelCheckBox">
         <property name="text">
-         <string>Invert threshold: </string>
+         <string>Optimization level (-O)</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="qMRMLSliderWidget" name="optimizationLevelMRMLSliderWidget">
+        <property name="quantity">
+         <string notr="true"/>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="0">
+       <widget class="ctkCheckBox" name="minRadiusEdgeRatioCheckBox">
+        <property name="text">
+         <string>Minimum radius-edge ratio (-q)</string>
+        </property>
+       </widget>
+      </item>
+      <item row="3" column="0">
+       <widget class="ctkCheckBox" name="minDihedralAngleCheckBox">
+        <property name="text">
+         <string>Minimum dihedral angle</string>
+        </property>
+       </widget>
+      </item>
+      <item row="4" column="0">
+       <widget class="ctkCheckBox" name="toleranceCoplanarTestCheckBox">
+        <property name="text">
+         <string>Tolerance for coplanar test (-T)</string>
+        </property>
+       </widget>
+      </item>
+      <item row="5" column="0">
+       <widget class="ctkCheckBox" name="retainExtractSurfMeshCheckBox">
+        <property name="text">
+         <string>Retain extract surface mesh for volume mesh (-Y)</string>
+        </property>
+       </widget>
+      </item>
+      <item row="6" column="0">
+       <widget class="ctkCheckBox" name="notMergeCoplanarFacetsCheckBox">
+        <property name="text">
+         <string>Does not merge coplanar facets (-M)</string>
+        </property>
+       </widget>
+      </item>
+      <item row="7" column="0">
+       <widget class="ctkCheckBox" name="detectIntersectionsOfPLCFacetsCheckBox">
+        <property name="text">
+         <string>Detect intersections of PLC facets (-d)</string>
+        </property>
+       </widget>
+      </item>
+      <item row="8" column="0">
+       <widget class="ctkCheckBox" name="checkConsistencyCheckBox">
+        <property name="text">
+         <string>Check consistency of final mesh (-C)</string>
+        </property>
+       </widget>
+      </item>
+      <item row="9" column="0">
+       <widget class="ctkCheckBox" name="noTerminalOutputCheckBox">
+        <property name="text">
+         <string>No terminal output except for errors (-Q)</string>
+        </property>
+       </widget>
+      </item>
+      <item row="10" column="0">
+       <widget class="ctkCheckBox" name="verboseOutputCheckBox">
+        <property name="text">
+         <string>Verbose: detailed info and output to .tgs file (-V)</string>
+        </property>
+       </widget>
+      </item>
+      <item row="3" column="1">
+       <widget class="ctkDoubleSpinBox" name="minDihedralAngleDoubleSpinBox"/>
+      </item>
+      <item row="4" column="1">
+       <widget class="ctkDoubleSpinBox" name="toleranceCoplanarTestDoubleSpinBox"/>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="ctkCollapsibleButton" name="multiDomainCollapsibleButton">
+     <property name="text">
+      <string>Multi-Domain</string>
+     </property>
+     <property name="contentsFrameShape">
+      <enum>QFrame::StyledPanel</enum>
+     </property>
+     <layout class="QGridLayout" name="gridLayout_4">
+      <item row="0" column="1">
+       <widget class="ctkPushButton" name="addSubdomainPushButton">
+        <property name="text">
+         <string>Add subdomain</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="ctkPushButton" name="addHolePushButton">
+        <property name="text">
+         <string>Add Hole</string>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="0" rowspan="2">
+       <widget class="qMRMLNodeAttributeTableView" name="multiDomainMRMLNodeAttributeTableView"/>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="ctkCollapsibleButton" name="adaptCollapsibleButton">
+     <property name="text">
+      <string>Adapt</string>
+     </property>
+     <property name="contentsFrameShape">
+      <enum>QFrame::StyledPanel</enum>
+     </property>
+     <layout class="QFormLayout" name="formLayout_7">
+      <item row="0" column="0">
+       <widget class="QLabel" name="adaptOptionsLabel">
+        <property name="text">
+         <string>Options:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="adaptStrategyLabel">
+        <property name="text">
+         <string>Strategy:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="0">
+       <widget class="QLabel" name="adaptResultFileLabel">
+        <property name="text">
+         <string>Result file (vtu):</string>
+        </property>
+       </widget>
+      </item>
+      <item row="3" column="0">
+       <widget class="QLabel" name="adaptStepNumberLabel">
+        <property name="text">
+         <string>Step number:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="6" column="0">
+       <widget class="QLabel" name="globalMaxEdgeSizeLabel">
+        <property name="text">
+         <string>Golbal max edge size:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="5" column="0">
+       <widget class="QLabel" name="globalMinEdgeSizeLabel">
+        <property name="text">
+         <string>Global min edge size:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="4" column="0">
+       <widget class="QLabel" name="errorReductionFactorLabel">
+        <property name="text">
+         <string>Error reduction factor:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="7" column="0" colspan="2">
+       <widget class="ctkPushButton" name="createAdaptedMeshPushButton">
+        <property name="text">
+         <string>Create adapted mesh</string>
         </property>
        </widget>
       </item>
       <item row="0" column="1">
-       <widget class="QCheckBox" name="invertOutputCheckBox">
-        <property name="toolTip">
-         <string>If checked, values above threshold are set to 0. If unchecked, values below are set to 0.</string>
+       <widget class="ctkComboBox" name="adaptOptionsComboBox">
+        <item>
+         <property name="text">
+          <string>Use one step</string>
+         </property>
+        </item>
+        <item>
+         <property name="text">
+          <string>Use multiple steps</string>
+         </property>
+        </item>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="ctkComboBox" name="strategyComboBox">
+        <item>
+         <property name="text">
+          <string>Anisotropic</string>
+         </property>
+        </item>
+        <item>
+         <property name="text">
+          <string>Isotropic</string>
+         </property>
+        </item>
+       </widget>
+      </item>
+      <item row="2" column="1">
+       <widget class="qMRMLNodeComboBox" name="resultFileMRMLNodeComboBox">
+        <property name="nodeTypes">
+         <stringlist notr="true"/>
         </property>
-        <property name="text">
-         <string/>
+        <property name="hideChildNodeTypes">
+         <stringlist notr="true"/>
         </property>
-        <property name="invertThreshold" stdset="0">
-         <string/>
+        <property name="interactionNodeSingletonTag">
+         <string notr="true"/>
         </property>
        </widget>
       </item>
+      <item row="3" column="1">
+       <widget class="QDoubleSpinBox" name="stepNumberDoubleSpinBox"/>
+      </item>
+      <item row="4" column="1">
+       <widget class="QDoubleSpinBox" name="errorReductionDoubleSpinBox"/>
+      </item>
+      <item row="5" column="1">
+       <widget class="QDoubleSpinBox" name="globalMinEdgeSizeDoubleSpinBox"/>
+      </item>
+      <item row="6" column="1">
+       <widget class="QDoubleSpinBox" name="globalMaxEdgeSizeDoubleSpinBox"/>
+      </item>
      </layout>
-    </widget>
-   </item>
-   <item>
-    <widget class="QPushButton" name="applyButton">
-     <property name="enabled">
-      <bool>false</bool>
-     </property>
-     <property name="toolTip">
-      <string>Run the algorithm.</string>
-     </property>
-     <property name="text">
-      <string>Apply</string>
-     </property>
     </widget>
    </item>
    <item>
@@ -219,15 +562,9 @@
  </widget>
  <customwidgets>
   <customwidget>
-   <class>qMRMLNodeComboBox</class>
-   <extends>QWidget</extends>
-   <header>qMRMLNodeComboBox.h</header>
-  </customwidget>
-  <customwidget>
-   <class>qMRMLWidget</class>
-   <extends>QWidget</extends>
-   <header>qMRMLWidget.h</header>
-   <container>1</container>
+   <class>ctkCheckBox</class>
+   <extends>QCheckBox</extends>
+   <header>ctkCheckBox.h</header>
   </customwidget>
   <customwidget>
    <class>ctkCollapsibleButton</class>
@@ -236,9 +573,50 @@
    <container>1</container>
   </customwidget>
   <customwidget>
+   <class>ctkComboBox</class>
+   <extends>QComboBox</extends>
+   <header>ctkComboBox.h</header>
+  </customwidget>
+  <customwidget>
+   <class>ctkDoubleSpinBox</class>
+   <extends>QWidget</extends>
+   <header>ctkDoubleSpinBox.h</header>
+  </customwidget>
+  <customwidget>
+   <class>ctkPushButton</class>
+   <extends>QPushButton</extends>
+   <header>ctkPushButton.h</header>
+  </customwidget>
+  <customwidget>
    <class>ctkSliderWidget</class>
    <extends>QWidget</extends>
    <header>ctkSliderWidget.h</header>
+  </customwidget>
+  <customwidget>
+   <class>qMRMLNodeAttributeTableView</class>
+   <extends>QWidget</extends>
+   <header>qMRMLNodeAttributeTableView.h</header>
+  </customwidget>
+  <customwidget>
+   <class>qMRMLNodeComboBox</class>
+   <extends>QWidget</extends>
+   <header>qMRMLNodeComboBox.h</header>
+  </customwidget>
+  <customwidget>
+   <class>qMRMLSliderWidget</class>
+   <extends>ctkSliderWidget</extends>
+   <header>qMRMLSliderWidget.h</header>
+  </customwidget>
+  <customwidget>
+   <class>qMRMLWidget</class>
+   <extends>QWidget</extends>
+   <header>qMRMLWidget.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>qMRMLSubjectHierarchyTreeView</class>
+   <extends>QTreeView</extends>
+   <header>qMRMLSubjectHierarchyTreeView.h</header>
   </customwidget>
  </customwidgets>
  <resources/>
@@ -246,7 +624,7 @@
   <connection>
    <sender>SVMeshing</sender>
    <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
-   <receiver>inputSelector</receiver>
+   <receiver>inputModelSelector</receiver>
    <slot>setMRMLScene(vtkMRMLScene*)</slot>
    <hints>
     <hint type="sourcelabel">
@@ -256,38 +634,6 @@
     <hint type="destinationlabel">
      <x>248</x>
      <y>61</y>
-    </hint>
-   </hints>
-  </connection>
-  <connection>
-   <sender>SVMeshing</sender>
-   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
-   <receiver>outputSelector</receiver>
-   <slot>setMRMLScene(vtkMRMLScene*)</slot>
-   <hints>
-    <hint type="sourcelabel">
-     <x>82</x>
-     <y>135</y>
-    </hint>
-    <hint type="destinationlabel">
-     <x>220</x>
-     <y>161</y>
-    </hint>
-   </hints>
-  </connection>
-  <connection>
-   <sender>SVMeshing</sender>
-   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
-   <receiver>invertedOutputSelector</receiver>
-   <slot>setMRMLScene(vtkMRMLScene*)</slot>
-   <hints>
-    <hint type="sourcelabel">
-     <x>161</x>
-     <y>8</y>
-    </hint>
-    <hint type="destinationlabel">
-     <x>173</x>
-     <y>176</y>
     </hint>
    </hints>
   </connection>
