@@ -25,8 +25,11 @@
 // VTK includes
 #include <vtkActor2D.h>
 #include <vtkLineSource.h>
+#include <vtkPlane.h>
+#include <vtkPolyData.h>
 #include <vtkPolyDataMapper2D.h>
 #include <vtkRegularPolygonSource.h>
+#include <vtkSampleImplicitFunctionFilter.h>
 #include <vtkTextActor.h>
 #include <vtkTransformPolyDataFilter.h>
 
@@ -62,6 +65,10 @@ vtkSlicerCircleRepresentation2D::vtkSlicerCircleRepresentation2D()
 
   this->RadiusActor = vtkSmartPointer<vtkActor2D>::New();
   this->RadiusActor->SetMapper(this->RadiusMapper);
+
+  this->SliceDistance = vtkSmartPointer<vtkSampleImplicitFunctionFilter>::New();
+  this->SliceDistance->SetImplicitFunction(this->SlicePlane.GetPointer());
+  this->SliceDistance->SetInputConnection(this->CircleSource->GetOutputPort());
 }
 
 //------------------------------------------------------------------------------
@@ -174,6 +181,18 @@ void vtkSlicerCircleRepresentation2D::UpdateFromMRML(vtkMRMLNode* caller, unsign
   }
 
   this->BuildCircleGeometry();
+
+  this->SliceDistance->Update();
+  if (!this->IsRepresentationIntersectingSlice(
+        vtkPolyData::SafeDownCast(this->SliceDistance->GetOutput()), this->SliceDistance->GetScalarArrayName()))
+  {
+    // The current slice isn't near this circle's own plane - hide it, matching how
+    // curve-based contours (Polygon/SplinePolygon) already only show near their plane.
+    this->CircleActor->SetVisibility(false);
+    this->RadiusActor->SetVisibility(false);
+    this->TextActor->SetVisibility(false);
+    return;
+  }
 
   this->CircleActor->SetVisibility(true);
   this->CircleActor->SetProperty(this->GetControlPointsPipeline(Unselected)->Property);

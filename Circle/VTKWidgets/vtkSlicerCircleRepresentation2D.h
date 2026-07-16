@@ -53,6 +53,7 @@ class vtkActor2D;
 class vtkLineSource;
 class vtkPolyDataMapper2D;
 class vtkRegularPolygonSource;
+class vtkSampleImplicitFunctionFilter;
 class vtkTransformPolyDataFilter;
 
 /**
@@ -107,6 +108,11 @@ protected:
   vtkSmartPointer<vtkTransformPolyDataFilter> RadiusWorldToSliceTransformer;
   vtkSmartPointer<vtkPolyDataMapper2D> RadiusMapper;
   vtkSmartPointer<vtkActor2D> RadiusActor;
+
+  /// Samples the (world-space) CircleSource output against the inherited SlicePlane,
+  /// so UpdateFromMRML can hide this representation's actors when the current slice
+  /// isn't near the circle's own plane (IsRepresentationIntersectingSlice()).
+  vtkSmartPointer<vtkSampleImplicitFunctionFilter> SliceDistance;
 
 private:
   vtkSlicerCircleRepresentation2D(const vtkSlicerCircleRepresentation2D&) = delete;

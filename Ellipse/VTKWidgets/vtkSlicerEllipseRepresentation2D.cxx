@@ -28,9 +28,11 @@
 #include <vtkLineSource.h>
 #include <vtkMath.h>
 #include <vtkNew.h>
+#include <vtkPlane.h>
 #include <vtkPoints.h>
 #include <vtkPolyData.h>
 #include <vtkPolyDataMapper2D.h>
+#include <vtkSampleImplicitFunctionFilter.h>
 #include <vtkTextActor.h>
 #include <vtkTransformPolyDataFilter.h>
 
@@ -82,6 +84,10 @@ vtkSlicerEllipseRepresentation2D::vtkSlicerEllipseRepresentation2D()
   this->Axis2Mapper->SetInputConnection(this->Axis2WorldToSliceTransformer->GetOutputPort());
   this->Axis2Actor = vtkSmartPointer<vtkActor2D>::New();
   this->Axis2Actor->SetMapper(this->Axis2Mapper);
+
+  this->SliceDistance = vtkSmartPointer<vtkSampleImplicitFunctionFilter>::New();
+  this->SliceDistance->SetImplicitFunction(this->SlicePlane.GetPointer());
+  this->SliceDistance->SetInputData(this->EllipsePolyData);
 }
 
 //------------------------------------------------------------------------------
@@ -213,6 +219,19 @@ void vtkSlicerEllipseRepresentation2D::UpdateFromMRML(vtkMRMLNode* caller, unsig
   }
 
   this->BuildEllipseGeometry();
+
+  this->SliceDistance->Update();
+  if (!this->IsRepresentationIntersectingSlice(
+        vtkPolyData::SafeDownCast(this->SliceDistance->GetOutput()), this->SliceDistance->GetScalarArrayName()))
+  {
+    // The current slice isn't near this ellipse's own plane - hide it, matching how
+    // curve-based contours (Polygon/SplinePolygon) already only show near their plane.
+    this->EllipseActor->SetVisibility(false);
+    this->Axis1Actor->SetVisibility(false);
+    this->Axis2Actor->SetVisibility(false);
+    this->TextActor->SetVisibility(false);
+    return;
+  }
 
   this->EllipseActor->SetVisibility(true);
   this->EllipseActor->SetProperty(this->GetControlPointsPipeline(Unselected)->Property);
