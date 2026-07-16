@@ -24,6 +24,7 @@ add_subdirectory(SVSolver)
 add_subdirectory(SVMeshing)
 add_subdirectory(SVModeling)
 add_subdirectory(SVHome)
+add_subdirectory(Circle)
 ## NEXT_MODULE
 
 #-----------------------------------------------------------------------------
