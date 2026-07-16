@@ -28,13 +28,20 @@ from SVPathPlanning import SVPathPlanningLogic
 class ContourType(Enum):
     POLYGON = "Polygon"
     SPLINE_POLYGON = "SplinePolygon"
-    CIRCLE = "Circle"  # placement not implemented yet
-    ELLIPSE = "Ellipse"  # placement not implemented yet
+    CIRCLE = "Circle"
+    ELLIPSE = "Ellipse"
 
 
 _CONTOUR_CURVE_TYPE = {
     ContourType.POLYGON: 0, # Linear
     ContourType.SPLINE_POLYGON: 1, # Cardinal Spline
+}
+
+_CONTOUR_NODE_CLASS = {
+    ContourType.POLYGON: "vtkMRMLMarkupsClosedCurveNode",
+    ContourType.SPLINE_POLYGON: "vtkMRMLMarkupsClosedCurveNode",
+    ContourType.CIRCLE: "vtkMRMLMarkupsCircleNode",
+    ContourType.ELLIPSE: "vtkMRMLMarkupsEllipseNode",
 }
 
 
@@ -225,11 +232,14 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.resliceDoubleSlider.valueChanged.connect(self.onResliceSliderValueChanged)
         self.ui.sliceSizeDoubleSpinBox.valueChanged.connect(self.onResliceSizeChanged)
 
-        # Circle/Ellipse contour placement is not implemented yet.
-        self.ui.circleRadioButton.enabled = False
-        self.ui.ellipseRadioButton.enabled = False
         self.ui.splinePolyRadioButton.checked = True
         self.ui.placeContourPushButton.clicked.connect(self.onPlaceContourButtonClicked)
+
+        # Keep the (checkable) Place Contour button pressed only while actually in
+        # place mode, so it un-presses itself when Circle/Ellipse self-terminate
+        # placement, or when Polygon/SplinePolygon placement is finished/cancelled.
+        interactionNode = slicer.app.applicationLogic().GetInteractionNode()
+        self.addObserver(interactionNode, interactionNode.InteractionModeChangedEvent, self._onInteractionModeChanged)
 
         # Make sure parameter node is initialized (needed for module reload)
         self.initializeParameterNode()
@@ -334,26 +344,47 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.placeContourPushButton.enabled = numPoints > 1
 
     def onPlaceContourButtonClicked(self) -> None:
-        groupNode = self.ui.contourGroupMRMLNodeComboBox.currentNode()
-        if groupNode is None or self._currentPathNode is None:
+        interactionNode = slicer.app.applicationLogic().GetInteractionNode()
+
+        if not self.ui.placeContourPushButton.checked:
+            # User pressed the button again to cancel an in-progress placement.
+            if interactionNode.GetCurrentInteractionMode() == interactionNode.Place:
+                interactionNode.SetCurrentInteractionMode(interactionNode.ViewTransform)
             return
+
+        groupNode = self.ui.contourGroupMRMLNodeComboBox.currentNode()
         if self.ui.polygonRadioButton.checked:
             contourType = ContourType.POLYGON
         elif self.ui.splinePolyRadioButton.checked:
             contourType = ContourType.SPLINE_POLYGON
+        elif self.ui.circleRadioButton.checked:
+            contourType = ContourType.CIRCLE
+        elif self.ui.ellipseRadioButton.checked:
+            contourType = ContourType.ELLIPSE
         else:
+            contourType = None
+
+        if groupNode is None or self._currentPathNode is None or contourType is None:
+            self.ui.placeContourPushButton.checked = False
             return
+
         pathPointIndex = int(round(self.ui.resliceDoubleSlider.value))
         contourNode = self.logic.createContourNode(groupNode, contourType, pathPointIndex)
 
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         shNode.SetItemParent(shNode.GetItemByDataNode(contourNode), shNode.GetItemByDataNode(groupNode))
 
-        interactionNode = slicer.app.applicationLogic().GetInteractionNode()
         selectionNode = slicer.app.applicationLogic().GetSelectionNode()
         selectionNode.SetReferenceActivePlaceNodeID(contourNode.GetID())
-        interactionNode.SetPlaceModePersistence(1)
+        # Polygon/SplinePolygon are open-ended (user manually finishes placing points);
+        # Circle/Ellipse have a fixed control-point count and exit place mode on their
+        # own after the last point is placed
+        interactionNode.SetPlaceModePersistence(contourType in (ContourType.POLYGON, ContourType.SPLINE_POLYGON))
         interactionNode.SetCurrentInteractionMode(interactionNode.Place)
+
+    def _onInteractionModeChanged(self, caller, event) -> None:
+        interactionNode = slicer.app.applicationLogic().GetInteractionNode()
+        self.ui.placeContourPushButton.checked = interactionNode.GetCurrentInteractionMode() == interactionNode.Place
 
     def _addNodeToSegmentationsFolder(self, node: slicer.vtkMRMLNode) -> None:
         """Places `node` under a "Segmentations" subject hierarchy folder. If the scene has a
@@ -458,12 +489,13 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
 
     def createContourNode(
         self, groupNode, contourType: ContourType, pathPointIndex: int
-    ) -> "slicer.vtkMRMLMarkupsClosedCurveNode":
+    ) -> "slicer.vtkMRMLMarkupsNode":
         """Create a new contour markups node of the given style, belonging to groupNode,
         at the given dense path-point index."""
         name = f"{groupNode.GetName()}_contour_{pathPointIndex}"
-        contourNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsClosedCurveNode", name)
-        contourNode.SetCurveType(_CONTOUR_CURVE_TYPE[contourType])
+        contourNode = slicer.mrmlScene.AddNewNodeByClass(_CONTOUR_NODE_CLASS[contourType], name)
+        if contourType in _CONTOUR_CURVE_TYPE:
+            contourNode.SetCurveType(_CONTOUR_CURVE_TYPE[contourType])
         contourNode.SetAttribute("SVContour", "1")
         contourNode.SetAttribute("SVSegmentation.ContourGroupID", groupNode.GetID())
         contourNode.SetAttribute("SVSegmentation.ContourType", contourType.value)
@@ -488,7 +520,10 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
             )
             sliceNode.JumpSliceByCentering(*pathPoint.pos)
             currentFov = sliceNode.GetFieldOfView()
-            sliceNode.SetFieldOfView(fovMm, fovMm, currentFov[2])
+            dims = sliceNode.GetDimensions()
+            aspectRatio = (dims[1] / dims[0]) if dims[0] else 1.0
+            # Maintain the view's aspect ratio when setting the fov
+            sliceNode.SetFieldOfView(fovMm, fovMm * aspectRatio, currentFov[2]) #fovMm, fovMm * aspectRatio, currentFov[2]
 
     def updateReslice(
         self, curveNode, volumeNode, resliceSize: float, sliceNode, sliderValue: float
