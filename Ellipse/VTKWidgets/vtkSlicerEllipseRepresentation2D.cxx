@@ -32,9 +32,19 @@
 #include <vtkPoints.h>
 #include <vtkPolyData.h>
 #include <vtkPolyDataMapper2D.h>
-#include <vtkSampleImplicitFunctionFilter.h>
 #include <vtkTextActor.h>
 #include <vtkTransformPolyDataFilter.h>
+
+#include <cmath>
+
+namespace
+{
+// Normals from GetNormalWorld() should match near-exactly when the reslice view is
+// driven by the same SetSliceToRASByNTP() call used to place the contour, so these
+// only need to tolerate floating-point noise, not genuine ambiguity.
+constexpr double NormalAlignmentTolerance = 0.999; // 
+constexpr double DistanceToleranceMm = 0.001;
+}
 
 //------------------------------------------------------------------------------
 vtkStandardNewMacro(vtkSlicerEllipseRepresentation2D);
@@ -84,10 +94,6 @@ vtkSlicerEllipseRepresentation2D::vtkSlicerEllipseRepresentation2D()
   this->Axis2Mapper->SetInputConnection(this->Axis2WorldToSliceTransformer->GetOutputPort());
   this->Axis2Actor = vtkSmartPointer<vtkActor2D>::New();
   this->Axis2Actor->SetMapper(this->Axis2Mapper);
-
-  this->SliceDistance = vtkSmartPointer<vtkSampleImplicitFunctionFilter>::New();
-  this->SliceDistance->SetImplicitFunction(this->SlicePlane.GetPointer());
-  this->SliceDistance->SetInputData(this->EllipsePolyData);
 }
 
 //------------------------------------------------------------------------------
@@ -220,11 +226,26 @@ void vtkSlicerEllipseRepresentation2D::UpdateFromMRML(vtkMRMLNode* caller, unsig
 
   this->BuildEllipseGeometry();
 
-  this->SliceDistance->Update();
-  if (!this->IsRepresentationIntersectingSlice(
-        vtkPolyData::SafeDownCast(this->SliceDistance->GetOutput()), this->SliceDistance->GetScalarArrayName()))
+  // Only show the full ellipse when the current slice plane coincides with the
+  // ellipse's own plane (matching normal, ~zero offset) - matching normal alignment
+  // alone would still pass for any slice whose crossing-line with the ellipse's plane
+  // happens to pass within the ellipse's extent, which is a whole band of slices, not
+  // just the ellipse's own plane.
+  double sliceNormal[3] = { 0.0 };
+  this->SlicePlane->GetNormal(sliceNormal);
+  vtkMath::Normalize(sliceNormal);
+
+  double ellipseNormal[3] = { 0.0 };
+  ellipseNode->GetNormalWorld(ellipseNormal);
+  double center[3] = { 0.0 };
+  ellipseNode->GetCenterWorld(center);
+
+  double alignment = std::abs(vtkMath::Dot(sliceNormal, ellipseNormal));
+  double distance = std::abs(this->SlicePlane->DistanceToPlane(center));
+
+  if (alignment < NormalAlignmentTolerance || distance > DistanceToleranceMm)
   {
-    // The current slice isn't near this ellipse's own plane - hide it, matching how
+    // The current slice isn't the ellipse's own plane - hide it, matching how
     // curve-based contours (Polygon/SplinePolygon) already only show near their plane.
     this->EllipseActor->SetVisibility(false);
     this->Axis1Actor->SetVisibility(false);

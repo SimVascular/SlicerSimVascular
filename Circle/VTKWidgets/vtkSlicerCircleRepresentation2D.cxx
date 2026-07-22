@@ -25,13 +25,23 @@
 // VTK includes
 #include <vtkActor2D.h>
 #include <vtkLineSource.h>
+#include <vtkMath.h>
 #include <vtkPlane.h>
-#include <vtkPolyData.h>
 #include <vtkPolyDataMapper2D.h>
 #include <vtkRegularPolygonSource.h>
-#include <vtkSampleImplicitFunctionFilter.h>
 #include <vtkTextActor.h>
 #include <vtkTransformPolyDataFilter.h>
+
+#include <cmath>
+
+namespace
+{
+// Normals from GetNormalWorld() should match near-exactly when the reslice view is
+// driven by the same SetSliceToRASByNTP() call used to place the contour, so these
+// only need to tolerate floating-point noise, not genuine ambiguity.
+constexpr double NormalAlignmentTolerance = 0.999; 
+constexpr double DistanceToleranceMm = 0.001;
+}
 
 //------------------------------------------------------------------------------
 vtkStandardNewMacro(vtkSlicerCircleRepresentation2D);
@@ -65,10 +75,6 @@ vtkSlicerCircleRepresentation2D::vtkSlicerCircleRepresentation2D()
 
   this->RadiusActor = vtkSmartPointer<vtkActor2D>::New();
   this->RadiusActor->SetMapper(this->RadiusMapper);
-
-  this->SliceDistance = vtkSmartPointer<vtkSampleImplicitFunctionFilter>::New();
-  this->SliceDistance->SetImplicitFunction(this->SlicePlane.GetPointer());
-  this->SliceDistance->SetInputConnection(this->CircleSource->GetOutputPort());
 }
 
 //------------------------------------------------------------------------------
@@ -182,11 +188,26 @@ void vtkSlicerCircleRepresentation2D::UpdateFromMRML(vtkMRMLNode* caller, unsign
 
   this->BuildCircleGeometry();
 
-  this->SliceDistance->Update();
-  if (!this->IsRepresentationIntersectingSlice(
-        vtkPolyData::SafeDownCast(this->SliceDistance->GetOutput()), this->SliceDistance->GetScalarArrayName()))
+  // Only show the full circle when the current slice plane coincides with the
+  // circle's own plane (matching normal, ~zero offset) - matching normal alignment
+  // alone would still pass for any slice whose crossing-line with the circle's plane
+  // happens to pass within one radius of the center, which is a whole band of slices,
+  // not just the circle's own plane.
+  double sliceNormal[3] = { 0.0 };
+  this->SlicePlane->GetNormal(sliceNormal);
+  vtkMath::Normalize(sliceNormal);
+
+  double circleNormal[3] = { 0.0 };
+  circleNode->GetNormalWorld(circleNormal);
+  double center[3] = { 0.0 };
+  circleNode->GetCenterWorld(center);
+
+  double alignment = std::abs(vtkMath::Dot(sliceNormal, circleNormal));
+  double distance = std::abs(this->SlicePlane->DistanceToPlane(center));
+
+  if (alignment < NormalAlignmentTolerance || distance > DistanceToleranceMm)
   {
-    // The current slice isn't near this circle's own plane - hide it, matching how
+    // The current slice isn't the circle's own plane - hide it, matching how
     // curve-based contours (Polygon/SplinePolygon) already only show near their plane.
     this->CircleActor->SetVisibility(false);
     this->RadiusActor->SetVisibility(false);

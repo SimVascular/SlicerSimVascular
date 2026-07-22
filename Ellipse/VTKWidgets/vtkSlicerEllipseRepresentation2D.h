@@ -54,7 +54,6 @@ class vtkLineSource;
 class vtkPoints;
 class vtkPolyData;
 class vtkPolyDataMapper2D;
-class vtkSampleImplicitFunctionFilter;
 class vtkTransformPolyDataFilter;
 
 /**
@@ -118,11 +117,6 @@ protected:
   vtkSmartPointer<vtkTransformPolyDataFilter> Axis2WorldToSliceTransformer;
   vtkSmartPointer<vtkPolyDataMapper2D> Axis2Mapper;
   vtkSmartPointer<vtkActor2D> Axis2Actor;
-
-  /// Samples the (world-space) EllipsePolyData against the inherited SlicePlane, so
-  /// UpdateFromMRML can hide this representation's actors when the current slice
-  /// isn't near the ellipse's own plane (IsRepresentationIntersectingSlice()).
-  vtkSmartPointer<vtkSampleImplicitFunctionFilter> SliceDistance;
 
 private:
   vtkSlicerEllipseRepresentation2D(const vtkSlicerEllipseRepresentation2D&) = delete;
