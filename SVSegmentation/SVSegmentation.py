@@ -191,6 +191,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._parameterNode = None
         self._parameterNodeGuiTag = None
         self._previousLayout = None
+        self._previousSliceVisibility = None
         self._currentPathNode = None
 
     def setup(self) -> None:
@@ -262,6 +263,20 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._previousLayout = layoutManager.layout
         layoutManager.setLayout(self._LAYOUT_ID)
 
+        # Save current slice visibility so it can be restored on exit
+        # show only the Red slice plane in the 3D view while segmenting
+        red = slicer.util.getNode('vtkMRMLSliceNodeRed')
+        yellow = slicer.util.getNode('vtkMRMLSliceNodeYellow')
+        green = slicer.util.getNode('vtkMRMLSliceNodeGreen')
+        self._previousSliceVisibility = {
+            'Red': red.GetSliceVisible(),
+            'Yellow': yellow.GetSliceVisible(),
+            'Green': green.GetSliceVisible(),
+        }
+        red.SetSliceVisible(True)
+        yellow.SetSliceVisible(False)
+        green.SetSliceVisible(False)
+
     def exit(self) -> None:
         """Called each time the user opens a different module."""
         # Do not react to parameter node changes (GUI will be updated when the user enters into the module)
@@ -273,6 +288,13 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if self._previousLayout is not None:
             slicer.app.layoutManager().setLayout(self._previousLayout)
             self._previousLayout = None
+
+        # Restore slice plane visibility that was active before this module was entered
+        if self._previousSliceVisibility is not None:
+            slicer.util.getNode('vtkMRMLSliceNodeRed').SetSliceVisible(self._previousSliceVisibility['Red'])
+            slicer.util.getNode('vtkMRMLSliceNodeYellow').SetSliceVisible(self._previousSliceVisibility['Yellow'])
+            slicer.util.getNode('vtkMRMLSliceNodeGreen').SetSliceVisible(self._previousSliceVisibility['Green'])
+            self._previousSliceVisibility = None
 
     def onSceneStartClose(self, caller, event) -> None:
         """Called just before the scene is closed."""
