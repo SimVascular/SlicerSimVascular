@@ -5,6 +5,8 @@ from typing import Annotated
 import numpy as np
 import vtk
 import qt
+import SimpleITK as sitk
+import sitkUtils
 
 import slicer
 from slicer.i18n import tr as _
@@ -299,13 +301,14 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             slicer.util.getNode('vtkMRMLSliceNodeGreen').SetSliceVisible(self._previousSliceVisibility['Green'])
             self._previousSliceVisibility = None
 
-            # Reset the Red slice, which this module reformats to oblique cross-sections along
-            # the path, back to its standard axial view fit to the background volume.
-            redSliceNode = slicer.util.getNode('vtkMRMLSliceNodeRed')
-            redSliceNode.SetOrientationToAxial()
-            sliceLogic = slicer.app.applicationLogic().GetSliceLogic(redSliceNode)
-            if sliceLogic:
-                sliceLogic.FitSliceToBackground()
+            # Reset Red and Yellow, which this module reformats to oblique cross-sections along
+            # the path, back to their standard axial view fit to their background volume.
+            for sliceViewName in ('Red', 'Yellow'):
+                sliceNode = slicer.util.getNode(f'vtkMRMLSliceNode{sliceViewName}')
+                sliceNode.SetOrientationToAxial()
+                sliceLogic = slicer.app.applicationLogic().GetSliceLogic(sliceNode)
+                if sliceLogic:
+                    sliceLogic.FitSliceToBackground()
 
     def onSceneStartClose(self, caller, event) -> None:
         """Called just before the scene is closed."""
@@ -442,7 +445,10 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onInputVolumeChanged(self, volumeNode) -> None:
         if volumeNode is not None:
-            slicer.util.setSliceViewerLayers(background=volumeNode)
+            gradientVolumeNode = self.logic.computeGradientVolume(volumeNode)
+            slicer.util.getNode('vtkMRMLSliceCompositeNodeRed').SetBackgroundVolumeID(volumeNode.GetID())
+            slicer.util.getNode('vtkMRMLSliceCompositeNodeYellow').SetBackgroundVolumeID(gradientVolumeNode.GetID())
+            slicer.util.getNode('vtkMRMLSliceCompositeNodeGreen').SetBackgroundVolumeID(volumeNode.GetID())
         self._checkCanReslice()
         self._updateReslice()
 
@@ -482,10 +488,11 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             return
         if sliderValue is None:
             sliderValue = self.ui.resliceDoubleSlider.value
+        resliceSize = self.ui.sliceSizeDoubleSpinBox.value
         redSliceNode = slicer.mrmlScene.GetNodeByID("vtkMRMLSliceNodeRed")
-        self.logic.updateReslice(
-            curveNode, volumeNode, self.ui.sliceSizeDoubleSpinBox.value, redSliceNode, sliderValue
-        )
+        yellowSliceNode = slicer.mrmlScene.GetNodeByID("vtkMRMLSliceNodeYellow")
+        self.logic.updateReslice(curveNode, volumeNode, resliceSize, redSliceNode, sliderValue)
+        self.logic.updateReslice(curveNode, volumeNode, resliceSize, yellowSliceNode, sliderValue)
 
 
 #
@@ -568,6 +575,36 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
             return
         pointIndex = int(max(0, min(numPoints - 1, round(sliderValue))))
         self.updateSliceToPathPoint(sliceNode, curveNode, pointIndex, resliceSize)
+
+    def computeGradientVolume(self, volumeNode) -> "slicer.vtkMRMLScalarVolumeNode":
+        """Return the cached gradient-magnitude volume derived from volumeNode, computing it the
+        first time it's needed."""
+        existing = self._findGradientVolumeNode(volumeNode)
+        if existing is not None:
+            return existing
+
+        sigma = 0.2  # matches SimVascular's LS_GradMag_DoubleSpinBox default
+        sitkImage = sitk.Cast(sitkUtils.PullVolumeFromSlicer(volumeNode), sitk.sitkFloat32)
+        gradientFilter = sitk.GradientMagnitudeRecursiveGaussianImageFilter()
+        gradientFilter.SetSigma(sigma)
+        gradientImage = gradientFilter.Execute(sitkImage)
+        rescaleFilter = sitk.RescaleIntensityImageFilter()
+        rescaleFilter.SetOutputMinimum(0.0)
+        rescaleFilter.SetOutputMaximum(1.0)
+        gradientImage = rescaleFilter.Execute(gradientImage)
+
+        gradientVolumeNode = sitkUtils.PushVolumeToSlicer(gradientImage, name=f"{volumeNode.GetName()}_gradient")
+        gradientVolumeNode.SetHideFromEditors(True)
+        gradientVolumeNode.SetAttribute("SVSegmentation.GradientVolume", "1")
+        gradientVolumeNode.SetAttribute("SVSegmentation.SourceVolumeID", volumeNode.GetID())
+        return gradientVolumeNode
+
+    def _findGradientVolumeNode(self, volumeNode):
+        nodes = slicer.util.getNodesByClass("vtkMRMLScalarVolumeNode")
+        for node in nodes:
+            if node.GetAttribute("SVSegmentation.SourceVolumeID") == volumeNode.GetID():
+                return node
+        return None
 
 
 #
