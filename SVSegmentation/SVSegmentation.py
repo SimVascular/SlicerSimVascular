@@ -277,6 +277,9 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         yellow.SetSliceVisible(False)
         green.SetSliceVisible(False)
 
+        # Re-apply the reformat from current UI state (path/volume/slider/size)
+        self._updateReslice()
+
     def exit(self) -> None:
         """Called each time the user opens a different module."""
         # Do not react to parameter node changes (GUI will be updated when the user enters into the module)
@@ -295,6 +298,14 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             slicer.util.getNode('vtkMRMLSliceNodeYellow').SetSliceVisible(self._previousSliceVisibility['Yellow'])
             slicer.util.getNode('vtkMRMLSliceNodeGreen').SetSliceVisible(self._previousSliceVisibility['Green'])
             self._previousSliceVisibility = None
+
+            # Reset the Red slice, which this module reformats to oblique cross-sections along
+            # the path, back to its standard axial view fit to the background volume.
+            redSliceNode = slicer.util.getNode('vtkMRMLSliceNodeRed')
+            redSliceNode.SetOrientationToAxial()
+            sliceLogic = slicer.app.applicationLogic().GetSliceLogic(redSliceNode)
+            if sliceLogic:
+                sliceLogic.FitSliceToBackground()
 
     def onSceneStartClose(self, caller, event) -> None:
         """Called just before the scene is closed."""
