@@ -279,6 +279,13 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         yellow.SetSliceVisible(False)
         green.SetSliceVisible(False)
 
+        # Hide the built-in slice-offset slider on Red/Yellow: this module's own reslice slider
+        # drives those slice planes along the path, and the native offset slider would conflict
+        # with it.
+        for sliceViewName in ('Red', 'Yellow'):
+            sliceWidget = layoutManager.sliceWidget(sliceViewName)
+            sliceWidget.sliceController().sliceOffsetSlider().visible = False
+
         # Re-apply the reformat from current UI state (path/volume/slider/size)
         self._updateReslice()
 
@@ -293,6 +300,13 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if self._previousLayout is not None:
             slicer.app.layoutManager().setLayout(self._previousLayout)
             self._previousLayout = None
+
+        # Restore the built-in slice-offset slider on Red/Yellow, hidden on entry
+        layoutManager = slicer.app.layoutManager()
+        for sliceViewName in ('Red', 'Yellow'):
+            sliceWidget = layoutManager.sliceWidget(sliceViewName)
+            if sliceWidget:
+                sliceWidget.sliceController().sliceOffsetSlider().visible = True
 
         # Restore slice plane visibility that was active before this module was entered
         if self._previousSliceVisibility is not None:
