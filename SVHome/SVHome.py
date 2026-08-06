@@ -17,6 +17,72 @@ from slicer.parameterNodeWrapper import (
 
 from slicer import vtkMRMLScalarVolumeNode
 from SVHomeLib.path_io import read_legacy_pth_file, write_legacy_pth_file
+from SVHomeLib.utils import SV_PROJECT_FOLDERS
+
+
+class CreateSVProjectDialog(qt.QDialog):
+    """Dialog for creating a new SimVascular project: prompts for a project name and a parent folder location."""
+
+    def __init__(self, parent="mainWindow"):
+        super().__init__(slicer.util.mainWindow() if parent == "mainWindow" else parent)
+        self.setWindowTitle("Create New SimVascular Project")
+        self.setWindowModality(qt.Qt.WindowModal)
+        self.setup()
+
+    def setup(self) -> None:
+        formLayout = qt.QFormLayout()
+
+        self.nameLineEdit = qt.QLineEdit()
+        formLayout.addRow("Project Name:", self.nameLineEdit)
+
+        self.locationLineEdit = qt.QLineEdit()
+        self.locationLineEdit.setReadOnly(True)
+        browseButton = qt.QPushButton("Browse...")
+        browseButton.clicked.connect(self._onBrowse)
+
+        locationLayout = qt.QHBoxLayout()
+        locationLayout.addWidget(self.locationLineEdit)
+        locationLayout.addWidget(browseButton)
+        formLayout.addRow("Location:", locationLayout)
+
+        buttonBox = qt.QDialogButtonBox()
+        buttonBox.setStandardButtons(qt.QDialogButtonBox.Ok | qt.QDialogButtonBox.Cancel)
+        mainLayout = qt.QVBoxLayout()
+        mainLayout.addLayout(formLayout)
+        mainLayout.addWidget(buttonBox)
+        self.setLayout(mainLayout)
+
+        buttonBox.accepted.connect(self.validateInputs)
+        buttonBox.rejected.connect(self.reject)
+
+    def _onBrowse(self) -> None:
+        folder_path: str = qt.QFileDialog.getExistingDirectory(self, "Select Location")
+        if folder_path:
+            self.locationLineEdit.text = folder_path
+
+    def validateInputs(self) -> None:
+        name = self.nameLineEdit.text.strip()
+        location = self.locationLineEdit.text.strip()
+        if not name:
+            slicer.util.warningDisplay("Please enter a project name.", windowTitle="Invalid Project Name")
+            return
+        if Path(name).name != name:
+            slicer.util.warningDisplay(
+                "Project name cannot contain path separators.",
+                windowTitle="Invalid Project Name",
+            )
+            return
+        if not location:
+            slicer.util.warningDisplay("Please choose a location for the project.", windowTitle="No Location Selected")
+            return
+        self.accept()
+
+    def customexec_(self) -> tuple:
+        """Returns (returncode, name, location)."""
+        returncode = self.exec_()
+        name = self.nameLineEdit.text.strip()
+        location = self.locationLineEdit.text.strip()
+        return (returncode, name, location)
 
 
 #
@@ -116,6 +182,7 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.EndCloseEvent, self.onSceneEndClose)
 
         # Buttons
+        self.ui.createSVProjectPushButton.clicked.connect(self.onCreateSVProjectPushButton)
         self.ui.loadLegacyProjPushButton.clicked.connect(self.onLoadLegacyProjPushButton)
         self.ui.saveLegacyProjPushButton.clicked.connect(self.onSaveLegacyProjPushButton)
 
@@ -180,6 +247,16 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def switchModule(self, moduleName: str) -> None:
         """Navigate to the specified module"""
         slicer.util.selectModule(moduleName)
+
+    def onCreateSVProjectPushButton(self) -> None:
+        """Creates a new SimVascular project"""
+        dialog = CreateSVProjectDialog()
+        returncode, name, location = dialog.customexec_()
+
+        if not returncode:
+            return None
+
+        self.logic.create_new_project(name, location)
 
     def onLoadLegacyProjPushButton(self) -> None:
         """Loads a legacy projects"""
@@ -253,6 +330,32 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
     def getParameterNode(self):
         return SVHomeParameterNode(super().getParameterNode())
 
+    def create_new_project(self, name: str, location: str) -> int | None:
+        """Creates a new, empty SimVascular project's folder structure on disk
+        and its Subject Hierarchy representation in the scene."""
+        project_dir = Path(location) / name
+
+        if project_dir.exists():
+            slicer.util.warningDisplay(
+                f"A project already exists at {project_dir}.\n"
+                f"Please choose a different name or location.",
+                windowTitle="Project Already Exists",
+            )
+            return None
+
+        project_dir.mkdir(parents=True, exist_ok=True)
+        for folder in SV_PROJECT_FOLDERS:
+            (project_dir / folder).mkdir(exist_ok=True)
+
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        projectItemID = shNode.CreateSubjectItem(shNode.GetSceneItemID(), name)
+        # Set node attribute to later identify simvascular related nodes
+        shNode.SetItemAttribute(projectItemID, "SimVascularProject", "1")
+        for folder in SV_PROJECT_FOLDERS:
+            shNode.CreateFolderItem(projectItemID, folder)
+
+        return projectItemID
+
     def load_legacy_project(self, project_dir: str):
 
         pdir = Path(project_dir)
@@ -262,7 +365,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         projectItemID = shNode.CreateSubjectItem(shNode.GetSceneItemID(), project_dir_name)
         # Set node attribute to later identify simvascular related nodes
         shNode.SetItemAttribute(projectItemID, "SimVascularProject", "1")
-        for folder in ["Images", "Paths", "Segmentations", "Meshes", "Models", "Simulations", "svFSI", "ROMSimulations"]: # svFSI renamed from MultiPhysics?
+        for folder in SV_PROJECT_FOLDERS:
 
             folderItemID = shNode.CreateFolderItem(projectItemID, folder)
 

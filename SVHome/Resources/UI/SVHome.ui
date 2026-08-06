@@ -7,7 +7,7 @@
     <x>0</x>
     <y>0</y>
     <width>332</width>
-    <height>423</height>
+    <height>479</height>
    </rect>
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
@@ -64,13 +64,6 @@
        <widget class="ctkPushButton" name="createSVProjectPushButton">
         <property name="text">
          <string>Create SV Project</string>
-        </property>
-       </widget>
-      </item>
-      <item row="1" column="1">
-       <widget class="ctkPushButton" name="loadDataManagerPushButton">
-        <property name="text">
-         <string>Load Data Manager</string>
         </property>
        </widget>
       </item>

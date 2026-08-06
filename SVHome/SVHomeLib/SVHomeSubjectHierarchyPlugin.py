@@ -2,6 +2,8 @@ import qt
 import slicer
 from SubjectHierarchyPlugins import AbstractScriptedSubjectHierarchyPlugin
 
+from SVHomeLib.utils import SV_PROJECT_FOLDERS
+
 
 class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
     """Adds right-click context-menu actions for SimVascular project folders
