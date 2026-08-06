@@ -241,6 +241,7 @@ void vtkSlicerEllipseRepresentation3D::BuildEllipseGeometry()
     }
     this->EllipseWorldPoints->SetPoint(i, point);
   }
+  this->EllipseWorldPoints->Modified(); // This is needed to ensure that the EllipseMapper updates
   this->EllipsePolyData->Modified();
 
   double p1[3] = { center[0] + v1[0], center[1] + v1[1], center[2] + v1[2] };
