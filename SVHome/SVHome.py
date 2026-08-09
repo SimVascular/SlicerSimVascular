@@ -286,7 +286,15 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         if valid:
             self.logic.load_legacy_project(folder_path)
-            slicer.app.layoutManager().resetSliceViews()
+
+            slicer.util.setSliceViewerLayers(fit=True)
+            slicer.util.resetSliceViews()
+            slicer.util.resetThreeDViews()
+
+            for color in ("Red", "Yellow", "Green"):
+                sliceNode = slicer.mrmlScene.GetNodeByID(f"vtkMRMLSliceNode{color}")
+                if sliceNode:
+                    sliceNode.SetSliceVisible(True)
         else:
             # Warn and re-prompt
             slicer.util.warningDisplay(
@@ -379,13 +387,9 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                 self._load_model_folder(folder_dir, shNode, folderItemID)
             elif folder == "Images":
                 volume_node = self._load_image_folder(folder_dir, shNode, folderItemID)
-                
+
                 # display the loaded volume
                 slicer.util.setSliceViewerLayers(background=volume_node)
-                for color in ("Red", "Yellow", "Green"):                                        
-                    sliceNode = slicer.mrmlScene.GetNodeByID(f"vtkMRMLSliceNode{color}")
-                    if sliceNode:
-                        sliceNode.SetSliceVisible(True)  
 
             elif folder == "Paths":
                 self._load_paths_folder(folder_dir, shNode, folderItemID)
@@ -403,6 +407,9 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
     def _save_legacy_paths_folder(self, folder_dir: Path) -> None:
         """Writes every SVPath-tagged markups curve node in the scene out as a
         legacy .pth file (see write_legacy_pth_file)."""
+
+        # TODO: This assumes that a single project is loaded in the scene. 
+        # Add support for possibly multiple projects in the scene by checking the parent subject hierarchy item of each path node.
         path_nodes = [
             node for node in slicer.util.getNodesByClass("vtkMRMLMarkupsCurveNode")
             if node.GetAttribute("SVPath") == "1"
@@ -700,7 +707,13 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         return matrix
 
     def _read_data_from_pth_file(self, file_path: Path) -> slicer.vtkMRMLMarkupsCurveNode | None:
-        return read_legacy_pth_file(file_path)
+        path_curve_node = read_legacy_pth_file(file_path)
+        # Turn of visiblity by default
+        if path_curve_node is not None:
+            display_node = path_curve_node.GetDisplayNode()
+            if display_node is not None:
+                display_node.SetVisibility(False)
+        return path_curve_node
 
 #
 # SVHomeTest
