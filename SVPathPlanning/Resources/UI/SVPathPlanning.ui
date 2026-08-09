@@ -6,104 +6,111 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>520</width>
-    <height>491</height>
+    <width>526</width>
+    <height>1154</height>
    </rect>
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
    <item>
-    <widget class="ctkCollapsibleButton" name="inputsCollapsibleButton">
-     <property name="text">
-      <string>Inputs</string>
+    <widget class="qMRMLSubjectHierarchyTreeView" name="pathSelectorSHTreeView">
+     <property name="minimumSize">
+      <size>
+       <width>0</width>
+       <height>200</height>
+      </size>
      </property>
-     <layout class="QGridLayout" name="gridLayout">
-      <item row="3" column="4">
-       <widget class="ctkPushButton" name="changeTypePushButton">
-        <property name="text">
-         <string>Change Type</string>
-        </property>
-       </widget>
-      </item>
-      <item row="3" column="1">
-       <widget class="QLabel" name="pathPointNumberLabel">
-        <property name="text">
-         <string/>
-        </property>
-       </widget>
-      </item>
-      <item row="2" column="2">
-       <widget class="qMRMLNodeComboBox" name="currentPathNodeComboBox">
-        <property name="nodeTypes">
-         <stringlist notr="true">
-          <string>vtkMRMLMarkupsCurveNode</string>
-         </stringlist>
-        </property>
-        <property name="hideChildNodeTypes">
-         <stringlist notr="true"/>
-        </property>
-        <property name="addEnabled">
-         <bool>false</bool>
-        </property>
-        <property name="removeEnabled">
-         <bool>false</bool>
-        </property>
-        <property name="interactionNodeSingletonTag">
-         <string notr="true"/>
-        </property>
-        <property name="slicerParameterName" stdset="0">
-         <string>currentPath</string>
-        </property>
-       </widget>
-      </item>
-      <item row="2" column="0">
-       <widget class="QLabel" name="currentPathLabel">
-        <property name="text">
-         <string>Current Path:</string>
-        </property>
-       </widget>
-      </item>
-      <item row="2" column="4">
-       <widget class="ctkPushButton" name="newPathPushButton">
-        <property name="text">
-         <string>New Path</string>
-        </property>
-       </widget>
-      </item>
-      <item row="3" column="0">
-       <widget class="QLabel" name="pathPointNumberLabelName">
-        <property name="text">
-         <string>Path Point Number:</string>
-        </property>
-       </widget>
-      </item>
-      <item row="2" column="3">
-       <spacer name="horizontalSpacer">
-        <property name="orientation">
-         <enum>Qt::Horizontal</enum>
-        </property>
-        <property name="sizeHint" stdset="0">
-         <size>
-          <width>40</width>
-          <height>20</height>
-         </size>
-        </property>
-       </spacer>
-      </item>
-      <item row="3" column="3">
-       <spacer name="horizontalSpacer_2">
-        <property name="orientation">
-         <enum>Qt::Horizontal</enum>
-        </property>
-        <property name="sizeHint" stdset="0">
-         <size>
-          <width>40</width>
-          <height>20</height>
-         </size>
-        </property>
-       </spacer>
-      </item>
-     </layout>
+     <property name="levelFilter">
+      <stringlist notr="true"/>
+     </property>
+     <property name="nodeTypes">
+      <stringlist notr="true"/>
+     </property>
+     <property name="hideChildNodeTypes">
+      <stringlist notr="true"/>
+     </property>
+     <property name="idColumnVisible">
+      <bool>false</bool>
+     </property>
+     <property name="transformColumnVisible">
+      <bool>false</bool>
+     </property>
+     <property name="pluginAllowList">
+      <stringlist notr="true"/>
+     </property>
+     <property name="pluginBlockList">
+      <stringlist notr="true"/>
+     </property>
+     <property name="includeItemAttributeNamesFilter">
+      <stringlist notr="true"/>
+     </property>
+     <property name="includeNodeAttributeNamesFilter">
+      <stringlist notr="true"/>
+     </property>
+     <property name="excludeItemAttributeNamesFilter">
+      <stringlist notr="true"/>
+     </property>
+     <property name="excludeNodeAttributeNamesFilter">
+      <stringlist notr="true"/>
+     </property>
     </widget>
+   </item>
+   <item>
+    <layout class="QGridLayout" name="gridLayout">
+     <item row="1" column="1">
+      <widget class="QLabel" name="pathPointNumberLabel">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
+         <horstretch>1</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="text">
+        <string/>
+       </property>
+      </widget>
+     </item>
+     <item row="0" column="0">
+      <widget class="QLabel" name="currentPathLabelName">
+       <property name="text">
+        <string>Current Path:</string>
+       </property>
+      </widget>
+     </item>
+     <item row="0" column="1">
+      <widget class="QLabel" name="currentPathLabel">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
+         <horstretch>1</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="text">
+        <string/>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="0">
+      <widget class="QLabel" name="pathPointNumberLabelName">
+       <property name="text">
+        <string>Path Point Number:</string>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="2">
+      <widget class="ctkPushButton" name="changeTypePushButton">
+       <property name="text">
+        <string>Change Type</string>
+       </property>
+      </widget>
+     </item>
+     <item row="0" column="2">
+      <widget class="ctkPushButton" name="newPathPushButton">
+       <property name="text">
+        <string>New Path</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
    </item>
    <item>
     <widget class="ctkCollapsibleButton" name="controlPointListButton">
@@ -256,27 +263,9 @@
      </layout>
     </widget>
    </item>
-   <item>
-    <spacer name="verticalSpacer">
-     <property name="orientation">
-      <enum>Qt::Vertical</enum>
-     </property>
-     <property name="sizeHint" stdset="0">
-      <size>
-       <width>20</width>
-       <height>40</height>
-      </size>
-     </property>
-    </spacer>
-   </item>
   </layout>
  </widget>
  <customwidgets>
-  <customwidget>
-   <class>qMRMLNodeComboBox</class>
-   <extends>QWidget</extends>
-   <header>qMRMLNodeComboBox.h</header>
-  </customwidget>
   <customwidget>
    <class>qMRMLWidget</class>
    <extends>QWidget</extends>
@@ -293,6 +282,11 @@
    <class>qSlicerSimpleMarkupsWidget</class>
    <extends>qSlicerWidget</extends>
    <header>qSlicerSimpleMarkupsWidget.h</header>
+  </customwidget>
+  <customwidget>
+   <class>qMRMLSubjectHierarchyTreeView</class>
+   <extends>QTreeView</extends>
+   <header>qMRMLSubjectHierarchyTreeView.h</header>
   </customwidget>
   <customwidget>
    <class>ctkCollapsibleButton</class>
@@ -316,22 +310,6 @@
   <connection>
    <sender>SVPathPlanning</sender>
    <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
-   <receiver>currentPathNodeComboBox</receiver>
-   <slot>setMRMLScene(vtkMRMLScene*)</slot>
-   <hints>
-    <hint type="sourcelabel">
-     <x>225</x>
-     <y>234</y>
-    </hint>
-    <hint type="destinationlabel">
-     <x>180</x>
-     <y>52</y>
-    </hint>
-   </hints>
-  </connection>
-  <connection>
-   <sender>SVPathPlanning</sender>
-   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
    <receiver>pathBrowserSimpleMarkupsWidget</receiver>
    <slot>setMRMLScene(vtkMRMLScene*)</slot>
    <hints>
@@ -342,6 +320,22 @@
     <hint type="destinationlabel">
      <x>175</x>
      <y>282</y>
+    </hint>
+   </hints>
+  </connection>
+  <connection>
+   <sender>SVPathPlanning</sender>
+   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
+   <receiver>pathSelectorSHTreeView</receiver>
+   <slot>setMRMLScene(vtkMRMLScene*)</slot>
+   <hints>
+    <hint type="sourcelabel">
+     <x>262</x>
+     <y>576</y>
+    </hint>
+    <hint type="destinationlabel">
+     <x>262</x>
+     <y>136</y>
     </hint>
    </hints>
   </connection>

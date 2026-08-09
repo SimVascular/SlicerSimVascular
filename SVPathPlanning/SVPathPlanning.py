@@ -292,14 +292,15 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic = SVPathPlanningLogic()
 
         # Connections
-        self.ui.currentPathNodeComboBox.addAttribute("vtkMRMLMarkupsCurveNode", "SVPath", "1") # Filter for SVPath nodes
-        self.ui.currentPathNodeComboBox.currentNodeChanged.connect(self.onCurrentPathChanged)
+        # Filter the tree view to only show path curve nodes
+        self.ui.pathSelectorSHTreeView.nodeTypes = ["vtkMRMLMarkupsCurveNode"]
+        self.ui.pathSelectorSHTreeView.addNodeAttributeFilter(
+            "SVPath", "1", True, "vtkMRMLMarkupsCurveNode"
+        )
+        self.ui.pathSelectorSHTreeView.currentNodeChanged.connect(self.onPathSelectionChanged)
+
         # The default node type is a vtkMRMLMarkupsFiducialNode
         self.ui.pathBrowserSimpleMarkupsWidget.markupsSelectorComboBox().nodeTypes = ["vtkMRMLMarkupsCurveNode"]
-        
-        # Initialize markups widget
-        node = self.ui.currentPathNodeComboBox.currentNode()
-        self.onCurrentPathChanged(node)
 
         # These connections ensure that we update parameter node when scene is closed
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartCloseEvent, self.onSceneStartClose)
@@ -368,15 +369,19 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             # ui element that needs connection.
             self._parameterNodeGuiTag = self._parameterNode.connectGui(self.ui)
             self.addObserver(self._parameterNode, vtk.vtkCommand.ModifiedEvent, self.onParameterNodeModified)
-    
-    def onParameterNodeModified(self, caller, event) -> None:
-        pass
+            self.onParameterNodeModified()
 
-    def onCurrentPathChanged(self, node: slicer.vtkMRMLMarkupsCurveNode):
+    def onPathSelectionChanged(self, node: slicer.vtkMRMLMarkupsCurveNode | None) -> None:
+        """Called when the tree view's selected item changes."""
+        if node is not None and node.IsA("vtkMRMLMarkupsCurveNode") and self._parameterNode:
+            self._parameterNode.currentPath = node
+
+    def onParameterNodeModified(self, caller=None, event=None) -> None:
+        node = self._parameterNode.currentPath if self._parameterNode else None
         self.ui.changeTypePushButton.enabled = node is not None
         if node is None:
-            self.ui.changeTypePushButton.enabled = False
             return
+        self.ui.currentPathLabel.text = node.GetName()
         self.ui.pathBrowserSimpleMarkupsWidget.setCurrentNode(node)
 
         # NOTE: This will not match the point number reported in legacy simvascular
@@ -384,7 +389,8 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # TODO: When creating the loaded path, set n_interpolating to maintain the similar number of path points
         self.ui.pathPointNumberLabel.text = node.GetCurve().GetNumberOfPoints()
 
-        self.ui.changeTypePushButton.enabled = True
+    def _currentPathNode(self) -> slicer.vtkMRMLMarkupsCurveNode | None:
+        return self._parameterNode.currentPath if self._parameterNode else None
 
     def onNewPathButtonClicked(self) -> None:
         dlg = ChangeTypeDialog()
@@ -399,7 +405,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         curveNode.SetCurveType(curveType)
         curveNode.SetNumberOfPointsPerInterpolatingSegment(pointsPerSegment)
         self._addNodeToPathsFolder(curveNode)
-        self.ui.currentPathNodeComboBox.setCurrentNode(curveNode)
+        self.ui.pathSelectorSHTreeView.setCurrentNode(curveNode)
 
     def _addNodeToPathsFolder(self, node: slicer.vtkMRMLNode) -> None:
         """Places `node` under a "Paths" subject hierarchy folder. If the scene has a
@@ -423,7 +429,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         shNode.CreateItem(pathsFolderItemID, node)
 
     def onChangeTypeButtonClicked(self) -> None:
-        curveNode = self.ui.currentPathNodeComboBox.currentNode()
+        curveNode = self._currentPathNode()
         if curveNode is None:
             return
         dlg = ChangeTypeDialog(curveNode)
@@ -479,7 +485,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if not pointWasPlaced:
             return
 
-        curveNode = self.ui.currentPathNodeComboBox.currentNode()
+        curveNode = self._currentPathNode()
         if curveNode is None:
             return
 
@@ -503,7 +509,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._updatePathPointCount(curveNode)
 
     def onAddButtonClicked(self) -> None:
-        curveNode = self.ui.currentPathNodeComboBox.currentNode()
+        curveNode = self._currentPathNode()
         if curveNode is None:
             return
 
@@ -540,7 +546,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.addObserver(interactionNode, interactionNode.EndPlacementEvent, self._onPlacementEnded)
 
     def onAddManuallyButtonClicked(self) -> None:
-        curveNode = self.ui.currentPathNodeComboBox.currentNode()
+        curveNode = self._currentPathNode()
         if curveNode is None:
             return
 
@@ -582,7 +588,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._updatePathPointCount(curveNode)
 
     def onDeleteButtonClicked(self) -> None:
-        curveNode = self.ui.currentPathNodeComboBox.currentNode()
+        curveNode = self._currentPathNode()
         if curveNode is None:
             return
 
@@ -600,7 +606,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if currentRow < 0:
             return
         row = currentRow
-        curveNode = self.ui.currentPathNodeComboBox.currentNode()
+        curveNode = self._currentPathNode()
         if curveNode is None:
             return
         slicer.modules.markups.logic().JumpSlicesToNthPointInMarkup(
@@ -608,7 +614,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         )
 
     def onSmoothButtonClicked(self) -> None:
-        curveNode = self.ui.currentPathNodeComboBox.currentNode()
+        curveNode = self._currentPathNode()
         if curveNode is None:
             slicer.util.warningDisplay("Please select a path first.")
             return
@@ -625,7 +631,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         )
 
     def onResampleButtonClicked(self) -> None:
-        curveNode = self.ui.currentPathNodeComboBox.currentNode()
+        curveNode = self._currentPathNode()
         if curveNode is None:
             slicer.util.warningDisplay("Please select a path first.")
             return
