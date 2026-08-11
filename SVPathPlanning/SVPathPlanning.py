@@ -269,8 +269,6 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic = None
         self._parameterNode = None
         self._parameterNodeGuiTag = None
-        self._pendingInsertIndex = None
-        self._tempFiducialNode = None
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -318,6 +316,13 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self.onControlPointRowChanged
         )
 
+        # Slice intersections
+        self.ui.enableSlicerIntersectionsCheckBox.toggled.connect(self.onEnableSliceIntersectionsToggled)
+        slicer.app.applicationLogic().SetIntersectingSlicesIntersectionMode(slicer.vtkMRMLSliceDisplayNode.FullLines)
+        slicer.app.applicationLogic().SetIntersectingSlicesLineThicknessMode(slicer.vtkMRMLSliceDisplayNode.MediumLines)
+        slicer.app.applicationLogic().SetIntersectingSlicesEnabled(slicer.vtkMRMLApplicationLogic.IntersectingSlicesRotation, False)
+        self.onEnableSliceIntersectionsToggled(self.ui.enableSlicerIntersectionsCheckBox.checked)
+
         # Make sure parameter node is initialized (needed for module reload)
         self.initializeParameterNode()
 
@@ -335,6 +340,12 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if self._parameterNode:
             self._parameterNode.disconnectGui(self._parameterNodeGuiTag)
             self._parameterNodeGuiTag = None
+
+    def onEnableSliceIntersectionsToggled(self, checked: bool) -> None:
+        appLogic = slicer.app.applicationLogic()
+        appLogic.SetIntersectingSlicesEnabled(slicer.vtkMRMLApplicationLogic.IntersectingSlicesVisibility, checked)
+        appLogic.SetIntersectingSlicesEnabled(slicer.vtkMRMLApplicationLogic.IntersectingSlicesInteractive, checked)
+        appLogic.SetIntersectingSlicesEnabled(slicer.vtkMRMLApplicationLogic.IntersectingSlicesTranslation, checked)
 
     def onSceneStartClose(self, caller, event) -> None:
         """Called just before the scene is closed."""
@@ -472,38 +483,14 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if 0 <= index < tableWidget.rowCount:
             tableWidget.selectRow(index)
 
-    def _onPlacementEnded(self, caller, event) -> None:
-        self.removeObserver(caller, caller.EndPlacementEvent, self._onPlacementEnded)
-
-        pendingIndex = self._pendingInsertIndex
-        self._pendingInsertIndex = None
-
-        tempFiducial = self._tempFiducialNode
-        self._tempFiducialNode = None
-        if tempFiducial is None:
-            return
-
-        pointWasPlaced = tempFiducial.GetNumberOfControlPoints() > 0
-        if pointWasPlaced:
-            pos = [0]*3
-            tempFiducial.GetNthControlPointPosition(0, pos)
-
-        slicer.mrmlScene.RemoveNode(tempFiducial)
-
-        if not pointWasPlaced:
-            return
-
-        curveNode = self._currentPathNode()
-        if curveNode is None:
-            return
-
-        if pendingIndex == "smart":
+    def _insertControlPointAtPosition(self, curveNode, mode: str, indices: list[int], pos) -> int:
+        """Inserts a control point at `pos` per `mode`/`indices`, returns the inserted index."""
+        if mode == "Smart":
             targetIndex = self.logic.compute_smart_insertion_index(curveNode, pos)
-        elif pendingIndex is None: # Adds to the end
+        elif mode == "End":
             targetIndex = curveNode.GetNumberOfControlPoints()
         else:
-            assert isinstance(pendingIndex, int)
-            targetIndex = pendingIndex
+            targetIndex = self.logic.compute_insertion_index(curveNode, mode, indices[0])
 
         wasModifying = curveNode.StartModify()
         if targetIndex >= curveNode.GetNumberOfControlPoints():
@@ -517,47 +504,34 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic.recompute_path_if_needed(curveNode)
         self._updatePathPointCount(curveNode)
         self._selectControlPointRow(targetIndex)
+        return targetIndex
 
     def onAddButtonClicked(self) -> None:
         curveNode = self._currentPathNode()
         if curveNode is None:
             return
 
-        addingMode = self._getCurrentAddingMode()
-
-        if addingMode in ("Before", "After"):
-            indices = self._getSelectedControlPointIndices()
+        mode = self._getCurrentAddingMode()
+        indices = self._getSelectedControlPointIndices() if mode in ("Before", "After") else []
+        if mode in ("Before", "After"):
             if len(indices) == 0:
                 slicer.util.warningDisplay(
-                    f"'{addingMode}' mode requires a selected control point."
+                    f"'{mode}' mode requires a selected control point."
                 )
                 return
             if len(indices) > 1:
                 slicer.util.warningDisplay(
-                    f"'{addingMode}' mode requires exactly one selected control point."
+                    f"'{mode}' mode requires exactly one selected control point."
                 )
                 return
 
-        if addingMode == "Smart":
-            self._pendingInsertIndex = "smart"
-        elif addingMode == "End":
-            self._pendingInsertIndex = None
-        else:
-            self._pendingInsertIndex = self.logic.compute_insertion_index(
-                curveNode, addingMode, indices[0]
-            )
+        sliceNodes = [slicer.mrmlScene.GetNodeByID(f"vtkMRMLSliceNode{color}") for color in ("Red", "Yellow", "Green")]
+        if not all(sliceNodes):
+            slicer.util.warningDisplay("Could not find the Red/Yellow/Green slice views.")
+            return
 
-        tempFiducial = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsFiducialNode")
-        tempFiducial.GetDisplayNode().SetTextScale(0)
-        self._tempFiducialNode = tempFiducial
-
-        interactionNode = slicer.app.applicationLogic().GetInteractionNode()
-        selectionNode = slicer.app.applicationLogic().GetSelectionNode()
-        selectionNode.SetReferenceActivePlaceNodeID(tempFiducial.GetID())
-        interactionNode.SetPlaceModePersistence(0)
-        interactionNode.SetCurrentInteractionMode(interactionNode.Place)
-
-        self.addObserver(interactionNode, interactionNode.EndPlacementEvent, self._onPlacementEnded)
+        pos = self.logic.compute_slice_intersection_point(sliceNodes)
+        self._insertControlPointAtPosition(curveNode, mode, indices, pos)
 
     def onAddManuallyButtonClicked(self) -> None:
         curveNode = self._currentPathNode()
@@ -565,9 +539,8 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             return
 
         mode = self._getCurrentAddingMode()
-
+        indices = self._getSelectedControlPointIndices() if mode in ("Before", "After") else []
         if mode in ("Before", "After"):
-            indices = self._getSelectedControlPointIndices()
             if len(indices) == 0:
                 slicer.util.warningDisplay(
                     f"'{mode}' mode requires a selected control point."
@@ -584,27 +557,8 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         if not returncode:
             return
-        
-        point = np.array(coords)
 
-        if mode == "Smart":
-            targetIndex = self.logic.compute_smart_insertion_index(curveNode, point)
-        elif mode == "End":
-            targetIndex = curveNode.GetNumberOfControlPoints()
-        else:
-            targetIndex = self.logic.compute_insertion_index(curveNode, mode, indices[0])
-
-        wasModifying = curveNode.StartModify()
-        if targetIndex >= curveNode.GetNumberOfControlPoints():
-            curveNode.AddControlPoint(*coords)
-        else:
-            curveNode.InsertControlPoint(targetIndex, coords)
-        curveNode.EndModify(wasModifying)
-
-        self._relabelControlPoints(curveNode)
-        self.logic.recompute_path_if_needed(curveNode)
-        self._updatePathPointCount(curveNode)
-        self._selectControlPointRow(targetIndex)
+        self._insertControlPointAtPosition(curveNode, mode, indices, np.array(coords))
 
     def onDeleteButtonClicked(self) -> None:
         curveNode = self._currentPathNode()
@@ -742,6 +696,22 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
                 best_insert = k + 1
 
         return best_insert
+
+    def compute_slice_intersection_point(self, sliceNodes) -> np.ndarray:
+        """Computes the common intersection point of three slice planes. Port of
+        SlicerHeart's ValveView.getPlaneIntersectionPoint
+        (https://github.com/SlicerHeart/SlicerHeart/blob/master/ValveView/ValveView.py)."""
+        normals = np.zeros((3, 3))
+        origins = np.zeros((3, 3))
+        for i, sliceNode in enumerate(sliceNodes):
+            sliceToRAS = sliceNode.GetSliceToRAS()
+            normals[i] = [sliceToRAS.GetElement(r, 2) for r in range(3)]
+            origins[i] = [sliceToRAS.GetElement(r, 3) for r in range(3)]
+
+        if abs(np.linalg.det(normals)) < 0.01:
+            return origins[0]
+
+        return np.linalg.solve(normals, np.sum(normals * origins, axis=1))
 
     def compute_points_per_segment(
         self,

@@ -115,7 +115,7 @@
    <item>
     <widget class="ctkCollapsibleButton" name="controlPointListButton">
      <property name="text">
-      <string>Control Point List</string>
+      <string>Edit Path Control Points</string>
      </property>
      <property name="contentsFrameShape">
       <enum>QFrame::StyledPanel</enum>
@@ -133,14 +133,59 @@
       </item>
       <item>
        <layout class="QGridLayout" name="gridLayout_2">
-        <item row="0" column="0" colspan="2">
-         <widget class="QLabel" name="addModeLabel">
-          <property name="text">
-           <string>Adding Mode:</string>
+        <item row="7" column="1">
+         <widget class="QDoubleSpinBox" name="resampleFactorSpinBox">
+          <property name="toolTip">
+           <string>Resample factor. Result has round(N x factor) control points. Values &lt; 1 downsample.</string>
+          </property>
+          <property name="suffix">
+           <string>x</string>
+          </property>
+          <property name="decimals">
+           <number>1</number>
+          </property>
+          <property name="minimum">
+           <double>0.100000000000000</double>
+          </property>
+          <property name="maximum">
+           <double>20.000000000000000</double>
+          </property>
+          <property name="singleStep">
+           <double>0.100000000000000</double>
+          </property>
+          <property name="value">
+           <double>2.000000000000000</double>
           </property>
          </widget>
         </item>
-        <item row="1" column="0" colspan="2">
+        <item row="0" column="1">
+         <widget class="QCheckBox" name="enableSlicerIntersectionsCheckBox">
+          <property name="toolTip">
+           <string>Toggle slice intersection visibility. When enabled, click and drag an intersection line or its center point to translate the intersecting slices.</string>
+          </property>
+          <property name="text">
+           <string/>
+          </property>
+          <property name="checked">
+           <bool>true</bool>
+          </property>
+         </widget>
+        </item>
+        <item row="2" column="0" colspan="2">
+         <widget class="ctkPushButton" name="addPushButton">
+          <property name="text">
+           <string>Add</string>
+          </property>
+         </widget>
+        </item>
+        <item row="3" column="0" colspan="2">
+         <widget class="ctkPushButton" name="addManuallyPushButton">
+          <property name="text">
+           <string>Add Manually</string>
+          </property>
+         </widget>
+        </item>
+        <item row="1" column="1">
          <widget class="ctkComboBox" name="addModeComboBox">
           <item>
            <property name="text">
@@ -169,17 +214,10 @@
           </item>
          </widget>
         </item>
-        <item row="2" column="0" colspan="2">
-         <widget class="ctkPushButton" name="addPushButton">
+        <item row="1" column="0">
+         <widget class="QLabel" name="addModeLabel">
           <property name="text">
-           <string>Add</string>
-          </property>
-         </widget>
-        </item>
-        <item row="3" column="0" colspan="2">
-         <widget class="ctkPushButton" name="addManuallyPushButton">
-          <property name="text">
-           <string>Add Manually</string>
+           <string>Adding Mode:</string>
           </property>
          </widget>
         </item>
@@ -190,20 +228,17 @@
           </property>
          </widget>
         </item>
-        <item row="5" column="0" colspan="2">
-         <widget class="QFrame" name="editTransformSeparator">
-          <property name="frameShape">
-           <enum>QFrame::HLine</enum>
-          </property>
-          <property name="frameShadow">
-           <enum>QFrame::Sunken</enum>
-          </property>
-         </widget>
-        </item>
         <item row="6" column="0">
          <widget class="ctkPushButton" name="smoothPushButton">
           <property name="text">
            <string>Smooth control points</string>
+          </property>
+         </widget>
+        </item>
+        <item row="0" column="0">
+         <widget class="QLabel" name="interactiveSliceIntersectionsLabel">
+          <property name="text">
+           <string>Interactive Slice Intersections:</string>
           </property>
          </widget>
         </item>
@@ -233,28 +268,13 @@
           </property>
          </widget>
         </item>
-        <item row="7" column="1">
-         <widget class="QDoubleSpinBox" name="resampleFactorSpinBox">
-          <property name="toolTip">
-           <string>Resample factor. Result has round(N x factor) control points. Values &lt; 1 downsample.</string>
+        <item row="5" column="0" colspan="2">
+         <widget class="QFrame" name="editTransformSeparator">
+          <property name="frameShape">
+           <enum>QFrame::HLine</enum>
           </property>
-          <property name="suffix">
-           <string>x</string>
-          </property>
-          <property name="decimals">
-           <number>1</number>
-          </property>
-          <property name="minimum">
-           <double>0.100000000000000</double>
-          </property>
-          <property name="maximum">
-           <double>20.000000000000000</double>
-          </property>
-          <property name="singleStep">
-           <double>0.100000000000000</double>
-          </property>
-          <property name="value">
-           <double>2.000000000000000</double>
+          <property name="frameShadow">
+           <enum>QFrame::Sunken</enum>
           </property>
          </widget>
         </item>
