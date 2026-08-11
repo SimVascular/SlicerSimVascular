@@ -466,6 +466,12 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         else:
             self.ui.pathPointNumberLabel.text = ""
 
+    def _selectControlPointRow(self, index: int) -> None:
+        """Selects the given row in the control point table (e.g. after adding a new point)."""
+        tableWidget = self.ui.pathBrowserSimpleMarkupsWidget.tableWidget()
+        if 0 <= index < tableWidget.rowCount:
+            tableWidget.selectRow(index)
+
     def _onPlacementEnded(self, caller, event) -> None:
         self.removeObserver(caller, caller.EndPlacementEvent, self._onPlacementEnded)
 
@@ -496,6 +502,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         elif pendingIndex is None: # Adds to the end
             targetIndex = curveNode.GetNumberOfControlPoints()
         else:
+            assert isinstance(pendingIndex, int)
             targetIndex = pendingIndex
 
         wasModifying = curveNode.StartModify()
@@ -509,6 +516,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._relabelControlPoints(curveNode)
         self.logic.recompute_path_if_needed(curveNode)
         self._updatePathPointCount(curveNode)
+        self._selectControlPointRow(targetIndex)
 
     def onAddButtonClicked(self) -> None:
         curveNode = self._currentPathNode()
@@ -596,6 +604,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._relabelControlPoints(curveNode)
         self.logic.recompute_path_if_needed(curveNode)
         self._updatePathPointCount(curveNode)
+        self._selectControlPointRow(targetIndex)
 
     def onDeleteButtonClicked(self) -> None:
         curveNode = self._currentPathNode()
