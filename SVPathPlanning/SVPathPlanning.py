@@ -447,8 +447,10 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def _getCurrentAddingMode(self) -> str:
         return self.ui.addModeComboBox.currentText
 
-    def _getSelectedControlPointIndex(self) -> int:
-        return self.ui.pathBrowserSimpleMarkupsWidget.tableWidget().currentRow()
+    def _getSelectedControlPointIndices(self) -> list[int]:
+        """Returns the sorted, de-duplicated list of selected control point row indices."""
+        rows = {idx.row() for idx in self.ui.pathBrowserSimpleMarkupsWidget.tableWidget().selectionModel().selectedRows()}
+        return sorted(rows)
 
     def _relabelControlPoints(self, curveNode: slicer.vtkMRMLMarkupsCurveNode) -> None:
         """ Re-numbers the control point label based on the updated control point indices
@@ -516,10 +518,15 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         addingMode = self._getCurrentAddingMode()
 
         if addingMode in ("Before", "After"):
-            idx = self._getSelectedControlPointIndex()
-            if idx < 0:
+            indices = self._getSelectedControlPointIndices()
+            if len(indices) == 0:
                 slicer.util.warningDisplay(
                     f"'{addingMode}' mode requires a selected control point."
+                )
+                return
+            if len(indices) > 1:
+                slicer.util.warningDisplay(
+                    f"'{addingMode}' mode requires exactly one selected control point."
                 )
                 return
 
@@ -528,9 +535,8 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         elif addingMode == "End":
             self._pendingInsertIndex = None
         else:
-            selectedIdx = self._getSelectedControlPointIndex()
             self._pendingInsertIndex = self.logic.compute_insertion_index(
-                curveNode, addingMode, selectedIdx
+                curveNode, addingMode, indices[0]
             )
 
         tempFiducial = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsFiducialNode")
@@ -553,10 +559,15 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         mode = self._getCurrentAddingMode()
 
         if mode in ("Before", "After"):
-            idx = self._getSelectedControlPointIndex()
-            if idx < 0:
+            indices = self._getSelectedControlPointIndices()
+            if len(indices) == 0:
                 slicer.util.warningDisplay(
                     f"'{mode}' mode requires a selected control point."
+                )
+                return
+            if len(indices) > 1:
+                slicer.util.warningDisplay(
+                    f"'{mode}' mode requires one selected control point."
                 )
                 return
 
@@ -573,8 +584,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         elif mode == "End":
             targetIndex = curveNode.GetNumberOfControlPoints()
         else:
-            selectedIdx = self._getSelectedControlPointIndex()
-            targetIndex = self.logic.compute_insertion_index(curveNode, mode, selectedIdx)
+            targetIndex = self.logic.compute_insertion_index(curveNode, mode, indices[0])
 
         wasModifying = curveNode.StartModify()
         if targetIndex >= curveNode.GetNumberOfControlPoints():
@@ -592,12 +602,16 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if curveNode is None:
             return
 
-        idx = self._getSelectedControlPointIndex()
-        if idx < 0:
+        indices = self._getSelectedControlPointIndices()
+        if not indices:
             slicer.util.warningDisplay("Please select a control point to delete.")
             return
 
-        curveNode.RemoveNthControlPoint(idx)
+        wasModifying = curveNode.StartModify()
+        for idx in reversed(indices):
+            curveNode.RemoveNthControlPoint(idx)
+        curveNode.EndModify(wasModifying)
+
         self._relabelControlPoints(curveNode)
         self.logic.recompute_path_if_needed(curveNode)
         self._updatePathPointCount(curveNode)
