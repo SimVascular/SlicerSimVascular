@@ -674,28 +674,39 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
         self,
         curveNode: slicer.vtkMRMLMarkupsCurveNode,
         point: np.ndarray,
-        excludeIndex: int = -1,
     ) -> int:
+        """Finds the index at which `point` should be inserted among curveNode's existing
+        control points: picks the segment whose two endpoints' summed distance to `point`
+        is smallest, then inserts before/after/between that segment's endpoints depending
+        on where `point` projects onto it. (Based on SimVascular's
+        cvMath::GetInsertintIndexByDistanceSum function)."""
         n = curveNode.GetNumberOfControlPoints()
-        indices = [i for i in range(n) if i != excludeIndex]
-        if len(indices) < 2:
-            return len(indices)
+        if n < 2:
+            return n
 
-        best_dist = float("inf")
-        best_insert = len(indices)
+        positions = np.zeros((n, 3))
+        for i in range(n):
+            curveNode.GetNthControlPointPosition(i, positions[i])
 
-        for k in range(len(indices) - 1):
-            i, j = indices[k], indices[k + 1]
-            a = np.zeros(3)
-            b = np.zeros(3)
-            curveNode.GetNthControlPointPosition(i, a)
-            curveNode.GetNthControlPointPosition(j, b)
-            dist = self._point_to_segment_distance(point, a, b)
-            if dist < best_dist:
-                best_dist = dist
-                best_insert = k + 1
+        bestSegment = 0
+        bestDistSum = float("inf")
+        for k in range(n - 1):
+            distSum = np.linalg.norm(positions[k] - point) + np.linalg.norm(positions[k + 1] - point)
+            if distSum < bestDistSum:
+                bestDistSum = distSum
+                bestSegment = k
 
-        return best_insert
+        start, end = positions[bestSegment], positions[bestSegment + 1]
+        direction = (end - start) / np.linalg.norm(end - start)
+        l1 = np.dot(direction, point - start)
+        l2 = np.dot(direction, end - point)
+
+        if l1 <= 0.0:
+            return bestSegment
+        elif l2 <= 0.0:
+            return bestSegment + 2
+        else:
+            return bestSegment + 1
 
     def compute_slice_intersection_point(self, sliceNodes) -> np.ndarray:
         """Computes the common intersection point of three slice planes. Port of
@@ -794,17 +805,6 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
             return
         pointsPerSegment = self.compute_points_per_segment(curveNode, subdivType, float(savedValueStr))
         curveNode.SetNumberOfPointsPerInterpolatingSegment(pointsPerSegment)
-
-    @staticmethod
-    def _point_to_segment_distance(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> float:
-        ab = b - a
-        ap = p - a
-        ab_len_sq = np.dot(ab, ab)
-        if ab_len_sq < 1e-12:
-            return float(np.linalg.norm(ap))
-        t = np.clip(np.dot(ap, ab) / ab_len_sq, 0.0, 1.0)
-        projection = a + t * ab
-        return float(np.linalg.norm(p - projection))
 
     def move_control_point_to_index(
         self,
