@@ -269,6 +269,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic = None
         self._parameterNode = None
         self._parameterNodeGuiTag = None
+        self._observedDisplayNode = None
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -400,6 +401,19 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onParameterNodeModified(self, caller=None, event=None) -> None:
         node = self._parameterNode.currentPath if self._parameterNode else None
+
+        # Add an observer to the display node of the selected path 
+        # so that we can respond to clicks in the slice views
+        displayNode = node.GetDisplayNode() if node is not None else None
+        if displayNode is not self._observedDisplayNode:
+            if self._observedDisplayNode is not None:
+                self.removeObserver(
+                    self._observedDisplayNode, slicer.vtkMRMLMarkupsDisplayNode.JumpToPointEvent, self.onViewPointClicked
+                )
+            if displayNode is not None:
+                self.addObserver(displayNode, slicer.vtkMRMLMarkupsDisplayNode.JumpToPointEvent, self.onViewPointClicked)
+            self._observedDisplayNode = displayNode
+
         self._setPathOpacities(node)
         self.ui.changeTypePushButton.enabled = node is not None
         self.ui.pathBrowserSimpleMarkupsWidget.setCurrentNode(node)
@@ -603,6 +617,14 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         slicer.modules.markups.logic().JumpSlicesToNthPointInMarkup(
             curveNode.GetID(), row, True
         )
+
+    @vtk.calldata_type(vtk.VTK_OBJECT)
+    def onViewPointClicked(self, caller, event, callData) -> None:
+        """Selects the corresponding table row when a control point is clicked in a view
+        (the same click that triggers Slicer core's slice-jump-to-point behavior)."""
+        if callData is None or callData.GetComponentType() != slicer.vtkMRMLMarkupsDisplayNode.ComponentControlPoint:
+            return
+        self._selectControlPointRow(callData.GetComponentIndex())
 
     def onSmoothButtonClicked(self) -> None:
         curveNode = self._currentPathNode()
