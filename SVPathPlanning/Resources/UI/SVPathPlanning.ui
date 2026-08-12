@@ -129,6 +129,9 @@
         <property name="optionsVisible">
          <bool>false</bool>
         </property>
+        <property name="enterPlaceModeOnNodeChange">
+         <bool>false</bool>
+        </property>
        </widget>
       </item>
       <item>

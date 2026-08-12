@@ -384,16 +384,18 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onPathSelectionChanged(self, node: slicer.vtkMRMLMarkupsCurveNode | None) -> None:
         """Called when the tree view's selected item changes."""
-        if node is not None and node.IsA("vtkMRMLMarkupsCurveNode") and self._parameterNode:
-            self._parameterNode.currentPath = node
+        if self._parameterNode:
+            self._parameterNode.currentPath = node if node is not None and node.IsA("vtkMRMLMarkupsCurveNode") else None
 
     def onParameterNodeModified(self, caller=None, event=None) -> None:
         node = self._parameterNode.currentPath if self._parameterNode else None
         self.ui.changeTypePushButton.enabled = node is not None
+        self.ui.pathBrowserSimpleMarkupsWidget.setCurrentNode(node)
         if node is None:
+            self.ui.currentPathLabel.text = ""
+            self.ui.pathPointNumberLabel.text = ""
             return
         self.ui.currentPathLabel.text = node.GetName()
-        self.ui.pathBrowserSimpleMarkupsWidget.setCurrentNode(node)
 
         # NOTE: This will not match the point number reported in legacy simvascular
         # because I am not loading the path points - only the control points and creating a markup curve.
