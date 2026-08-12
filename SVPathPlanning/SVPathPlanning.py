@@ -337,9 +337,20 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def exit(self) -> None:
         """Called each time the user opens a different module."""
+        self._setPathOpacities(None)
         if self._parameterNode:
             self._parameterNode.disconnectGui(self._parameterNodeGuiTag)
             self._parameterNodeGuiTag = None
+
+    def _setPathOpacities(self, selectedNode: slicer.vtkMRMLMarkupsCurveNode | None) -> None:
+        """Dims every other SVPath-tagged curve to 50% opacity when `selectedNode` is set;
+        restores full opacity for all when `selectedNode` is None (e.g. on module exit)."""
+        for pathNode in slicer.util.getNodesByClass("vtkMRMLMarkupsCurveNode"):
+            if pathNode.GetAttribute("SVPath") != "1":
+                continue
+            displayNode = pathNode.GetDisplayNode()
+            if displayNode is not None:
+                displayNode.SetOpacity(0.2 if selectedNode is not None and pathNode is not selectedNode else 1.0)
 
     def onEnableSliceIntersectionsToggled(self, checked: bool) -> None:
         appLogic = slicer.app.applicationLogic()
@@ -389,6 +400,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onParameterNodeModified(self, caller=None, event=None) -> None:
         node = self._parameterNode.currentPath if self._parameterNode else None
+        self._setPathOpacities(node)
         self.ui.changeTypePushButton.enabled = node is not None
         self.ui.pathBrowserSimpleMarkupsWidget.setCurrentNode(node)
         if node is None:

@@ -708,11 +708,12 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
 
     def _read_data_from_pth_file(self, file_path: Path) -> slicer.vtkMRMLMarkupsCurveNode | None:
         path_curve_node = read_legacy_pth_file(file_path)
-        # Turn of visiblity by default
+        # Turn off visibility and name label by default
         if path_curve_node is not None:
             display_node = path_curve_node.GetDisplayNode()
             if display_node is not None:
                 display_node.SetVisibility(False)
+                display_node.SetPropertiesLabelVisibility(False)
         return path_curve_node
 
 #
