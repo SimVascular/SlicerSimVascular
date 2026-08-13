@@ -236,7 +236,7 @@ class SVPathPlanning(ScriptedLoadableModule):
         self.parent.title = _("SVPathPlanning")  # TODO: make this more human readable by adding spaces
         # TODO: set categories (folders where the module shows up in the module selector)
         self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular")]
-        self.parent.dependencies = []  # TODO: add here list of module names that this module requires
+        self.parent.dependencies = ["SVHome"]
         self.parent.contributors = ["John Doe (AnyWare Corp.)"]  # TODO: replace with "Firstname Lastname (Organization)"
         # TODO: update with short description of the module and a link to online module documentation
         # _() function marks text as translatable to other languages
@@ -520,20 +520,14 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.pathSelectorSHTreeView.setCurrentNode(curveNode)
 
     def _addNodeToPathsFolder(self, node: slicer.vtkMRMLNode) -> None:
-        """Places `node` under a "Paths" subject hierarchy folder. If the scene has a
-        SimVascular project loaded, reuses that project's existing "Paths" folder.
-        Otherwise creates/reuses a top-level one."""
+        """Places `node` under the active SimVascular project's "Paths" subject
+        hierarchy folder (see SVHomeLogic.get_active_project_item_id). Falls
+        back to a top-level "Paths" folder if no project is loaded/active."""
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         sceneItemID = shNode.GetSceneItemID()
 
-        parentItemID = sceneItemID
-        childItemIDs = vtk.vtkIdList()
-        shNode.GetItemChildren(sceneItemID, childItemIDs)
-        for i in range(childItemIDs.GetNumberOfIds()):
-            itemID = childItemIDs.GetId(i)
-            if shNode.GetItemAttribute(itemID, "SimVascularProject"):
-                parentItemID = itemID
-                break
+        svHomeLogic = slicer.util.getModuleLogic("SVHome")
+        parentItemID = svHomeLogic.get_active_project_item_id() or sceneItemID
 
         pathsFolderItemID = shNode.GetItemChildWithName(parentItemID, "Paths")
         if not pathsFolderItemID:

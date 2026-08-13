@@ -116,7 +116,9 @@ class SVHome(ScriptedLoadableModule):
         slicer.app.connect("startupCompleted()", self.onStartupCompleted)
 
     def onStartupCompleted(self):
-        """Register the Subject Hierarchy plugin once the app is initialized."""
+        """Register the Subject Hierarchy plugin and add the SimVascular
+        module-switch buttons/active-project combo box to the main window
+        toolbar, once the app is initialized."""
         from SVHomeLib.SVHomeSubjectHierarchyPlugin import SVHomeSubjectHierarchyPlugin
         scriptedPlugin = slicer.qSlicerSubjectHierarchyScriptedPlugin(None)
         scriptedPlugin.setPythonSource(SVHomeSubjectHierarchyPlugin.filePath)
@@ -124,6 +126,8 @@ class SVHome(ScriptedLoadableModule):
         pluginHandler.registerPlugin(scriptedPlugin)
         print("SVHomeSubjectHierarchyPlugin loaded")
 
+        svHomeWidget = slicer.util.getModuleWidget("SVHome")
+        svHomeWidget.modifyWindowUI()
 
 
 #
@@ -136,6 +140,11 @@ class SVHomeParameterNode:
     """
     The parameters needed by module.
     """
+
+    # Name of the SimVascular project (Subject Hierarchy item) that new
+    # content (paths, etc.) from other modules should be added to. "" means
+    # no active project is selected.
+    activeProject: str = ""
 
 
 #
@@ -155,6 +164,8 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic = None
         self._parameterNode = None
         self._parameterNodeGuiTag = None
+        self.SVToolBar = None
+        self._activeProjectComboBox = None
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -185,13 +196,6 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.createSVProjectPushButton.clicked.connect(self.onCreateSVProjectPushButton)
         self.ui.loadLegacyProjPushButton.clicked.connect(self.onLoadLegacyProjPushButton)
         self.ui.saveLegacyProjPushButton.clicked.connect(self.onSaveLegacyProjPushButton)
-
-        # Connect buttons to switch modules
-        self.ui.pathPlanningPushButton.clicked.connect(lambda : self.switchModule("SVPathPlanning"))
-        self.ui.meshingPushButton.clicked.connect(lambda : self.switchModule("SVMeshing"))
-        self.ui.modelingPushButton.clicked.connect(lambda : self.switchModule("SVModeling"))
-        self.ui.segmentationPushButton.clicked.connect(lambda : self.switchModule("SVSegmentation"))
-        self.ui.romSimulationPushButton.clicked.connect(lambda : self.switchModule("SVSolver"))
 
         # Make sure parameter node is initialized (needed for module reload)
         self.initializeParameterNode()
@@ -243,10 +247,87 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             # Note: in the .ui file, a Qt dynamic property called "SlicerParameterName" is set on each
             # ui element that needs connection.
             self._parameterNodeGuiTag = self._parameterNode.connectGui(self.ui)
-    
-    def switchModule(self, moduleName: str) -> None:
-        """Navigate to the specified module"""
-        slicer.util.selectModule(moduleName)
+
+    def modifyWindowUI(self) -> None:
+        """Adds a SimVascular toolbar -- module-switch buttons and an
+        active-project combo box -- to Slicer's main window, so they're
+        visible no matter which module is currently open. Called once at
+        application startup -- see SVHome.onStartupCompleted()."""
+        if self._activeProjectComboBox is not None:
+            return  # Already added (e.g. modifyWindowUI() called more than once)
+
+        mainWindow = slicer.util.mainWindow()
+
+        self.SVToolBar = qt.QToolBar("SimVascularToolBar")
+        self.SVToolBar.objectName = "SimVascularToolBar"
+        # Force the toolbar onto its own row underneath Slicer's existing
+        # toolbars, so it stays visible instead of competing for horizontal
+        # space with them.
+        mainWindow.addToolBarBreak()
+        mainWindow.addToolBar(self.SVToolBar)
+
+        self.SVToolBar.addWidget(qt.QLabel("SimVascular Active Project:"))
+
+        comboBox = qt.QComboBox()
+        comboBox.objectName = "svActiveProjectComboBox"
+        comboBox.setMinimumWidth(160)
+        comboBox.currentIndexChanged.connect(self._onActiveProjectComboBoxChanged)
+        self.SVToolBar.addWidget(comboBox)
+        self._activeProjectComboBox = comboBox
+
+        self._refreshActiveProjectComboBox()
+
+        self.SVToolBar.addSeparator()
+
+        for moduleName, text, toolTip in (
+            ("SVHome", "Home", "Open the Home module"),
+            ("SVPathPlanning", "Path Planning", "Open the Path Planning module"),
+            ("SVSegmentation", "Segmentation", "Open the Segmentation module"),
+            ("SVModeling", "Modeling", "Open the Modeling module"),
+            ("SVMeshing", "Meshing", "Open the Meshing module"),
+            ("SVSolver", "ROM Simulation", "Open the ROM Simulation module"),
+        ):
+            action = self.SVToolBar.addAction(text)
+            action.toolTip = toolTip
+            action.connect("triggered()", lambda moduleName=moduleName: slicer.util.selectModule(moduleName))   
+
+    def _onActiveProjectComboBoxChanged(self, index: int) -> None:
+        """Updates activeProject whenever the user changes the active project selection."""
+        if self._parameterNode:
+            self._parameterNode.activeProject = self._activeProjectComboBox.currentText
+
+    def _refreshActiveProjectComboBox(self, selectName: str | None = None) -> None:
+        """Repopulates the toolbar's active-project combo box from the
+        projects currently loaded in the scene, and updates activeProject to
+        match the resolved selection.
+
+        Selection priority: `selectName` if given and present; else the
+        current activeProject if still present; else the last project in
+        Subject Hierarchy child order; else "" if no projects are loaded."""
+        comboBox = self._activeProjectComboBox
+        if comboBox is None:
+            return
+
+        projects = self.logic.list_project_items()
+        names = [name for name, _ in projects]
+
+        if selectName in names:
+            resolvedName = selectName
+        elif self._parameterNode and self._parameterNode.activeProject in names:
+            resolvedName = self._parameterNode.activeProject
+        elif names:
+            resolvedName = names[-1]
+        else:
+            resolvedName = ""
+
+        wasBlocked = comboBox.blockSignals(True)
+        comboBox.clear()
+        comboBox.addItems(names)
+        comboBox.currentText = resolvedName
+        comboBox.blockSignals(wasBlocked)
+
+        if self._parameterNode:
+            self._parameterNode.activeProject = resolvedName
 
     def onCreateSVProjectPushButton(self) -> None:
         """Creates a new SimVascular project"""
@@ -256,7 +337,9 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if not returncode:
             return None
 
-        self.logic.create_new_project(name, location)
+        projectItemID = self.logic.create_new_project(name, location)
+        if projectItemID is not None:
+            self._refreshActiveProjectComboBox(selectName=name)
 
     def onLoadLegacyProjPushButton(self) -> None:
         """Loads a legacy projects"""
@@ -285,7 +368,9 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         )
 
         if valid:
-            self.logic.load_legacy_project(folder_path)
+            projectItemID = self.logic.load_legacy_project(folder_path)
+            if projectItemID is not None:
+                self._refreshActiveProjectComboBox(selectName=pdir.name)
 
             slicer.util.setSliceViewerLayers(fit=True)
             slicer.util.resetSliceViews()
@@ -337,6 +422,47 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
 
     def getParameterNode(self):
         return SVHomeParameterNode(super().getParameterNode())
+
+    def list_project_items(self) -> list[tuple[str, int]]:
+        """Returns (displayName, itemID) for every direct child of the scene
+        root tagged SimVascularProject, in Subject Hierarchy child order."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        sceneItemID = shNode.GetSceneItemID()
+
+        childItemIDs = vtk.vtkIdList()
+        shNode.GetItemChildren(sceneItemID, childItemIDs)
+
+        projects = []
+        for i in range(childItemIDs.GetNumberOfIds()):
+            itemID = childItemIDs.GetId(i)
+            if shNode.GetItemAttribute(itemID, "SimVascularProject"):
+                projects.append((shNode.GetItemName(itemID), itemID))
+        return projects
+
+    def get_active_project_item_id(self) -> int | None:
+        """Resolves the parameter node's activeProject name to a live
+        Subject Hierarchy item ID. Falls back to the sole project if exactly
+        one is loaded and no project is explicitly marked active. Returns
+        None if zero projects are loaded, or activeProject doesn't match any
+        of them.
+
+        Note: projects are matched by name, so two loaded projects sharing
+        the same name are ambiguous (first match wins) -- the same
+        assumption already made elsewhere in this module (e.g.
+        GetItemChildWithName)."""
+        projects = self.list_project_items()
+        if not projects:
+            return None
+
+        activeProject = self.getParameterNode().activeProject
+        for name, itemID in projects:
+            if name == activeProject:
+                return itemID
+
+        if len(projects) == 1:
+            return projects[0][1]
+
+        return None
 
     def create_new_project(self, name: str, location: str) -> int | None:
         """Creates a new, empty SimVascular project's folder structure on disk

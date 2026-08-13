@@ -6,11 +6,11 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>430</width>
-    <height>957</height>
+    <width>428</width>
+    <height>946</height>
    </rect>
   </property>
-  <layout class="QVBoxLayout" name="verticalLayout" stretch="0,0,0,0">
+  <layout class="QVBoxLayout" name="verticalLayout" stretch="0,0,0">
    <item>
     <widget class="ctkCollapsibleButton" name="inputsCollapsibleButton">
      <property name="text">
@@ -118,65 +118,6 @@
      <property name="excludeNodeAttributeNamesFilter">
       <stringlist notr="true"/>
      </property>
-    </widget>
-   </item>
-   <item>
-    <widget class="ctkCollapsibleButton" name="modulesCollapsibleButton">
-     <property name="text">
-      <string>Modules</string>
-     </property>
-     <layout class="QVBoxLayout" name="verticalLayout_2">
-      <item>
-       <widget class="ctkPushButton" name="pathPlanningPushButton">
-        <property name="toolTip">
-         <string>Open the Path Planning module</string>
-        </property>
-        <property name="text">
-         <string>Path Planning</string>
-        </property>
-       </widget>
-      </item>
-      <item>
-       <widget class="ctkPushButton" name="segmentationPushButton">
-        <property name="toolTip">
-         <string>Open the Segmentation module</string>
-        </property>
-        <property name="text">
-         <string>Segmentation</string>
-        </property>
-       </widget>
-      </item>
-      <item>
-       <widget class="ctkPushButton" name="modelingPushButton">
-        <property name="toolTip">
-         <string>Open the Modeling module</string>
-        </property>
-        <property name="text">
-         <string>Modeling</string>
-        </property>
-       </widget>
-      </item>
-      <item>
-       <widget class="ctkPushButton" name="meshingPushButton">
-        <property name="toolTip">
-         <string>Open the Meshing module</string>
-        </property>
-        <property name="text">
-         <string>Meshing</string>
-        </property>
-       </widget>
-      </item>
-      <item>
-       <widget class="ctkPushButton" name="romSimulationPushButton">
-        <property name="toolTip">
-         <string>Open the ROM Simulation module</string>
-        </property>
-        <property name="text">
-         <string>ROM Simulation</string>
-        </property>
-       </widget>
-      </item>
-     </layout>
     </widget>
    </item>
   </layout>
