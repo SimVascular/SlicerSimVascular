@@ -281,6 +281,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._parameterNode = None
         self._parameterNodeGuiTag = None
         self._observedDisplayNode = None
+        self._observedSliceDisplayNode = None
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -338,6 +339,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         slicer.app.applicationLogic().SetIntersectingSlicesLineThicknessMode(slicer.vtkMRMLSliceDisplayNode.MediumLines)
         slicer.app.applicationLogic().SetIntersectingSlicesEnabled(slicer.vtkMRMLApplicationLogic.IntersectingSlicesRotation, False)
         self.onEnableSliceIntersectionsToggled(self.ui.enableSlicerIntersectionsCheckBox.checked)
+        self._syncSliceIntersectionsCheckBox()
 
         # Make sure parameter node is initialized (needed for module reload)
         self.initializeParameterNode()
@@ -366,13 +368,40 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 continue
             displayNode = pathNode.GetDisplayNode()
             if displayNode is not None:
-                displayNode.SetOpacity(0.2 if selectedNode is not None and pathNode is not selectedNode else 1.0)
+                displayNode.SetOpacity(0.4 if selectedNode is not None and pathNode is not selectedNode else 1.0)
 
     def onEnableSliceIntersectionsToggled(self, checked: bool) -> None:
         appLogic = slicer.app.applicationLogic()
         appLogic.SetIntersectingSlicesEnabled(slicer.vtkMRMLApplicationLogic.IntersectingSlicesVisibility, checked)
         appLogic.SetIntersectingSlicesEnabled(slicer.vtkMRMLApplicationLogic.IntersectingSlicesInteractive, checked)
         appLogic.SetIntersectingSlicesEnabled(slicer.vtkMRMLApplicationLogic.IntersectingSlicesTranslation, checked)
+
+    def _syncSliceIntersectionsCheckBox(self) -> None:
+        """(Re)attaches the observer that keeps enableSlicerIntersectionsCheckBox in sync
+        with Slicer's own "Slice intersections" toolbar toggle, and syncs the checkbox to
+        the current state immediately."""
+        sliceDisplayNode = slicer.mrmlScene.GetFirstNodeByClass("vtkMRMLSliceDisplayNode")
+        if sliceDisplayNode is not self._observedSliceDisplayNode:
+            if self._observedSliceDisplayNode is not None:
+                self.removeObserver(self._observedSliceDisplayNode, vtk.vtkCommand.ModifiedEvent, self.onSliceDisplayNodeModified)
+            if sliceDisplayNode is not None:
+                self.addObserver(sliceDisplayNode, vtk.vtkCommand.ModifiedEvent, self.onSliceDisplayNodeModified)
+            self._observedSliceDisplayNode = sliceDisplayNode
+        self.onSliceDisplayNodeModified()
+
+    def onSliceDisplayNodeModified(self, caller=None, event=None) -> None:
+        """Keeps enableSlicerIntersectionsCheckBox in sync when slice intersection visibility
+        is changed from outside this module (e.g. Slicer's own "Slice intersections" toolbar toggle)."""
+
+        # This does not detect if only the intersection option is checked off
+        checked = bool(slicer.app.applicationLogic().GetIntersectingSlicesEnabled(
+            slicer.vtkMRMLApplicationLogic.IntersectingSlicesVisibility
+        ))
+        checkBox = self.ui.enableSlicerIntersectionsCheckBox
+        if checkBox.checked != checked:
+            wasBlocked = checkBox.blockSignals(True)
+            checkBox.checked = checked
+            checkBox.blockSignals(wasBlocked)
 
     def onSceneStartClose(self, caller, event) -> None:
         """Called just before the scene is closed."""
@@ -384,6 +413,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # If this module is shown while the scene is closed then recreate a new parameter node immediately
         if self.parent.isEntered:
             self.initializeParameterNode()
+            self._syncSliceIntersectionsCheckBox()
 
     def initializeParameterNode(self) -> None:
         """Ensure parameter node exists and observed."""
