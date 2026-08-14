@@ -717,6 +717,10 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         slicer.modules.markups.logic().JumpSlicesToNthPointInMarkup(
             curveNode.GetID(), row, True
         )
+        wasModifying = curveNode.StartModify()
+        for i in range(curveNode.GetNumberOfControlPoints()):
+            curveNode.SetNthControlPointSelected(i, i == row)
+        curveNode.EndModify(wasModifying)
 
     @vtk.calldata_type(vtk.VTK_OBJECT)
     def onViewPointClicked(self, caller, event, callData) -> None:

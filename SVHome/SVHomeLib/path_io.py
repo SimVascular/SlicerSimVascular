@@ -72,6 +72,10 @@ def read_legacy_pth_file(file_path: Path) -> slicer.vtkMRMLMarkupsCurveNode | No
         # Coordinate conversion - LPS to RAS
         curve_node.AddControlPoint(vtk.vtkVector3d(-x, -y, z))
 
+    # Paths load with no control points selected by default.
+    for i in range(curve_node.GetNumberOfControlPoints()):
+        curve_node.SetNthControlPointSelected(i, False)
+
     # Translate SimVascular method attribute to SVPathPlanning subdivision settings
     try:
         method = PathMethod(int(path_element.get("method", "0")))
