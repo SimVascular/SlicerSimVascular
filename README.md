@@ -1,4 +1,7 @@
-# SlicerSimVascular
+# SlicerSimVascular-Kitware
+
+> [!WARNING]
+> Note that this is a WIP repository for the migration of SimVascular GUI functionality into a new set of 3D Slicer modules. Already published SimVascular-related Slicer modules live in the public repository https://github.com/SimVascular/SlicerSimVascular. Once these modules are complete, they will be merged into that repository and published open-source.
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![3D Slicer](https://img.shields.io/badge/3D%20Slicer-compatible-brightgreen.svg)](https://www.slicer.org/)
@@ -31,7 +34,7 @@ This repository is a 3D Slicer extension that includes and modernizes the SV wor
 ### Install from Source
 
 ```bash
-git clone https://github.com/SimVascular/SlicerSimVascular.git
+git clone https://github.com/SimVascular/SlicerSimVascular-Kitware.git
 ```
 
 Then load the extension into Slicer via **Edit → Application Settings → Modules → Additional module paths**.
