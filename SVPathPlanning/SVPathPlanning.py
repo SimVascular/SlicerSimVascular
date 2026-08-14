@@ -282,6 +282,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._parameterNodeGuiTag = None
         self._observedDisplayNode = None
         self._observedSliceDisplayNode = None
+        self._shortcuts = []
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -346,19 +347,45 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def cleanup(self) -> None:
         """Called when the application closes and the module widget is destroyed."""
+        self._unregisterShortcuts()
         self.removeObservers()
 
     def enter(self) -> None:
         """Called each time the user opens this module."""
         # Make sure parameter node exists and observed
         self.initializeParameterNode()
+        self._registerShortcuts()
 
     def exit(self) -> None:
         """Called each time the user opens a different module."""
+        self._unregisterShortcuts()
         self._setPathOpacities(None)
         if self._parameterNode:
             self._parameterNode.disconnectGui(self._parameterNodeGuiTag)
             self._parameterNodeGuiTag = None
+
+    def _registerShortcuts(self) -> None:
+        """Registers keyboard shortcuts for control point add/delete, scoped to
+        this module."""
+        self._unregisterShortcuts()
+        shortcutBindings = [
+            ("Del", self.onDeleteButtonClicked),
+            ("Ctrl+D", self.onDeleteButtonClicked),
+            ("Ctrl+A", self.onAddButtonClicked),
+        ]
+        for keySequence, callback in shortcutBindings:
+            shortcut = qt.QShortcut(slicer.util.mainWindow())
+            shortcut.setKey(qt.QKeySequence(keySequence))
+            shortcut.connect("activated()", callback)
+            self._shortcuts.append(shortcut)
+
+    def _unregisterShortcuts(self) -> None:
+        """Tears down shortcuts created by _registerShortcuts()."""
+        for shortcut in self._shortcuts:
+            shortcut.disconnect("activated()")
+            shortcut.setParent(None)
+            shortcut.deleteLater()
+        self._shortcuts = []
 
     def _setPathOpacities(self, selectedNode: slicer.vtkMRMLMarkupsCurveNode | None) -> None:
         """Dims every other SVPath-tagged curve to 50% opacity when `selectedNode` is set;
