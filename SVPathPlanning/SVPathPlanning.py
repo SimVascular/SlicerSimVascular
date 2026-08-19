@@ -281,11 +281,10 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic = None
         self._parameterNode = None
         self._parameterNodeGuiTag = None
-        self._observedDisplayNode = None
-        self._observedSliceDisplayNode = None
         self._shortcuts = []
         self._previousLayout = None
         self._previousSliceVisibility = None
+        self._supress_jump_to_controlpoint = False
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -345,11 +344,13 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.undoToolButton.clicked.connect(self.onUndoButtonClicked)
         self.ui.redoToolButton.clicked.connect(self.onRedoButtonClicked)
         self.ui.pathBrowserSimpleMarkupsWidget.tableWidget().currentCellChanged.connect(
-            self.onControlPointRowChanged
+            self.onControlPointSelectionChanged
         )
 
         # Slice intersections
         self.ui.enableSlicerIntersectionsCheckBox.toggled.connect(self.onEnableSliceIntersectionsToggled)
+
+        # Set intersection styles
         slicer.app.applicationLogic().SetIntersectingSlicesIntersectionMode(slicer.vtkMRMLSliceDisplayNode.FullLines)
         slicer.app.applicationLogic().SetIntersectingSlicesLineThicknessMode(slicer.vtkMRMLSliceDisplayNode.MediumLines)
         slicer.app.applicationLogic().SetIntersectingSlicesEnabled(slicer.vtkMRMLApplicationLogic.IntersectingSlicesRotation, False)
@@ -414,6 +415,8 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 displayNode.SetOpacity(0.4 if selectedNode is not None and pathNode is not selectedNode else 1.0)
 
     def onEnableSliceIntersectionsToggled(self, checked: bool) -> None:
+        # TODO: the 3D slicer toolbar button does not observe these settings, so it can
+        # get out of sync with the checkbox. We should make it observe these settings.
         appLogic = slicer.app.applicationLogic()
         appLogic.SetIntersectingSlicesEnabled(slicer.vtkMRMLApplicationLogic.IntersectingSlicesVisibility, checked)
         appLogic.SetIntersectingSlicesEnabled(slicer.vtkMRMLApplicationLogic.IntersectingSlicesInteractive, checked)
@@ -424,12 +427,10 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         with Slicer's own "Slice intersections" toolbar toggle, and syncs the checkbox to
         the current state immediately."""
         sliceDisplayNode = slicer.mrmlScene.GetFirstNodeByClass("vtkMRMLSliceDisplayNode")
-        if sliceDisplayNode is not self._observedSliceDisplayNode:
-            if self._observedSliceDisplayNode is not None:
-                self.removeObserver(self._observedSliceDisplayNode, vtk.vtkCommand.ModifiedEvent, self.onSliceDisplayNodeModified)
+        if sliceDisplayNode is None or not self.hasObserver(sliceDisplayNode, vtk.vtkCommand.ModifiedEvent, self.onSliceDisplayNodeModified):
+            self.removeObservers(self.onSliceDisplayNodeModified)
             if sliceDisplayNode is not None:
                 self.addObserver(sliceDisplayNode, vtk.vtkCommand.ModifiedEvent, self.onSliceDisplayNodeModified)
-            self._observedSliceDisplayNode = sliceDisplayNode
         self.onSliceDisplayNodeModified()
 
     def onSliceDisplayNodeModified(self, caller=None, event=None) -> None:
@@ -507,17 +508,13 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def onParameterNodeModified(self, caller=None, event=None) -> None:
         node = self._parameterNode.currentPath if self._parameterNode else None
 
-        # Add an observer to the display node of the selected path 
+        # Add an observer to the display node of the selected path
         # so that we can respond to clicks in the slice views
         displayNode = node.GetDisplayNode() if node is not None else None
-        if displayNode is not self._observedDisplayNode:
-            if self._observedDisplayNode is not None:
-                self.removeObserver(
-                    self._observedDisplayNode, slicer.vtkMRMLMarkupsDisplayNode.JumpToPointEvent, self.onViewPointClicked
-                )
+        if displayNode is None or not self.hasObserver(displayNode, slicer.vtkMRMLMarkupsDisplayNode.JumpToPointEvent, self.onViewPointClicked):
+            self.removeObservers(self.onViewPointClicked)
             if displayNode is not None:
                 self.addObserver(displayNode, slicer.vtkMRMLMarkupsDisplayNode.JumpToPointEvent, self.onViewPointClicked)
-            self._observedDisplayNode = displayNode
 
         self._setPathOpacities(node)
         self.ui.changeTypePushButton.enabled = node is not None
@@ -673,10 +670,12 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         else:
             self.ui.pathPointNumberLabel.text = ""
 
-    def _selectControlPointRow(self, index: int) -> None:
-        """Selects the given row in the control point table (e.g. after adding a new point)."""
+    def _selectControlPointRow(self, index: int, jumpSlices: bool = True) -> None:
+        """Selects the given row in the control point table (e.g. after adding a new point).
+        jumpSlices=False skips the slice-jump this triggers in onControlPointSelectionChanged."""
         tableWidget = self.ui.pathBrowserSimpleMarkupsWidget.tableWidget()
         if 0 <= index < tableWidget.rowCount:
+            self._supress_jump_to_controlpoint = not jumpSlices
             tableWidget.selectRow(index)
 
     def _updateUndoRedoButtonStates(self) -> None:
@@ -702,8 +701,12 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._updatePathPointCount(curveNode)
         self._updateUndoRedoButtonStates()
 
-    def _insertControlPointAtPosition(self, curveNode, mode: str, indices: list[int], pos) -> int:
-        """Inserts a control point at `pos` per `mode`/`indices`, returns the inserted index."""
+    def _insertControlPointAtPosition(self, curveNode, mode: str, indices: list[int], pos,
+                                       supressControlPointJump: bool = False) -> int:
+        """Inserts a control point at `pos` per `mode`/`indices`, returns the inserted index.
+        supressControlPointJump should be True when `pos` is already where the slice views
+        are centered (e.g. the "Add" button) -- this skips the redundant slice-jump that
+        selecting the new row would otherwise trigger."""
         if mode == "Smart":
             targetIndex = self.logic.compute_smart_insertion_index(curveNode, pos)
         elif mode == "End":
@@ -723,7 +726,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._relabelControlPoints(curveNode)
         self.logic.recompute_path_if_needed(curveNode)
         self._updatePathPointCount(curveNode)
-        self._selectControlPointRow(targetIndex)
+        self._selectControlPointRow(targetIndex, jumpSlices=not supressControlPointJump)
         self._updateUndoRedoButtonStates()
         return targetIndex
 
@@ -752,7 +755,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             return
 
         pos = self.logic.compute_slice_intersection_point(sliceNodes)
-        self._insertControlPointAtPosition(curveNode, mode, indices, pos)
+        self._insertControlPointAtPosition(curveNode, mode, indices, pos, supressControlPointJump=True)
 
     def onAddManuallyButtonClicked(self) -> None:
         curveNode = self._currentPathNode()
@@ -802,16 +805,24 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._updatePathPointCount(curveNode)
         self._updateUndoRedoButtonStates()
 
-    def onControlPointRowChanged(self, currentRow: int, currentColumn: int, previousRow: int, previousColumn: int) -> None:
+    def onControlPointSelectionChanged(self, currentRow: int, currentColumn: int, previousRow: int, previousColumn: int) -> None:
         if currentRow < 0:
             return
         row = currentRow
         curveNode = self._currentPathNode()
         if curveNode is None:
             return
-        slicer.modules.markups.logic().JumpSlicesToNthPointInMarkup(
-            curveNode.GetID(), row, True
-        )
+        if self._supress_jump_to_controlpoint:
+            self._supress_jump_to_controlpoint = False
+        else:
+            slicer.modules.markups.logic().JumpSlicesToNthPointInMarkup(
+                curveNode.GetID(), row, True
+            )
+
+            # Force update the rendering of the intersection lines
+            # This is to fix a bug where the intersection lines appear bent
+            for sliceNode in slicer.util.getNodesByClass("vtkMRMLSliceNode"):
+                sliceNode.Modified()
         wasModifying = curveNode.StartModify()
         for i in range(curveNode.GetNumberOfControlPoints()):
             curveNode.SetNthControlPointSelected(i, i == row)
