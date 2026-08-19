@@ -13,6 +13,7 @@ from slicer.util import VTKObservationMixin
 from slicer.parameterNodeWrapper import (
     parameterNodeWrapper,
 )
+from SVHomeLib.custom_layouts import RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML
 
 
 #
@@ -283,6 +284,8 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._observedDisplayNode = None
         self._observedSliceDisplayNode = None
         self._shortcuts = []
+        self._previousLayout = None
+        self._previousSliceVisibility = None
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -303,6 +306,11 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # in batch mode, without a graphical user interface.
         self.logic = SVPathPlanningLogic()
 
+        # Register custom layout for reslicing: Red and Yellow slice views stacked on the left, 3D view on the right.
+        layoutNode = slicer.app.layoutManager().layoutLogic().GetLayoutNode()
+        if not layoutNode.IsLayoutDescription(RESLICE_LAYOUT_ID):
+            layoutNode.AddLayoutDescription(RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML)
+
         # Connections
         # Filter the tree view to only show path curve nodes
         self.ui.pathSelectorSHTreeView.nodeTypes = ["vtkMRMLMarkupsCurveNode"]
@@ -310,6 +318,12 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             "SVPath", "1", True, "vtkMRMLMarkupsCurveNode"
         )
         self.ui.pathSelectorSHTreeView.currentNodeChanged.connect(self.onPathSelectionChanged)
+
+        # Reslicing
+        self.ui.reslicingCheckBox.toggled.connect(self.onReslicingToggled)
+        self.ui.reslicePointSlider.valueChanged.connect(self.onReslicePointChanged)
+        self.ui.sliceSizeDoubleSpinBox.valueChanged.connect(self.onResliceSizeChanged)
+        self.ui.resliceOptionsWidget.visible = self.ui.reslicingCheckBox.isChecked()
 
         # The default node type is a vtkMRMLMarkupsFiducialNode
         self.ui.pathBrowserSimpleMarkupsWidget.markupsSelectorComboBox().nodeTypes = ["vtkMRMLMarkupsCurveNode"]
@@ -363,6 +377,8 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if self._parameterNode:
             self._parameterNode.disconnectGui(self._parameterNodeGuiTag)
             self._parameterNodeGuiTag = None
+        # restore slice before leaving the module.
+        self.ui.reslicingCheckBox.checked = False
 
     def _registerShortcuts(self) -> None:
         """Registers keyboard shortcuts for control point add/delete, scoped to
@@ -507,6 +523,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.changeTypePushButton.enabled = node is not None
         self.ui.pathBrowserSimpleMarkupsWidget.setCurrentNode(node)
         self._updateUndoRedoButtonStates()
+        self._updateResliceSliderRange()
         if node is None:
             self.ui.currentPathLabel.text = ""
             self.ui.pathPointNumberLabel.text = ""
@@ -520,6 +537,79 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _currentPathNode(self) -> slicer.vtkMRMLMarkupsCurveNode | None:
         return self._parameterNode.currentPath if self._parameterNode else None
+
+    def onReslicingToggled(self, checked: bool) -> None:
+        self.ui.resliceOptionsWidget.visible = checked
+        layoutManager = slicer.app.layoutManager()
+        if checked:
+            self._previousLayout = layoutManager.layout
+            layoutManager.setLayout(RESLICE_LAYOUT_ID)
+            red = slicer.util.getNode('vtkMRMLSliceNodeRed')
+            yellow = slicer.util.getNode('vtkMRMLSliceNodeYellow')
+            green = slicer.util.getNode('vtkMRMLSliceNodeGreen')
+            self._previousSliceVisibility = {
+                'Red': red.GetSliceVisible(), 'Yellow': yellow.GetSliceVisible(), 'Green': green.GetSliceVisible(),
+            }
+            red.SetSliceVisible(True)
+            yellow.SetSliceVisible(True)
+            green.SetSliceVisible(False)
+            for sliceViewName in ('Red', 'Yellow'):
+                layoutManager.sliceWidget(sliceViewName).sliceController().sliceOffsetSlider().visible = False
+            self._updateResliceSliderRange()
+            self._updateReslice()
+        else:
+            if self._previousLayout is not None:
+                layoutManager.setLayout(self._previousLayout)
+                self._previousLayout = None
+            for sliceViewName in ('Red', 'Yellow'):
+                sliceWidget = layoutManager.sliceWidget(sliceViewName)
+                if sliceWidget:
+                    sliceWidget.sliceController().sliceOffsetSlider().visible = True
+                # Reset slice node orientations
+                sliceNode = slicer.util.getNode(f'vtkMRMLSliceNode{sliceViewName}')
+                sliceNode.SetOrientationToDefault()
+                sliceLogic = slicer.app.applicationLogic().GetSliceLogic(sliceNode)
+                if sliceLogic:
+                    sliceLogic.FitSliceToBackground()
+            if self._previousSliceVisibility is not None:
+                for name, visible in self._previousSliceVisibility.items():
+                    slicer.util.getNode(f'vtkMRMLSliceNode{name}').SetSliceVisible(visible)
+                self._previousSliceVisibility = None
+
+    def onReslicePointChanged(self, value: float) -> None:
+        self._updateReslice(value)
+
+    def onResliceSizeChanged(self, value: float) -> None:
+        self._updateReslice()
+
+    def _updateResliceSliderRange(self) -> None:
+        curveNode = self._currentPathNode()
+        hasControlPoints = curveNode is not None and curveNode.GetNumberOfControlPoints() > 0
+        self.ui.reslicingCheckBox.enabled = hasControlPoints
+        if not hasControlPoints:
+            self.ui.reslicingCheckBox.checked = False
+        numPoints = curveNode.GetCurve().GetNumberOfPoints() if curveNode else 0
+        slider = self.ui.reslicePointSlider
+        wasBlocked = slider.blockSignals(True)
+        slider.minimum = 0
+        slider.maximum = max(numPoints - 1, 0)
+        slider.value = 0
+        slider.enabled = numPoints > 1
+        slider.blockSignals(wasBlocked)
+
+    def _updateReslice(self, sliderValue: float | None = None) -> None:
+        if not self.ui.reslicingCheckBox.checked:
+            return
+        curveNode = self._currentPathNode()
+        if curveNode is None:
+            return
+        if sliderValue is None:
+            sliderValue = self.ui.reslicePointSlider.value
+        resliceSize = self.ui.sliceSizeDoubleSpinBox.value
+        redSliceNode = slicer.mrmlScene.GetNodeByID("vtkMRMLSliceNodeRed")
+        yellowSliceNode = slicer.mrmlScene.GetNodeByID("vtkMRMLSliceNodeYellow")
+        self.logic.updateReslice(curveNode, resliceSize, redSliceNode, sliderValue)
+        self.logic.updateReslice(curveNode, resliceSize, yellowSliceNode, sliderValue)
 
     def onNewPathButtonClicked(self) -> None:
         dlg = ChangeTypeDialog()
@@ -1058,6 +1148,37 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
     def get_path_points(self, curveNode: slicer.vtkMRMLMarkupsCurveNode) -> list[PathPoint]:
         numPoints = curveNode.GetCurve().GetNumberOfPoints()
         return [self.get_path_point(curveNode, i) for i in range(numPoints)]
+
+    def updateSliceToPathPoint(self, sliceNode, curveNode, pointIndex: int, fovMm: float) -> None:
+        """Reformat sliceNode to the cross-section perpendicular to curveNode's
+        tangent at the given dense curve-point index."""
+        if not sliceNode or not curveNode:
+            return
+        pathPoint = self.get_path_point(curveNode, pointIndex)
+        with slicer.util.RenderBlocker():
+            # N must be the slice's normal (perpendicular to the vessel), which is the
+            # tangent direction; T is an in-plane axis, which is the curve's own normal.
+            sliceNode.SetSliceToRASByNTP(
+                *pathPoint.tangent,
+                *pathPoint.rotation,
+                *pathPoint.pos,
+                0,
+            )
+            sliceNode.JumpSliceByCentering(*pathPoint.pos)
+            currentFov = sliceNode.GetFieldOfView()
+            dims = sliceNode.GetDimensions()
+            aspectRatio = (dims[1] / dims[0]) if dims[0] else 1.0
+            # Maintain the view's aspect ratio when setting the fov
+            sliceNode.SetFieldOfView(fovMm, fovMm * aspectRatio, currentFov[2])
+
+    def updateReslice(self, curveNode, resliceSize: float, sliceNode, sliderValue: float) -> None:
+        if not curveNode or not sliceNode:
+            return
+        numPoints = curveNode.GetCurve().GetNumberOfPoints()
+        if numPoints == 0:
+            return
+        pointIndex = int(max(0, min(numPoints - 1, round(sliderValue))))
+        self.updateSliceToPathPoint(sliceNode, curveNode, pointIndex, resliceSize)
 
 #
 # SVPathPlanningTest

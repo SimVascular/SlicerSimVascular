@@ -20,6 +20,7 @@ from slicer.parameterNodeWrapper import (
 
 from slicer import vtkMRMLScalarVolumeNode
 from SVPathPlanning import SVPathPlanningLogic
+from SVHomeLib.custom_layouts import RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML
 
 
 #
@@ -162,29 +163,6 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     https://github.com/Slicer/Slicer/blob/main/Base/Python/slicer/ScriptedLoadableModule.py
     """
 
-    # Custom layout - Red and Yellow slice views stacked on the left, 3D view on the right.
-    _LAYOUT_ID = 503  # arbitrary id >= 100
-    _LAYOUT_XML = """
-    <layout type="horizontal">
-     <item>
-      <layout type="vertical">
-       <item>
-        <view class="vtkMRMLSliceNode" singletontag="Red">
-        </view>
-       </item>
-       <item>
-        <view class="vtkMRMLSliceNode" singletontag="Yellow">
-        </view>
-       </item>
-      </layout>
-     </item>
-     <item>
-      <view class="vtkMRMLViewNode" singletontag="1">
-      </view>
-     </item>
-    </layout>
-    """
-
     def __init__(self, parent=None) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
         ScriptedLoadableModuleWidget.__init__(self, parent)
@@ -213,8 +191,8 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         # Register custom layout: Red and Yellow slice views stacked on the left, 3D view on the right.
         layoutNode = slicer.app.layoutManager().layoutLogic().GetLayoutNode()
-        if not layoutNode.IsLayoutDescription(self._LAYOUT_ID):
-            layoutNode.AddLayoutDescription(self._LAYOUT_ID, self._LAYOUT_XML)
+        if not layoutNode.IsLayoutDescription(RESLICE_LAYOUT_ID):
+            layoutNode.AddLayoutDescription(RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML)
 
         # Create logic class. Logic implements all computations that should be possible to run
         # in batch mode, without a graphical user interface.
@@ -263,7 +241,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # Switch to the custom layout, remembering the previous one so it can be restored on exit
         layoutManager = slicer.app.layoutManager()
         self._previousLayout = layoutManager.layout
-        layoutManager.setLayout(self._LAYOUT_ID)
+        layoutManager.setLayout(RESLICE_LAYOUT_ID)
 
         # Save current slice visibility so it can be restored on exit
         # show only the Red slice plane in the 3D view while segmenting
@@ -301,12 +279,24 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             slicer.app.layoutManager().setLayout(self._previousLayout)
             self._previousLayout = None
 
-        # Restore the built-in slice-offset slider on Red/Yellow, hidden on entry
+        # Restore Yellow's background to the plain input volume.
+        volumeNode = self.ui.inputVolumeSelector.currentNode()
+        if volumeNode is not None:
+            slicer.util.getNode('vtkMRMLSliceCompositeNodeYellow').SetBackgroundVolumeID(volumeNode.GetID())
+
+        # Restore the built-in slice-offset slider on Red/Yellow, hidden on entry, and reset
+        # them -- this module reformats them to oblique cross-sections along the path -- back to
+        # their standard default view fit to their background volume.
         layoutManager = slicer.app.layoutManager()
         for sliceViewName in ('Red', 'Yellow'):
             sliceWidget = layoutManager.sliceWidget(sliceViewName)
             if sliceWidget:
                 sliceWidget.sliceController().sliceOffsetSlider().visible = True
+            sliceNode = slicer.util.getNode(f'vtkMRMLSliceNode{sliceViewName}')
+            sliceNode.SetOrientationToDefault()
+            sliceLogic = slicer.app.applicationLogic().GetSliceLogic(sliceNode)
+            if sliceLogic:
+                sliceLogic.FitSliceToBackground()
 
         # Restore slice plane visibility that was active before this module was entered
         if self._previousSliceVisibility is not None:
@@ -314,15 +304,6 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             slicer.util.getNode('vtkMRMLSliceNodeYellow').SetSliceVisible(self._previousSliceVisibility['Yellow'])
             slicer.util.getNode('vtkMRMLSliceNodeGreen').SetSliceVisible(self._previousSliceVisibility['Green'])
             self._previousSliceVisibility = None
-
-            # Reset Red and Yellow, which this module reformats to oblique cross-sections along
-            # the path, back to their standard axial view fit to their background volume.
-            for sliceViewName in ('Red', 'Yellow'):
-                sliceNode = slicer.util.getNode(f'vtkMRMLSliceNode{sliceViewName}')
-                sliceNode.SetOrientationToAxial()
-                sliceLogic = slicer.app.applicationLogic().GetSliceLogic(sliceNode)
-                if sliceLogic:
-                    sliceLogic.FitSliceToBackground()
 
     def onSceneStartClose(self, caller, event) -> None:
         """Called just before the scene is closed."""
@@ -503,10 +484,11 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if sliderValue is None:
             sliderValue = self.ui.resliceDoubleSlider.value
         resliceSize = self.ui.sliceSizeDoubleSpinBox.value
+        path_logic = slicer.util.getModuleLogic("SVPathPlanning")
         redSliceNode = slicer.mrmlScene.GetNodeByID("vtkMRMLSliceNodeRed")
         yellowSliceNode = slicer.mrmlScene.GetNodeByID("vtkMRMLSliceNodeYellow")
-        self.logic.updateReslice(curveNode, volumeNode, resliceSize, redSliceNode, sliderValue)
-        self.logic.updateReslice(curveNode, volumeNode, resliceSize, yellowSliceNode, sliderValue)
+        path_logic.updateReslice(curveNode, resliceSize, redSliceNode, sliderValue)
+        path_logic.updateReslice(curveNode, resliceSize, yellowSliceNode, sliderValue)
 
 
 #
@@ -555,40 +537,6 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         contourNode.SetAttribute("SVSegmentation.ContourType", contourType.value)
         contourNode.SetAttribute("SVSegmentation.PathPointIndex", str(pathPointIndex))
         return contourNode
-
-    def updateSliceToPathPoint(self, sliceNode, curveNode, pointIndex: int, fovMm: float) -> None:
-        """Reformat sliceNode to the cross-section perpendicular to curveNode's
-        tangent at the given dense curve-point index."""
-        if not sliceNode or not curveNode:
-            return
-        path_logic = slicer.util.getModuleLogic("SVPathPlanning")
-        pathPoint = path_logic.get_path_point(curveNode, pointIndex)
-        with slicer.util.RenderBlocker():
-            # N must be the slice's normal (perpendicular to the vessel), which is the
-            # tangent direction; T is an in-plane axis, which is the curve's own normal.
-            sliceNode.SetSliceToRASByNTP(
-                *pathPoint.tangent,
-                *pathPoint.rotation,
-                *pathPoint.pos,
-                0,
-            )
-            sliceNode.JumpSliceByCentering(*pathPoint.pos)
-            currentFov = sliceNode.GetFieldOfView()
-            dims = sliceNode.GetDimensions()
-            aspectRatio = (dims[1] / dims[0]) if dims[0] else 1.0
-            # Maintain the view's aspect ratio when setting the fov
-            sliceNode.SetFieldOfView(fovMm, fovMm * aspectRatio, currentFov[2]) #fovMm, fovMm * aspectRatio, currentFov[2]
-
-    def updateReslice(
-        self, curveNode, volumeNode, resliceSize: float, sliceNode, sliderValue: float
-    ) -> None:
-        if not curveNode or not volumeNode or not sliceNode:
-            return
-        numPoints = curveNode.GetCurve().GetNumberOfPoints()
-        if numPoints == 0:
-            return
-        pointIndex = int(max(0, min(numPoints - 1, round(sliderValue))))
-        self.updateSliceToPathPoint(sliceNode, curveNode, pointIndex, resliceSize)
 
     def computeGradientVolume(self, volumeNode) -> "slicer.vtkMRMLScalarVolumeNode":
         """Return the cached gradient-magnitude volume derived from volumeNode, computing it the
