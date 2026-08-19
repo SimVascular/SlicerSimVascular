@@ -12,7 +12,6 @@ from slicer.ScriptedLoadableModule import *
 from slicer.util import VTKObservationMixin
 from slicer.parameterNodeWrapper import (
     parameterNodeWrapper,
-    WithinRange,
 )
 
 from slicer import vtkMRMLScalarVolumeNode
@@ -223,9 +222,10 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onSceneEndClose(self, caller, event) -> None:
         """Called just after the scene is closed."""
-        # If this module is shown while the scene is closed then recreate a new parameter node immediately
-        if self.parent.isEntered:
-            self.initializeParameterNode()
+        # The toolbar (and thus activeProject) is always live regardless of
+        # which module's panel is open, so re-initialize the paremeter node
+        # not just when the SVHome panel itself happens to be open.
+        self.initializeParameterNode()
 
     def initializeParameterNode(self) -> None:
         """Ensure parameter node exists and observed."""
@@ -247,12 +247,27 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             # Note: in the .ui file, a Qt dynamic property called "SlicerParameterName" is set on each
             # ui element that needs connection.
             self._parameterNodeGuiTag = self._parameterNode.connectGui(self.ui)
+            self.addObserver(self._parameterNode, vtk.vtkCommand.ModifiedEvent, self.onParameterNodeModified)
+            self.onParameterNodeModified()
+
+    def onParameterNodeModified(self, caller=None, event=None) -> None:
+        """Reacts to activeProject changes: hides content belonging to
+        every other loaded project, sets the active project's image
+        volume (if any) as the slice-viewer background, and collapses every
+        other project's item in the project tree view while expanding the
+        active one."""
+        activeProjectName = self._parameterNode.activeProject if self._parameterNode else ""
+        self.logic.apply_active_project_visibility(activeProjectName)
+
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        for name, projectItemID in self.logic.list_project_items():
+            shNode.SetItemExpanded(projectItemID, name == activeProjectName)
 
     def modifyWindowUI(self) -> None:
-        """Adds a SimVascular toolbar -- module-switch buttons and an
-        active-project combo box -- to Slicer's main window, so they're
+        """Adds a SimVascular toolbar (module-switch buttons and an
+        active-project combo box) to Slicer's main window, so they're
         visible no matter which module is currently open. Called once at
-        application startup -- see SVHome.onStartupCompleted()."""
+        application startup: see SVHome.onStartupCompleted()."""
         if self._activeProjectComboBox is not None:
             return  # Already added (e.g. modifyWindowUI() called more than once)
 
@@ -462,6 +477,54 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         if len(projects) == 1:
             return projects[0][1]
 
+        return None
+
+    def apply_active_project_visibility(self, activeProjectName: str) -> None:
+        """Hides every node belonging to a non-active project and updates the
+        slice-viewer background to the active project's image, if it has
+        one."""
+        activeVolumeNode = None
+        for name, projectItemID in self.list_project_items():
+            if name == activeProjectName:
+                activeVolumeNode = self._get_project_image(projectItemID)
+            else:
+                # Hide any visible nodes from other projects
+                self._hide_project_content(projectItemID)
+
+        if activeVolumeNode is not None:
+            slicer.util.setSliceViewerLayers(background=activeVolumeNode)
+            # Reset FOV
+            slicer.util.setSliceViewerLayers(fit=True)
+            slicer.util.resetSliceViews()
+            slicer.util.resetThreeDViews()
+
+    def _hide_project_content(self, projectItemID: int) -> None:
+        """Walks projectItemID's SH subtree and hides every node that has a
+        display node and is currently visible."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        childItemIDs = vtk.vtkIdList()
+        shNode.GetItemChildren(projectItemID, childItemIDs, True)  # recursive
+        for i in range(childItemIDs.GetNumberOfIds()):
+            node = shNode.GetItemDataNode(childItemIDs.GetId(i))
+            if node is None or not hasattr(node, "GetDisplayNode"):
+                continue
+            displayNode = node.GetDisplayNode()
+            if displayNode is not None and displayNode.GetVisibility():
+                displayNode.SetVisibility(False)
+
+    def _get_project_image(self, projectItemID: int) -> vtkMRMLScalarVolumeNode | None:
+        """Returns the first scalar volume node directly under projectItemID's "Images"
+        subfolder, or None if there is no Images folder or volume."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        imagesFolderItemID = shNode.GetItemChildWithName(projectItemID, "Images")
+        if not imagesFolderItemID:
+            return None
+        childItemIDs = vtk.vtkIdList()
+        shNode.GetItemChildren(imagesFolderItemID, childItemIDs)  # direct children only
+        for i in range(childItemIDs.GetNumberOfIds()):
+            node = shNode.GetItemDataNode(childItemIDs.GetId(i))
+            if node is not None and node.IsA("vtkMRMLScalarVolumeNode"):
+                return node
         return None
 
     def create_new_project(self, name: str, location: str) -> int | None:

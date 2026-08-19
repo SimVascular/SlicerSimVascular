@@ -442,6 +442,19 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self.initializeParameterNode()
             self._syncSliceIntersectionsCheckBox()
 
+    def onSVHomeParameterNodeModified(self, caller=None, event=None) -> None:
+        """Called when the active SimVascualar project is changed."""
+        self._updatePathsSelectorRoot()
+
+    def _updatePathsSelectorRoot(self) -> None:
+        """Roots pathSelectorSHTreeView at the active project.
+        Falls back to the whole scene if no project
+        is active."""
+        svHomeLogic = slicer.util.getModuleLogic("SVHome")
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        rootItemID = svHomeLogic.get_active_project_item_id() or shNode.GetSceneItemID()
+        self.ui.pathSelectorSHTreeView.setRootItem(rootItemID)
+
     def initializeParameterNode(self) -> None:
         """Ensure parameter node exists and observed."""
         # Parameter node stores all user choices in parameter values, node selections, etc.
@@ -449,6 +462,10 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         self.setParameterNode(self.logic.getParameterNode())
 
+        # Observe SVHome's parameter node to detect changes to the active project
+        svHomeParameterNode = slicer.util.getModuleLogic("SVHome").getParameterNode()
+        self.addObserver(svHomeParameterNode, vtk.vtkCommand.ModifiedEvent, self.onSVHomeParameterNodeModified)
+        self.onSVHomeParameterNodeModified()
 
     def setParameterNode(self, inputParameterNode: SVPathPlanningParameterNode | None) -> None:
         """
@@ -520,18 +537,12 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.pathSelectorSHTreeView.setCurrentNode(curveNode)
 
     def _addNodeToPathsFolder(self, node: slicer.vtkMRMLNode) -> None:
-        """Places `node` under the active SimVascular project's "Paths" subject
-        hierarchy folder (see SVHomeLogic.get_active_project_item_id). Falls
-        back to a top-level "Paths" folder if no project is loaded/active."""
+        """Places the added path node under the active SimVascular project's "Paths" subject
+        hierarchy folder"""
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        sceneItemID = shNode.GetSceneItemID()
-
         svHomeLogic = slicer.util.getModuleLogic("SVHome")
-        parentItemID = svHomeLogic.get_active_project_item_id() or sceneItemID
-
+        parentItemID = svHomeLogic.get_active_project_item_id() or shNode.GetSceneItemID()
         pathsFolderItemID = shNode.GetItemChildWithName(parentItemID, "Paths")
-        if not pathsFolderItemID:
-            pathsFolderItemID = shNode.CreateFolderItem(parentItemID, "Paths")
         shNode.CreateItem(pathsFolderItemID, node)
 
     def onChangeTypeButtonClicked(self) -> None:
