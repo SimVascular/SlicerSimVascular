@@ -987,6 +987,9 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
         for pos, label in zip(snapshot.positions, snapshot.labels):
             idx = curveNode.AddControlPoint(*pos)
             curveNode.SetNthControlPointLabel(idx, label)
+        # Paths load with no control points selected by default.
+        for i in range(curveNode.GetNumberOfControlPoints()):
+            curveNode.SetNthControlPointSelected(i, False)
         curveNode.EndModify(wasModifying)
 
     def push_undo_snapshot(self, curveNode: slicer.vtkMRMLMarkupsCurveNode) -> None:

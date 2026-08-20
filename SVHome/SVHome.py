@@ -496,24 +496,31 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
 
         if activeVolumeNode is not None:
             slicer.util.setSliceViewerLayers(background=activeVolumeNode)
-            # Reset FOV
-            slicer.util.setSliceViewerLayers(fit=True)
-            slicer.util.resetSliceViews()
-            slicer.util.resetThreeDViews()
+            # If volume rendering is on for the active volume, resize its ROI 
+            volRenLogic = slicer.modules.volumerendering.logic()
+            activeVolRenDisplayNode = volRenLogic.GetFirstVolumeRenderingDisplayNode(activeVolumeNode)
+            if activeVolRenDisplayNode is not None:
+                volRenLogic.FitROIToVolume(activeVolRenDisplayNode)
+
+        # Reset FOV
+        slicer.util.setSliceViewerLayers(fit=True)
+        slicer.util.resetSliceViews()
+        slicer.util.resetThreeDViews()
 
     def _hide_project_content(self, projectItemID: int) -> None:
-        """Walks projectItemID's SH subtree and hides every node that has a
-        display node and is currently visible."""
+        """Walks projectItemID's SH subtree and hides every display node of every
+        node found that is currently visible."""
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         childItemIDs = vtk.vtkIdList()
         shNode.GetItemChildren(projectItemID, childItemIDs, True)  # recursive
         for i in range(childItemIDs.GetNumberOfIds()):
             node = shNode.GetItemDataNode(childItemIDs.GetId(i))
-            if node is None or not hasattr(node, "GetDisplayNode"):
+            if node is None or not hasattr(node, "GetNumberOfDisplayNodes"):
                 continue
-            displayNode = node.GetDisplayNode()
-            if displayNode is not None and displayNode.GetVisibility():
-                displayNode.SetVisibility(False)
+            for j in range(node.GetNumberOfDisplayNodes()):
+                displayNode = node.GetNthDisplayNode(j)
+                if displayNode is not None and displayNode.GetVisibility():
+                    displayNode.SetVisibility(False)
 
     def _list_folder_nodes(self, projectItemID: int, folderName: str, nodeClass: str) -> list:
         """Returns every direct child of projectItemID's `folderName` subfolder whose node
