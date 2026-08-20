@@ -486,7 +486,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         activeVolumeNode = None
         for name, projectItemID in self.list_project_items():
             if name == activeProjectName:
-                activeVolumeNode = self._get_project_image(projectItemID)
+                activeVolumeNode = self.get_project_volume(projectItemID)
             else:
                 # Hide any visible nodes from other projects
                 self._hide_project_content(projectItemID)
@@ -512,20 +512,39 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
             if displayNode is not None and displayNode.GetVisibility():
                 displayNode.SetVisibility(False)
 
-    def _get_project_image(self, projectItemID: int) -> vtkMRMLScalarVolumeNode | None:
-        """Returns the first scalar volume node directly under projectItemID's "Images"
-        subfolder, or None if there is no Images folder or volume."""
+    def _list_folder_nodes(self, projectItemID: int, folderName: str, nodeClass: str) -> list:
+        """Returns every direct child of projectItemID's `folderName` subfolder whose node
+        IsA(nodeClass), or [] if there is no such folder."""
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        imagesFolderItemID = shNode.GetItemChildWithName(projectItemID, "Images")
-        if not imagesFolderItemID:
-            return None
+        folderItemID = shNode.GetItemChildWithName(projectItemID, folderName)
+        if not folderItemID:
+            return []
         childItemIDs = vtk.vtkIdList()
-        shNode.GetItemChildren(imagesFolderItemID, childItemIDs)  # direct children only
+        shNode.GetItemChildren(folderItemID, childItemIDs)  # direct children only
+        nodes = []
         for i in range(childItemIDs.GetNumberOfIds()):
             node = shNode.GetItemDataNode(childItemIDs.GetId(i))
-            if node is not None and node.IsA("vtkMRMLScalarVolumeNode"):
-                return node
-        return None
+            if node is not None and node.IsA(nodeClass):
+                nodes.append(node)
+        return nodes
+
+    def list_project_volumes(self, projectItemID: int) -> list:
+        """Returns every scalar volume node directly under projectItemID's "Images" subfolder."""
+        return self._list_folder_nodes(projectItemID, "Images", "vtkMRMLScalarVolumeNode")
+
+    def list_project_paths(self, projectItemID: int) -> list:
+        """Returns every markups curve node directly under projectItemID's "Paths" subfolder."""
+        return self._list_folder_nodes(projectItemID, "Paths", "vtkMRMLMarkupsCurveNode")
+
+    def get_project_volume(self, projectItemID: int) -> vtkMRMLScalarVolumeNode | None:
+        """Returns the project's volume -- a project should only have one. Logs a warning and
+        returns the first one (Subject Hierarchy child order) if more than one is found."""
+        volumes = self.list_project_volumes(projectItemID)
+        if len(volumes) > 1:
+            logging.warning(
+                f"Project has {len(volumes)} volumes in its Images folder; expected 1. Using the first."
+            )
+        return volumes[0] if volumes else None
 
     def create_new_project(self, name: str, location: str) -> int | None:
         """Creates a new, empty SimVascular project's folder structure on disk

@@ -5,8 +5,6 @@ from typing import Annotated
 import numpy as np
 import vtk
 import qt
-import SimpleITK as sitk
-import sitkUtils
 
 import slicer
 from slicer.i18n import tr as _
@@ -66,13 +64,11 @@ class CreateContourGroupDialog(qt.QDialog):
     def setup(self) -> None:
         formLayout = qt.QFormLayout()
 
-        self.pathNodeCombo = slicer.qMRMLNodeComboBox()
-        self.pathNodeCombo.nodeTypes = ["vtkMRMLMarkupsCurveNode"]
-        self.pathNodeCombo.addAttribute("vtkMRMLMarkupsCurveNode", "SVPath", "1")
-        self.pathNodeCombo.noneEnabled = False
-        self.pathNodeCombo.addEnabled = False
-        self.pathNodeCombo.removeEnabled = False
-        self.pathNodeCombo.setMRMLScene(slicer.mrmlScene)
+        self.pathNodeCombo = qt.QComboBox()
+        svHomeLogic = slicer.util.getModuleLogic("SVHome")
+        projectItemID = svHomeLogic.get_active_project_item_id()
+        for pathNode in (svHomeLogic.list_project_paths(projectItemID) if projectItemID else []):
+            self.pathNodeCombo.addItem(pathNode.GetName(), pathNode.GetID())
         formLayout.addRow("Path:", self.pathNodeCombo)
 
         self.nameLineEdit = qt.QLineEdit()
@@ -87,9 +83,13 @@ class CreateContourGroupDialog(qt.QDialog):
         buttonBox.accepted.connect(self.accept)
         buttonBox.rejected.connect(self.reject)
 
-        self.pathNodeCombo.currentNodeChanged.connect(self._onPathChanged)
+        self.pathNodeCombo.currentIndexChanged.connect(self._onPathIndexChanged)
         self.nameLineEdit.textEdited.connect(self._onNameEdited)
-        self._onPathChanged(self.pathNodeCombo.currentNode())
+        self._onPathIndexChanged(self.pathNodeCombo.currentIndex)
+
+    def _onPathIndexChanged(self, index: int) -> None:
+        nodeID = self.pathNodeCombo.itemData(index) if index >= 0 else None
+        self._onPathChanged(slicer.mrmlScene.GetNodeByID(nodeID) if nodeID else None)
 
     def _onPathChanged(self, pathNode) -> None:
         if pathNode is not None and not self._nameEdited:
@@ -102,7 +102,8 @@ class CreateContourGroupDialog(qt.QDialog):
         """Returns (returncode, name, pathNode)."""
         returncode = self.exec_()
         name = self.nameLineEdit.text.strip()
-        pathNode = self.pathNodeCombo.currentNode()
+        nodeID = self.pathNodeCombo.itemData(self.pathNodeCombo.currentIndex)
+        pathNode = slicer.mrmlScene.GetNodeByID(nodeID) if nodeID else None
         return (returncode, name, pathNode)
 
 
@@ -121,7 +122,7 @@ class SVSegmentation(ScriptedLoadableModule):
         self.parent.title = _("SVSegmentation")  # TODO: make this more human readable by adding spaces
         # TODO: set categories (folders where the module shows up in the module selector)
         self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular")]
-        self.parent.dependencies = ["SVPathPlanning"]
+        self.parent.dependencies = ["SVPathPlanning", "SVHome"]
         self.parent.contributors = ["John Doe (AnyWare Corp.)"]  # TODO: replace with "Firstname Lastname (Organization)"
         # TODO: update with short description of the module and a link to online module documentation
         # _() function marks text as translatable to other languages
@@ -209,7 +210,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         self.ui.contourGroupMRMLNodeComboBox.currentNodeChanged.connect(self.onContourGroupChanged)
         self.ui.newGroupPushButton.clicked.connect(self.onNewGroupButtonClicked)
-        self.ui.inputVolumeSelector.currentNodeChanged.connect(self.onInputVolumeChanged)
+        self.ui.inputVolumeSelector.currentIndexChanged.connect(self._onInputVolumeSelectorChanged)
         self.ui.resliceDoubleSlider.valueChanged.connect(self.onResliceSliderValueChanged)
         self.ui.sliceSizeDoubleSpinBox.valueChanged.connect(self.onResliceSizeChanged)
 
@@ -227,7 +228,6 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         # Initialize slice nodes
         self.onContourGroupChanged(self.ui.contourGroupMRMLNodeComboBox.currentNode())
-        self.onInputVolumeChanged(self.ui.inputVolumeSelector.currentNode())
 
     def cleanup(self) -> None:
         """Called when the application closes and the module widget is destroyed."""
@@ -280,7 +280,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self._previousLayout = None
 
         # Restore Yellow's background to the plain input volume.
-        volumeNode = self.ui.inputVolumeSelector.currentNode()
+        volumeNode = self._currentInputVolume()
         if volumeNode is not None:
             slicer.util.getNode('vtkMRMLSliceCompositeNodeYellow').SetBackgroundVolumeID(volumeNode.GetID())
 
@@ -322,6 +322,44 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # so that when the scene is saved and reloaded, these settings are restored.
 
         self.setParameterNode(self.logic.getParameterNode())
+
+        # Observe SVHome's parameter node to detect changes to the active project
+        svHomeParameterNode = slicer.util.getModuleLogic("SVHome").getParameterNode()
+        self.addObserver(svHomeParameterNode, vtk.vtkCommand.ModifiedEvent, self.onSVHomeParameterNodeModified)
+        self.onSVHomeParameterNodeModified()
+
+    def onSVHomeParameterNodeModified(self, caller=None, event=None) -> None:
+        """Called when the active SimVascular project changes."""
+        self._populateInputVolumeSelector()
+        # Clear the current contour group selection, since it likely belongs to a different project
+        self.ui.contourGroupMRMLNodeComboBox.setCurrentNode(None)
+
+    def _populateInputVolumeSelector(self) -> None:
+        """Repopulates inputVolumeSelector with the active project's volumes, found by walking its
+        Images subject-hierarchy folder -- so a volume the user drags into that folder is picked up
+        too, not just ones loaded/created through this module."""
+        svHomeLogic = slicer.util.getModuleLogic("SVHome")
+        projectItemID = svHomeLogic.get_active_project_item_id()
+        volumes = svHomeLogic.list_project_volumes(projectItemID) if projectItemID else []
+        combo = self.ui.inputVolumeSelector
+        wasBlocked = combo.blockSignals(True)
+        combo.clear()
+        for volumeNode in volumes:
+            combo.addItem(volumeNode.GetName(), volumeNode.GetID())
+        combo.blockSignals(wasBlocked)
+        combo.setCurrentIndex(0 if volumes else -1)
+        self._onInputVolumeSelectorChanged(combo.currentIndex)
+
+    def _onInputVolumeSelectorChanged(self, index: int) -> None:
+        volumeNode = self._currentInputVolume()
+        if self._parameterNode:
+            self._parameterNode.inputVolume = volumeNode
+        self.onInputVolumeChanged(volumeNode)
+
+    def _currentInputVolume(self):
+        combo = self.ui.inputVolumeSelector
+        nodeID = combo.itemData(combo.currentIndex)
+        return slicer.mrmlScene.GetNodeByID(nodeID) if nodeID else None
 
     def setParameterNode(self, inputParameterNode: SVSegmentationParameterNode | None) -> None:
         """
@@ -365,7 +403,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if not returncode or pathNode is None:
             return
         groupName = name or f"{pathNode.GetName()} segmentation"
-        segNode = self.logic.createContourGroup(groupName, pathNode, self.ui.inputVolumeSelector.currentNode())
+        segNode = self.logic.createContourGroup(groupName, pathNode, self._currentInputVolume())
         self._addNodeToSegmentationsFolder(segNode)
         self.ui.contourGroupMRMLNodeComboBox.setCurrentNode(segNode)
 
@@ -440,7 +478,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onInputVolumeChanged(self, volumeNode) -> None:
         if volumeNode is not None:
-            gradientVolumeNode = self.logic.computeGradientVolume(volumeNode)
+            gradientVolumeNode = slicer.util.getModuleLogic("SVPathPlanning").computeGradientVolume(volumeNode)
             slicer.util.getNode('vtkMRMLSliceCompositeNodeRed').SetBackgroundVolumeID(volumeNode.GetID())
             slicer.util.getNode('vtkMRMLSliceCompositeNodeYellow').SetBackgroundVolumeID(gradientVolumeNode.GetID())
             slicer.util.getNode('vtkMRMLSliceCompositeNodeGreen').SetBackgroundVolumeID(volumeNode.GetID())
@@ -470,7 +508,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _checkCanReslice(self, caller=None, event=None) -> None:
         curveNode = self._currentPathNode
-        volumeNode = self.ui.inputVolumeSelector.currentNode()
+        volumeNode = self._currentInputVolume()
         canReslice = bool(curveNode and volumeNode)
         numPoints = curveNode.GetCurve().GetNumberOfPoints() if canReslice else 0
         self.ui.resliceDoubleSlider.enabled = canReslice and numPoints > 1
@@ -478,7 +516,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _updateReslice(self, sliderValue: float | None = None) -> None:
         curveNode = self._currentPathNode
-        volumeNode = self.ui.inputVolumeSelector.currentNode()
+        volumeNode = self._currentInputVolume()
         if not curveNode or not volumeNode:
             return
         if sliderValue is None:
@@ -537,36 +575,6 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         contourNode.SetAttribute("SVSegmentation.ContourType", contourType.value)
         contourNode.SetAttribute("SVSegmentation.PathPointIndex", str(pathPointIndex))
         return contourNode
-
-    def computeGradientVolume(self, volumeNode) -> "slicer.vtkMRMLScalarVolumeNode":
-        """Return the cached gradient-magnitude volume derived from volumeNode, computing it the
-        first time it's needed."""
-        existing = self._findGradientVolumeNode(volumeNode)
-        if existing is not None:
-            return existing
-
-        sigma = 0.2  # matches SimVascular's LS_GradMag_DoubleSpinBox default
-        sitkImage = sitk.Cast(sitkUtils.PullVolumeFromSlicer(volumeNode), sitk.sitkFloat32)
-        gradientFilter = sitk.GradientMagnitudeRecursiveGaussianImageFilter()
-        gradientFilter.SetSigma(sigma)
-        gradientImage = gradientFilter.Execute(sitkImage)
-        rescaleFilter = sitk.RescaleIntensityImageFilter()
-        rescaleFilter.SetOutputMinimum(0.0)
-        rescaleFilter.SetOutputMaximum(1.0)
-        gradientImage = rescaleFilter.Execute(gradientImage)
-
-        gradientVolumeNode = sitkUtils.PushVolumeToSlicer(gradientImage, name=f"{volumeNode.GetName()}_gradient")
-        gradientVolumeNode.SetHideFromEditors(True)
-        gradientVolumeNode.SetAttribute("SVSegmentation.GradientVolume", "1")
-        gradientVolumeNode.SetAttribute("SVSegmentation.SourceVolumeID", volumeNode.GetID())
-        return gradientVolumeNode
-
-    def _findGradientVolumeNode(self, volumeNode):
-        nodes = slicer.util.getNodesByClass("vtkMRMLScalarVolumeNode")
-        for node in nodes:
-            if node.GetAttribute("SVSegmentation.SourceVolumeID") == volumeNode.GetID():
-                return node
-        return None
 
 
 #

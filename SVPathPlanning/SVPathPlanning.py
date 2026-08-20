@@ -4,6 +4,8 @@ import numpy as np
 import qt
 
 import vtk
+import SimpleITK as sitk
+import sitkUtils
 
 import slicer
 from slicer.i18n import tr as _
@@ -462,6 +464,12 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def onSVHomeParameterNodeModified(self, caller=None, event=None) -> None:
         """Called when the active SimVascualar project is changed."""
         self._updatePathsSelectorRoot()
+        # Clear the current path selection -- it likely doesn't belong to the newly active
+        # project. This triggers onParameterNodeModified, which resets the path browser and labels.
+        if self._parameterNode:
+            self._parameterNode.currentPath = None
+        if self.ui.reslicingCheckBox.checked:
+            self._updateResliceGradientVolume()
 
     def _updatePathsSelectorRoot(self) -> None:
         """Roots pathSelectorSHTreeView at the active project.
@@ -548,12 +556,13 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 'Red': red.GetSliceVisible(), 'Yellow': yellow.GetSliceVisible(), 'Green': green.GetSliceVisible(),
             }
             red.SetSliceVisible(True)
-            yellow.SetSliceVisible(True)
+            yellow.SetSliceVisible(False)
             green.SetSliceVisible(False)
             for sliceViewName in ('Red', 'Yellow'):
                 layoutManager.sliceWidget(sliceViewName).sliceController().sliceOffsetSlider().visible = False
             self._updateResliceSliderRange()
             self._updateReslice()
+            self._updateResliceGradientVolume()
         else:
             if self._previousLayout is not None:
                 layoutManager.setLayout(self._previousLayout)
@@ -572,6 +581,23 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 for name, visible in self._previousSliceVisibility.items():
                     slicer.util.getNode(f'vtkMRMLSliceNode{name}').SetSliceVisible(visible)
                 self._previousSliceVisibility = None
+            # Restore Yellow's background to the plain (active project's) volume.
+            volumeNode = self._activeProjectVolume()
+            if volumeNode is not None:
+                slicer.util.getNode('vtkMRMLSliceCompositeNodeYellow').SetBackgroundVolumeID(volumeNode.GetID())
+
+    def _activeProjectVolume(self):
+        svHomeLogic = slicer.util.getModuleLogic("SVHome")
+        projectItemID = svHomeLogic.get_active_project_item_id()
+        return svHomeLogic.get_project_volume(projectItemID) if projectItemID else None
+
+    def _updateResliceGradientVolume(self) -> None:
+        """Shows the gradient-magnitude image of the active project's volume on Yellow,
+        matching SVSegmentation's reslice display."""
+        volumeNode = self._activeProjectVolume()
+        if volumeNode is not None:
+            gradientVolumeNode = self.logic.computeGradientVolume(volumeNode)
+            slicer.util.getNode('vtkMRMLSliceCompositeNodeYellow').SetBackgroundVolumeID(gradientVolumeNode.GetID())
 
     def onReslicePointChanged(self, value: float) -> None:
         self._updateReslice(value)
@@ -1190,6 +1216,36 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
             return
         pointIndex = int(max(0, min(numPoints - 1, round(sliderValue))))
         self.updateSliceToPathPoint(sliceNode, curveNode, pointIndex, resliceSize)
+
+    def computeGradientVolume(self, volumeNode) -> "slicer.vtkMRMLScalarVolumeNode":
+        """Return the cached gradient-magnitude volume derived from volumeNode, computing it the
+        first time it's needed."""
+        existing = self._findGradientVolumeNode(volumeNode)
+        if existing is not None:
+            return existing
+
+        sigma = 0.2  # matches SimVascular's LS_GradMag_DoubleSpinBox default
+        sitkImage = sitk.Cast(sitkUtils.PullVolumeFromSlicer(volumeNode), sitk.sitkFloat32)
+        gradientFilter = sitk.GradientMagnitudeRecursiveGaussianImageFilter()
+        gradientFilter.SetSigma(sigma)
+        gradientImage = gradientFilter.Execute(sitkImage)
+        rescaleFilter = sitk.RescaleIntensityImageFilter()
+        rescaleFilter.SetOutputMinimum(0.0)
+        rescaleFilter.SetOutputMaximum(1.0)
+        gradientImage = rescaleFilter.Execute(gradientImage)
+
+        gradientVolumeNode = sitkUtils.PushVolumeToSlicer(gradientImage, name=f"{volumeNode.GetName()}_gradient")
+        gradientVolumeNode.SetHideFromEditors(True)
+        gradientVolumeNode.SetAttribute("SVPathPlanning.GradientVolume", "1")
+        gradientVolumeNode.SetAttribute("SVPathPlanning.SourceVolumeID", volumeNode.GetID())
+        return gradientVolumeNode
+
+    def _findGradientVolumeNode(self, volumeNode):
+        nodes = slicer.util.getNodesByClass("vtkMRMLScalarVolumeNode")
+        for node in nodes:
+            if node.GetAttribute("SVPathPlanning.SourceVolumeID") == volumeNode.GetID():
+                return node
+        return None
 
 #
 # SVPathPlanningTest

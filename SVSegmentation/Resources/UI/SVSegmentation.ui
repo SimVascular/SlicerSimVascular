@@ -110,26 +110,9 @@
        </widget>
       </item>
       <item row="0" column="2">
-       <widget class="qMRMLNodeComboBox" name="inputVolumeSelector">
+       <widget class="QComboBox" name="inputVolumeSelector">
         <property name="toolTip">
          <string>Pick the volume to reslice.</string>
-        </property>
-        <property name="nodeTypes">
-         <stringlist notr="true">
-          <string>vtkMRMLScalarVolumeNode</string>
-         </stringlist>
-        </property>
-        <property name="showChildNodeTypes">
-         <bool>false</bool>
-        </property>
-        <property name="addEnabled">
-         <bool>false</bool>
-        </property>
-        <property name="removeEnabled">
-         <bool>false</bool>
-        </property>
-        <property name="SlicerParameterName" stdset="0">
-         <string>inputVolume</string>
         </property>
        </widget>
       </item>
