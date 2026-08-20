@@ -205,10 +205,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartCloseEvent, self.onSceneStartClose)
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.EndCloseEvent, self.onSceneEndClose)
 
-        # Filter the contour group selector to only show SimVascular contour-group segmentation nodes
-        self.ui.contourGroupMRMLNodeComboBox.addAttribute("vtkMRMLSegmentationNode", "SVContourGroup", "1")
-
-        self.ui.contourGroupMRMLNodeComboBox.currentNodeChanged.connect(self.onContourGroupChanged)
+        self.ui.contourGroupComboBox.currentIndexChanged.connect(self._onContourGroupComboBoxChanged)
         self.ui.newGroupPushButton.clicked.connect(self.onNewGroupButtonClicked)
         self.ui.inputVolumeSelector.currentIndexChanged.connect(self._onInputVolumeSelectorChanged)
         self.ui.resliceDoubleSlider.valueChanged.connect(self.onResliceSliderValueChanged)
@@ -227,7 +224,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.initializeParameterNode()
 
         # Initialize slice nodes
-        self.onContourGroupChanged(self.ui.contourGroupMRMLNodeComboBox.currentNode())
+        self.onContourGroupChanged(self._currentContourGroup())
 
     def cleanup(self) -> None:
         """Called when the application closes and the module widget is destroyed."""
@@ -331,8 +328,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def onSVHomeParameterNodeModified(self, caller=None, event=None) -> None:
         """Called when the active SimVascular project changes."""
         self._populateInputVolumeSelector()
-        # Clear the current contour group selection, since it likely belongs to a different project
-        self.ui.contourGroupMRMLNodeComboBox.setCurrentNode(None)
+        self._populateContourGroupComboBox()
 
     def _populateInputVolumeSelector(self) -> None:
         """Repopulates inputVolumeSelector with the active project's volumes, found by walking its
@@ -358,6 +354,34 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _currentInputVolume(self):
         combo = self.ui.inputVolumeSelector
+        nodeID = combo.itemData(combo.currentIndex)
+        return slicer.mrmlScene.GetNodeByID(nodeID) if nodeID else None
+
+    def _populateContourGroupComboBox(self, selectNodeID: str | None = None) -> None:
+        """Repopulates contourGroupComboBox with the active project's contour groups, found by
+        walking its Segmentations subject-hierarchy folder."""
+        svHomeLogic = slicer.util.getModuleLogic("SVHome")
+        projectItemID = svHomeLogic.get_active_project_item_id()
+        contourGroups = svHomeLogic.list_project_segmentations(projectItemID) if projectItemID else []
+        combo = self.ui.contourGroupComboBox
+        wasBlocked = combo.blockSignals(True)
+        combo.clear()
+        selectIndex = -1
+        for i, segNode in enumerate(contourGroups):
+            combo.addItem(segNode.GetName(), segNode.GetID())
+            if segNode.GetID() == selectNodeID:
+                selectIndex = i
+        combo.blockSignals(wasBlocked)
+        if selectIndex < 0:
+            selectIndex = 0 if contourGroups else -1
+        combo.setCurrentIndex(selectIndex)
+        self._onContourGroupComboBoxChanged(combo.currentIndex)
+
+    def _onContourGroupComboBoxChanged(self, index: int) -> None:
+        self.onContourGroupChanged(self._currentContourGroup())
+
+    def _currentContourGroup(self):
+        combo = self.ui.contourGroupComboBox
         nodeID = combo.itemData(combo.currentIndex)
         return slicer.mrmlScene.GetNodeByID(nodeID) if nodeID else None
 
@@ -405,7 +429,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         groupName = name or f"{pathNode.GetName()} segmentation"
         segNode = self.logic.createContourGroup(groupName, pathNode, self._currentInputVolume())
         self._addNodeToSegmentationsFolder(segNode)
-        self.ui.contourGroupMRMLNodeComboBox.setCurrentNode(segNode)
+        self._populateContourGroupComboBox(selectNodeID=segNode.GetID())
 
     def _checkCanPlaceContour(self) -> None:
         curveNode = self._currentPathNode
@@ -421,7 +445,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 interactionNode.SetCurrentInteractionMode(interactionNode.ViewTransform)
             return
 
-        groupNode = self.ui.contourGroupMRMLNodeComboBox.currentNode()
+        groupNode = self._currentContourGroup()
         if self.ui.polygonRadioButton.checked:
             contourType = ContourType.POLYGON
         elif self.ui.splinePolyRadioButton.checked:
@@ -456,20 +480,11 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.placeContourPushButton.checked = interactionNode.GetCurrentInteractionMode() == interactionNode.Place
 
     def _addNodeToSegmentationsFolder(self, node: slicer.vtkMRMLNode) -> None:
-        """Places `node` under a "Segmentations" subject hierarchy folder. If the scene has a
-        SimVascular project loaded, reuses that project's existing "Segmentations" folder.
-        Otherwise creates/reuses a top-level one."""
+        """Places `node` under the active SimVascular project's "Segmentations" subject
+        hierarchy folder. If no project is active, creates/reuses a top-level one."""
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        sceneItemID = shNode.GetSceneItemID()
-
-        parentItemID = sceneItemID
-        childItemIDs = vtk.vtkIdList()
-        shNode.GetItemChildren(sceneItemID, childItemIDs)
-        for i in range(childItemIDs.GetNumberOfIds()):
-            itemID = childItemIDs.GetId(i)
-            if shNode.GetItemAttribute(itemID, "SimVascularProject"):
-                parentItemID = itemID
-                break
+        svHomeLogic = slicer.util.getModuleLogic("SVHome")
+        parentItemID = svHomeLogic.get_active_project_item_id() or shNode.GetSceneItemID()
 
         segmentationsFolderItemID = shNode.GetItemChildWithName(parentItemID, "Segmentations")
         if not segmentationsFolderItemID:

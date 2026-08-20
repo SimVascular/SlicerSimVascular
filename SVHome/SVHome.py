@@ -546,6 +546,10 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         """Returns every markups curve node directly under projectItemID's "Paths" subfolder."""
         return self._list_folder_nodes(projectItemID, "Paths", "vtkMRMLMarkupsCurveNode")
 
+    def list_project_segmentations(self, projectItemID: int) -> list:
+        """Returns every segmentation node directly under projectItemID's "Segmentations" subfolder."""
+        return self._list_folder_nodes(projectItemID, "Segmentations", "vtkMRMLSegmentationNode")
+
     def get_project_volume(self, projectItemID: int) -> vtkMRMLScalarVolumeNode | None:
         """Returns the project's volume -- a project should only have one. Logs a warning and
         returns the first one (Subject Hierarchy child order) if more than one is found."""
