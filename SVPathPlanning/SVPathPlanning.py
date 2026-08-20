@@ -591,6 +591,12 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         projectItemID = svHomeLogic.get_active_project_item_id()
         return svHomeLogic.get_project_volume(projectItemID) if projectItemID else None
 
+    def _currentStepSpacing(self) -> float:
+        """Spacing (mm) between reslice-slider steps beyond the path's existing points, taken
+        from the active project's volume spacing. Returns 0.1 if no volume is found."""
+        volumeNode = self._activeProjectVolume()
+        return min(volumeNode.GetSpacing()) if volumeNode is not None else 0.1
+
     def _updateResliceGradientVolume(self) -> None:
         """Shows the gradient-magnitude image of the active project's volume on Yellow,
         matching SVSegmentation's reslice display."""
@@ -613,12 +619,34 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self.ui.reslicingCheckBox.checked = False
         numPoints = curveNode.GetCurve().GetNumberOfPoints() if curveNode else 0
         slider = self.ui.reslicePointSlider
+
         wasBlocked = slider.blockSignals(True)
-        slider.minimum = 0
-        slider.maximum = max(numPoints - 1, 0)
+        # Let the slider scroll past the path's current ends, up to the active project's volume's
+        # bounds (based on SV GetExtendedPathPoints())
+        extraBefore, extraAfter = 0, 0
+        volumeNode = self._activeProjectVolume() if numPoints > 0 else None
+        if volumeNode is not None:
+            rasBounds = [0.0] * 6
+            volumeNode.GetRASBounds(rasBounds)
+            stepSpacing = self._currentStepSpacing()
+            firstPoint = self.logic.get_path_point(curveNode, 0)
+            lastPoint = self.logic.get_path_point(curveNode, numPoints - 1)
+            extraBefore = self.logic.compute_max_extension_steps(firstPoint.pos, -firstPoint.tangent, rasBounds, stepSpacing)
+            extraAfter = self.logic.compute_max_extension_steps(lastPoint.pos, lastPoint.tangent, rasBounds, stepSpacing)
+        slider.minimum = -extraBefore
+        slider.maximum = max(numPoints - 1 + extraAfter, 0)
         slider.value = 0
         slider.enabled = numPoints > 1
         slider.blockSignals(wasBlocked)
+
+    def _closestReslicePointIndex(self, curveNode: slicer.vtkMRMLMarkupsCurveNode, posWorld: np.ndarray) -> int:
+        """Returns the index of curveNode's dense curve point closest to `posWorld` (world/RAS
+        coordinates). Used to keep the reslice slider on the same physical location after the
+        curve is recomputed."""
+        points = slicer.util.arrayFromMarkupsCurvePoints(curveNode, world=True)
+        if points is None or len(points) == 0:
+            return 0
+        return int(np.argmin(np.linalg.norm(points - posWorld, axis=1)))
 
     def _updateReslice(self, sliderValue: float | None = None) -> None:
         if not self.ui.reslicingCheckBox.checked:
@@ -629,10 +657,11 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if sliderValue is None:
             sliderValue = self.ui.reslicePointSlider.value
         resliceSize = self.ui.sliceSizeDoubleSpinBox.value
+        stepSpacing = self._currentStepSpacing()
         redSliceNode = slicer.mrmlScene.GetNodeByID("vtkMRMLSliceNodeRed")
         yellowSliceNode = slicer.mrmlScene.GetNodeByID("vtkMRMLSliceNodeYellow")
-        self.logic.updateReslice(curveNode, resliceSize, redSliceNode, sliderValue)
-        self.logic.updateReslice(curveNode, resliceSize, yellowSliceNode, sliderValue)
+        self.logic.updateReslice(curveNode, resliceSize, redSliceNode, sliderValue, stepSpacing)
+        self.logic.updateReslice(curveNode, resliceSize, yellowSliceNode, sliderValue, stepSpacing)
 
     def onNewPathButtonClicked(self) -> None:
         dlg = ChangeTypeDialog()
@@ -775,13 +804,26 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 )
                 return
 
-        sliceNodes = [slicer.mrmlScene.GetNodeByID(f"vtkMRMLSliceNode{color}") for color in ("Red", "Yellow", "Green")]
-        if not all(sliceNodes):
-            slicer.util.warningDisplay("Could not find the Red/Yellow/Green slice views.")
-            return
+        if self.ui.reslicingCheckBox.checked:
+            # Read the point straight off the reslice slider instead of using the slice intersection
+            stepSpacing = self._currentStepSpacing()
+            pointIndex = int(round(self.ui.reslicePointSlider.value))
+            pos = self.logic.get_reslice_path_point(curveNode, pointIndex, stepSpacing).pos
+        else:
+            sliceNodes = [slicer.mrmlScene.GetNodeByID(f"vtkMRMLSliceNode{color}") for color in ("Red", "Yellow", "Green")]
+            if not all(sliceNodes):
+                slicer.util.warningDisplay("Could not find the Red/Yellow/Green slice views.")
+                return
+            pos = self.logic.compute_slice_intersection_point(sliceNodes)
 
-        pos = self.logic.compute_slice_intersection_point(sliceNodes)
-        self._insertControlPointAtPosition(curveNode, mode, indices, pos, supressControlPointJump=True)
+        targetIndex = self._insertControlPointAtPosition(curveNode, mode, indices, pos, supressControlPointJump=True)
+        if self.ui.reslicingCheckBox.checked:
+            # Recompute the slider's extension against the now-longer path, and keep the view on
+            # the point just added instead of snapping back to the path's start. targetIndex is a
+            # control-point index, not a dense reslice-point index, so map the inserted point's
+            # actual position back to the slider's index space rather than using it directly.
+            self._updateResliceSliderRange()
+            self.ui.reslicePointSlider.value = self._closestReslicePointIndex(curveNode, pos)
 
     def onAddManuallyButtonClicked(self) -> None:
         curveNode = self._currentPathNode()
@@ -1186,12 +1228,54 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
         numPoints = curveNode.GetCurve().GetNumberOfPoints()
         return [self.get_path_point(curveNode, i) for i in range(numPoints)]
 
-    def updateSliceToPathPoint(self, sliceNode, curveNode, pointIndex: int, fovMm: float) -> None:
+    def get_reslice_path_point(self, curveNode, pointIndex: int, stepSpacing: float) -> PathPoint:
+        """Get the position/tangent/rotation for the dense curve point at 'pointIndex'. If
+        `pointIndex` falls before the first or after the last existing dense point, extrapolates
+        a straight-line continuation spaced 'stepSpacing' apart, reusing the nearest endpoint's
+        own tangent/rotation unchanged. """
+        numPoints = curveNode.GetCurve().GetNumberOfPoints()
+        if 0 <= pointIndex < numPoints:
+            return self.get_path_point(curveNode, pointIndex)
+        if pointIndex >= numPoints:
+            endPoint = self.get_path_point(curveNode, numPoints - 1)
+            steps = pointIndex - (numPoints - 1)
+        else:
+            endPoint = self.get_path_point(curveNode, 0)
+            steps = pointIndex  # negative
+        return PathPoint(
+            pos=endPoint.pos + steps * stepSpacing * endPoint.tangent,
+            tangent=endPoint.tangent,
+            rotation=endPoint.rotation,
+            id=pointIndex,
+        )
+
+    def compute_max_extension_steps(self, pos: np.ndarray, direction: np.ndarray, rasBounds, stepSpacing: float) -> int:
+        """Returns how many `stepSpacing`-sized steps can be taken from 'pos' along 'direction'
+        before leaving the axis-aligned RAS box (rasBounds : xmin, xmax, ymin, ymax, zmin, zmax)"""
+        if stepSpacing <= 0:
+            return 0
+        tExit = float("inf")
+        for axis in range(3):
+            min_b, max_b = rasBounds[2 * axis], rasBounds[2 * axis + 1]
+            d = direction[axis]
+            if abs(d) < 1e-8:
+                if not (min_b <= pos[axis] <= max_b):
+                    return 0
+                continue
+            tExit = min(tExit, max((min_b - pos[axis]) / d, (max_b - pos[axis]) / d))
+        if tExit <= 0 or not np.isfinite(tExit):
+            return 0
+        return int(tExit // stepSpacing)
+
+    def updateSliceToPathPoint(self, sliceNode, curveNode, pointIndex: int, fovMm: float, stepSpacing: float | None = None) -> None:
         """Reformat sliceNode to the cross-section perpendicular to curveNode's
         tangent at the given dense curve-point index."""
         if not sliceNode or not curveNode:
             return
-        pathPoint = self.get_path_point(curveNode, pointIndex)
+        pathPoint = (
+            self.get_path_point(curveNode, pointIndex) if stepSpacing is None
+            else self.get_reslice_path_point(curveNode, pointIndex, stepSpacing)
+        )
         with slicer.util.RenderBlocker():
             # N must be the slice's normal (perpendicular to the vessel), which is the
             # tangent direction; T is an in-plane axis, which is the curve's own normal.
@@ -1208,14 +1292,17 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
             # Maintain the view's aspect ratio when setting the fov
             sliceNode.SetFieldOfView(fovMm, fovMm * aspectRatio, currentFov[2])
 
-    def updateReslice(self, curveNode, resliceSize: float, sliceNode, sliderValue: float) -> None:
+    def updateReslice(self, curveNode, resliceSize: float, sliceNode, sliderValue: float, stepSpacing: float | None = None) -> None:
         if not curveNode or not sliceNode:
             return
         numPoints = curveNode.GetCurve().GetNumberOfPoints()
         if numPoints == 0:
             return
-        pointIndex = int(max(0, min(numPoints - 1, round(sliderValue))))
-        self.updateSliceToPathPoint(sliceNode, curveNode, pointIndex, resliceSize)
+        pointIndex = (
+            int(max(0, min(numPoints - 1, round(sliderValue)))) if stepSpacing is None
+            else int(round(sliderValue))
+        )
+        self.updateSliceToPathPoint(sliceNode, curveNode, pointIndex, resliceSize, stepSpacing)
 
     def computeGradientVolume(self, volumeNode) -> "slicer.vtkMRMLScalarVolumeNode":
         """Return the cached gradient-magnitude volume derived from volumeNode, computing it the
