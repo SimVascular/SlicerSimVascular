@@ -238,7 +238,7 @@ class SVPathPlanning(ScriptedLoadableModule):
         ScriptedLoadableModule.__init__(self, parent)
         self.parent.title = _("SVPathPlanning")  # TODO: make this more human readable by adding spaces
         # TODO: set categories (folders where the module shows up in the module selector)
-        self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular")]
+        self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular-Kitware")]
         self.parent.dependencies = ["SVHome"]
         self.parent.contributors = ["John Doe (AnyWare Corp.)"]  # TODO: replace with "Firstname Lastname (Organization)"
         # TODO: update with short description of the module and a link to online module documentation
