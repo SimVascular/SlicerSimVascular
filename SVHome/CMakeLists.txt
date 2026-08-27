@@ -8,6 +8,7 @@ set(MODULE_PYTHON_SCRIPTS
   SVHomeLib/SVHomeSubjectHierarchyPlugin.py
   SVHomeLib/custom_layouts.py
   SVHomeLib/path_io.py
+  SVHomeLib/contour_io.py
   SVHomeLib/utils.py
   )
 

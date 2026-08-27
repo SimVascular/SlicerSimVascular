@@ -16,6 +16,7 @@ from slicer.parameterNodeWrapper import (
 
 from slicer import vtkMRMLScalarVolumeNode
 from SVHomeLib.path_io import read_legacy_pth_file, write_legacy_pth_file
+from SVHomeLib.contour_io import read_legacy_ctgr_file
 from SVHomeLib.utils import SV_PROJECT_FOLDERS
 
 
@@ -829,11 +830,30 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                 raise RuntimeError(f"Failed to load {f}: {e}")
 
     def _load_segmentations_folder(self, folder_dir: Path, shNode, segmentationsFolderItemID) -> None:
-        """Placeholder for loading the Segmentations folder. SimVascular
-        stores each segmentation as a .ctgr (contour group) or .s3d (3D)
-        file"""
-        # TODO: extensions to read: .ctgr, .s3d
-        pass
+        """Loads each .ctgr file in the Segmentations folder as a contour-group segmentation node
+        (see read_legacy_ctgr_file) and adds it, and its contour nodes, under segmentationsFolderItemID.
+
+        TODO: extension to read: .s3d"""
+        for f in folder_dir.iterdir():
+            if not f.is_file():
+                continue
+            if f.suffix.lower() != ".ctgr":
+                logging.warning(f"Detected unknown file {f} in segmentations folder")
+                continue
+            try:
+                segNode = read_legacy_ctgr_file(f)
+                if segNode is None:
+                    continue
+                shNode.CreateItem(segmentationsFolderItemID, segNode)
+                segGroupItemID = shNode.GetItemByDataNode(segNode)
+                for contourNode in slicer.util.getNodesByClass("vtkMRMLMarkupsNode"):
+                    if contourNode.GetAttribute("SVSegmentation.ContourGroupID") == segNode.GetID():
+                        shNode.SetItemParent(shNode.GetItemByDataNode(contourNode), segGroupItemID)
+                # Collapsed by default -- a contour group's contours are clutter in the project
+                # tree view until the user wants to look at them.
+                shNode.SetItemExpanded(segGroupItemID, False)
+            except Exception as e:
+                raise RuntimeError(f"Failed to load {f}: {e}")
 
     def _load_simulations_folder(self, folder_dir: Path, shNode, simulationsFolderItemID) -> None:
         """Placeholder for loading the Simulations folder. SimVascular
