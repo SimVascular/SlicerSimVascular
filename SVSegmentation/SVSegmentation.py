@@ -236,34 +236,9 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # Make sure parameter node exists and observed
         self.initializeParameterNode()
 
-        # Switch to the custom layout, remembering the previous one so it can be restored on exit
-        layoutManager = slicer.app.layoutManager()
-        self._previousLayout = layoutManager.layout
-        layoutManager.setLayout(RESLICE_LAYOUT_ID)
-
-        # Save current slice visibility so it can be restored on exit
-        # show only the Red slice plane in the 3D view while segmenting
-        red = slicer.util.getNode('vtkMRMLSliceNodeRed')
-        yellow = slicer.util.getNode('vtkMRMLSliceNodeYellow')
-        green = slicer.util.getNode('vtkMRMLSliceNodeGreen')
-        self._previousSliceVisibility = {
-            'Red': red.GetSliceVisible(),
-            'Yellow': yellow.GetSliceVisible(),
-            'Green': green.GetSliceVisible(),
-        }
-        red.SetSliceVisible(True)
-        yellow.SetSliceVisible(False)
-        green.SetSliceVisible(False)
-
-        # Hide the built-in slice-offset slider on Red/Yellow: this module's own reslice slider
-        # drives those slice planes along the path, and the native offset slider would conflict
-        # with it.
-        for sliceViewName in ('Red', 'Yellow'):
-            sliceWidget = layoutManager.sliceWidget(sliceViewName)
-            sliceWidget.sliceController().sliceOffsetSlider().visible = False
-
-        # Re-apply the reformat from current UI state (path/volume/slider/size)
-        self._updateReslice()
+        # The reslice layout only makes sense once a contour group (and its path) is selected;
+        # otherwise leave the layout as-is.
+        self._setResliceLayoutActive(self._currentContourGroup() is not None)
 
     def exit(self) -> None:
         """Called each time the user opens a different module."""
@@ -272,32 +247,79 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self._parameterNode.disconnectGui(self._parameterNodeGuiTag)
             self._parameterNodeGuiTag = None
 
-        # Restore the layout that was active before this module was entered
-        if self._previousLayout is not None:
-            slicer.app.layoutManager().setLayout(self._previousLayout)
+        self._setResliceLayoutActive(False)
+
+    def _setResliceLayoutActive(self, active: bool) -> None:
+        """Switches into/out of the custom reslice layout (Red+Yellow slice views stacked, 3D
+        view on the right) and the slice-visibility/offset-slider state that goes with it."""
+        alreadyActive = self._previousLayout is not None
+        if active == alreadyActive:
+            return
+        if active and slicer.util.selectedModule() != "SVSegmentation":
+            # Don't switch the layout out from under a different, currently-displayed module.
+            return
+
+        layoutManager = slicer.app.layoutManager()
+        if active:
+            # Switch to the custom layout, remembering the previous one so it can be restored later
+            self._previousLayout = layoutManager.layout
+            layoutManager.setLayout(RESLICE_LAYOUT_ID)
+
+            # Show the gradient-magnitude volume in Yellow's background, to help place contours.
+            # computeGradientVolume caches its result per source volume, so this only actually
+            # computes anything the first time a given volume is reslice-activated.
+            volumeNode = self._currentInputVolume()
+            if volumeNode is not None:
+                gradientVolumeNode = slicer.util.getModuleLogic("SVPathPlanning").computeGradientVolume(volumeNode)
+                slicer.util.getNode('vtkMRMLSliceCompositeNodeYellow').SetBackgroundVolumeID(gradientVolumeNode.GetID())
+
+            # Save current slice visibility so it can be restored later
+            # show only the Red slice plane in the 3D view while segmenting
+            red = slicer.util.getNode('vtkMRMLSliceNodeRed')
+            yellow = slicer.util.getNode('vtkMRMLSliceNodeYellow')
+            green = slicer.util.getNode('vtkMRMLSliceNodeGreen')
+            self._previousSliceVisibility = {
+                'Red': red.GetSliceVisible(),
+                'Yellow': yellow.GetSliceVisible(),
+                'Green': green.GetSliceVisible(),
+            }
+            red.SetSliceVisible(True)
+            yellow.SetSliceVisible(False)
+            green.SetSliceVisible(False)
+
+            # Hide the built-in slice-offset slider on Red/Yellow: this module's own reslice slider
+            # drives those slice planes along the path, and the native offset slider would conflict
+            # with it.
+            for sliceViewName in ('Red', 'Yellow'):
+                sliceWidget = layoutManager.sliceWidget(sliceViewName)
+                sliceWidget.sliceController().sliceOffsetSlider().visible = False
+
+            # Re-apply the reformat from current UI state (path/volume/slider/size)
+            self._updateReslice()
+        else:
+            # Restore the layout that was active before reslice mode was entered
+            layoutManager.setLayout(self._previousLayout)
             self._previousLayout = None
 
-        # Restore Yellow's background to the plain input volume.
-        volumeNode = self._currentInputVolume()
-        if volumeNode is not None:
-            slicer.util.getNode('vtkMRMLSliceCompositeNodeYellow').SetBackgroundVolumeID(volumeNode.GetID())
+            # Restore Yellow's background to the plain input volume.
+            volumeNode = self._currentInputVolume()
+            if volumeNode is not None:
+                slicer.util.getNode('vtkMRMLSliceCompositeNodeYellow').SetBackgroundVolumeID(volumeNode.GetID())
 
-        # Restore the built-in slice-offset slider on Red/Yellow, hidden on entry, and reset
-        # them -- this module reformats them to oblique cross-sections along the path -- back to
-        # their standard default view fit to their background volume.
-        layoutManager = slicer.app.layoutManager()
-        for sliceViewName in ('Red', 'Yellow'):
-            sliceWidget = layoutManager.sliceWidget(sliceViewName)
-            if sliceWidget:
-                sliceWidget.sliceController().sliceOffsetSlider().visible = True
-            sliceNode = slicer.util.getNode(f'vtkMRMLSliceNode{sliceViewName}')
-            sliceNode.SetOrientationToDefault()
-            sliceLogic = slicer.app.applicationLogic().GetSliceLogic(sliceNode)
-            if sliceLogic:
-                sliceLogic.FitSliceToBackground()
+            # Restore the built-in slice-offset slider on Red/Yellow, hidden on entry, and reset
+            # them -- this module reformats them to oblique cross-sections along the path -- back to
+            # their standard default view fit to their background volume.
+            for sliceViewName in ('Red', 'Yellow'):
+                sliceWidget = layoutManager.sliceWidget(sliceViewName)
+                if sliceWidget:
+                    sliceWidget.sliceController().sliceOffsetSlider().visible = True
+                sliceNode = slicer.util.getNode(f'vtkMRMLSliceNode{sliceViewName}')
+                sliceNode.SetOrientationToDefault()
+                sliceLogic = slicer.app.applicationLogic().GetSliceLogic(sliceNode)
+                if sliceLogic:
+                    sliceLogic.FitSliceToBackground()
 
-        # Restore slice plane visibility that was active before this module was entered
-        if self._previousSliceVisibility is not None:
+            # Restore slice plane visibility that was active before reslice mode was entered
             slicer.util.getNode('vtkMRMLSliceNodeRed').SetSliceVisible(self._previousSliceVisibility['Red'])
             slicer.util.getNode('vtkMRMLSliceNodeYellow').SetSliceVisible(self._previousSliceVisibility['Yellow'])
             slicer.util.getNode('vtkMRMLSliceNodeGreen').SetSliceVisible(self._previousSliceVisibility['Green'])
@@ -333,8 +355,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _populateInputVolumeSelector(self) -> None:
         """Repopulates inputVolumeSelector with the active project's volumes, found by walking its
-        Images subject-hierarchy folder -- so a volume the user drags into that folder is picked up
-        too, not just ones loaded/created through this module."""
+        Images subject-hierarchy folder."""
         svHomeLogic = slicer.util.getModuleLogic("SVHome")
         projectItemID = svHomeLogic.get_active_project_item_id()
         volumes = svHomeLogic.list_project_volumes(projectItemID) if projectItemID else []
@@ -359,24 +380,24 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         return slicer.mrmlScene.GetNodeByID(nodeID) if nodeID else None
 
     def _populateContourGroupComboBox(self, selectNodeID: str | None = None) -> None:
-        """Repopulates contourGroupComboBox with the active project's contour groups, found by
-        walking its Segmentations subject-hierarchy folder."""
+        """Repopulates contourGroupComboBox with a "None" option followed by the active project's
+        contour groups, found by walking its Segmentations subject-hierarchy folder. Defaults to
+        "None" unless selectNodeID names one of the listed groups."""
         svHomeLogic = slicer.util.getModuleLogic("SVHome")
         projectItemID = svHomeLogic.get_active_project_item_id()
         contourGroups = svHomeLogic.list_project_segmentations(projectItemID) if projectItemID else []
         combo = self.ui.contourGroupComboBox
         wasBlocked = combo.blockSignals(True)
         combo.clear()
-        selectIndex = -1
-        for i, segNode in enumerate(contourGroups):
+        combo.addItem("None", None)
+        selectIndex = 0
+        for i, segNode in enumerate(contourGroups, start=1):
             combo.addItem(segNode.GetName(), segNode.GetID())
             if segNode.GetID() == selectNodeID:
                 selectIndex = i
         combo.blockSignals(wasBlocked)
-        if selectIndex < 0:
-            selectIndex = 0 if contourGroups else -1
         combo.setCurrentIndex(selectIndex)
-        self._onContourGroupComboBoxChanged(combo.currentIndex)
+        self.onContourGroupChanged(self._currentContourGroup())
 
     def _onContourGroupComboBoxChanged(self, index: int) -> None:
         self.onContourGroupChanged(self._currentContourGroup())
@@ -401,7 +422,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             # ui element that needs connection.
             self._parameterNodeGuiTag = self._parameterNode.connectGui(self.ui)
 
-    def onContourGroupChanged(self, segNode) -> None:
+    def onContourGroupChanged(self, segNode: slicer.vtkMRMLSegmentationNode) -> None:
         pathNode = None
         if segNode is not None:
             pathNodeID = segNode.GetAttribute("SVSegmentation.PathNodeID")
@@ -421,7 +442,29 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._updateResliceSliderRange()
         self._checkCanReslice()
         self._checkCanPlaceContour()
+        self._updateContourGroupTreeRoot(segNode)
+        self._updateContourVisibility(segNode)
+        # Update view layout
+        self._setResliceLayoutActive(segNode is not None)
         self._updateReslice()
+
+    def _updateContourVisibility(self, segNode) -> None:
+        """Shows the contour markups nodes belonging to the selected contour group, and hides
+        every other contour group's."""
+        selectedGroupID = segNode.GetID() if segNode is not None else None
+        for contourNode in slicer.util.getNodesByClass("vtkMRMLMarkupsNode"):
+            if contourNode.GetAttribute("SVContour") != "1":
+                continue
+            displayNode = contourNode.GetDisplayNode()
+            if displayNode is not None:
+                displayNode.SetVisibility(contourNode.GetAttribute("SVSegmentation.ContourGroupID") == selectedGroupID)
+
+    def _updateContourGroupTreeRoot(self, segNode) -> None:
+        """Roots contourGroupSHTreeView at the selected contour group so it shows only that
+        group's contours. Empty if no group is selected."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        rootItemID = shNode.GetItemByDataNode(segNode) if segNode is not None else shNode.GetInvalidItemID()
+        self.ui.contourGroupSHTreeView.setRootItem(rootItemID)
 
     def _syncVisibilityPathCheckBox(self) -> None:
         """Reflects the current path node's display visibility in visibilityPathCheckBox,

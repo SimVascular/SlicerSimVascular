@@ -146,7 +146,9 @@ def _loadContour(contour_element, segNode: slicer.vtkMRMLSegmentationNode) -> No
         markupsContourType = "SplinePolygon"
 
     contourNode.CreateDefaultDisplayNodes()
-    contourNode.GetDisplayNode().SetVisibility(False)
+    display_node = contourNode.GetDisplayNode()
+    display_node.SetVisibility(False)
+    display_node.SetPropertiesLabelVisibility(False)
     contourNode.SetAttribute("SVContour", "1")
     contourNode.SetAttribute("SVSegmentation.ContourGroupID", segNode.GetID())
     contourNode.SetAttribute("SVSegmentation.ContourType", markupsContourType)

@@ -6,7 +6,7 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>535</width>
+    <width>416</width>
     <height>1231</height>
    </rect>
   </property>
@@ -17,10 +17,10 @@
       <string>Inputs</string>
      </property>
      <layout class="QGridLayout" name="gridLayout_10">
-      <item row="1" column="4">
-       <widget class="ctkPushButton" name="newGroupPushButton">
+      <item row="2" column="0">
+       <widget class="QLabel" name="inputPathLabel">
         <property name="text">
-         <string>New Group</string>
+         <string>Path:</string>
         </property>
        </widget>
       </item>
@@ -31,34 +31,46 @@
         </property>
        </widget>
       </item>
-      <item row="1" column="0">
-       <widget class="QLabel" name="contourGroupLabel">
-        <property name="text">
-         <string>Contour group:</string>
-        </property>
-       </widget>
-      </item>
-      <item row="4" column="2">
+      <item row="4" column="4">
        <widget class="ctkPushButton" name="loftingParametersPushButton">
+        <property name="sizePolicy">
+         <sizepolicy hsizetype="Minimum" vsizetype="Fixed">
+          <horstretch>0</horstretch>
+          <verstretch>1</verstretch>
+         </sizepolicy>
+        </property>
         <property name="text">
          <string>Lofting Parameters</string>
         </property>
        </widget>
       </item>
-      <item row="2" column="0">
-       <widget class="QLabel" name="inputPathLabel">
+      <item row="1" column="4">
+       <widget class="ctkPushButton" name="newGroupPushButton">
         <property name="text">
-         <string>Path:</string>
+         <string>New Group</string>
         </property>
        </widget>
       </item>
-      <item row="2" column="4">
-       <widget class="QCheckBox" name="visibilityPathCheckBox">
+      <item row="4" column="0">
+       <widget class="QCheckBox" name="loftingPreviewCheckBox">
         <property name="layoutDirection">
-         <enum>Qt::RightToLeft</enum>
+         <enum>Qt::LeftToRight</enum>
         </property>
         <property name="text">
-         <string>Show Path</string>
+         <string>Lofting preview</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="2">
+       <widget class="QComboBox" name="contourGroupComboBox">
+        <property name="sizePolicy">
+         <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
+          <horstretch>0</horstretch>
+          <verstretch>1</verstretch>
+         </sizepolicy>
+        </property>
+        <property name="toolTip">
+         <string>Pick the contour group (segmentation) to edit.</string>
         </property>
        </widget>
       </item>
@@ -72,27 +84,33 @@
         </property>
        </widget>
       </item>
-      <item row="1" column="2">
-       <widget class="QComboBox" name="contourGroupComboBox">
-        <property name="toolTip">
-         <string>Pick the contour group (segmentation) to edit.</string>
-        </property>
-       </widget>
-      </item>
-      <item row="4" column="0">
-       <widget class="QCheckBox" name="loftingPreviewCheckBox">
-        <property name="layoutDirection">
-         <enum>Qt::RightToLeft</enum>
-        </property>
-        <property name="text">
-         <string>Lofting preview</string>
-        </property>
-       </widget>
-      </item>
       <item row="0" column="2">
        <widget class="QComboBox" name="inputVolumeSelector">
+        <property name="sizePolicy">
+         <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
+          <horstretch>0</horstretch>
+          <verstretch>1</verstretch>
+         </sizepolicy>
+        </property>
         <property name="toolTip">
          <string>Pick the volume to reslice.</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="contourGroupLabel">
+        <property name="text">
+         <string>Contour group:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="4">
+       <widget class="QCheckBox" name="visibilityPathCheckBox">
+        <property name="layoutDirection">
+         <enum>Qt::LeftToRight</enum>
+        </property>
+        <property name="text">
+         <string>Show Path</string>
         </property>
        </widget>
       </item>
@@ -100,374 +118,148 @@
     </widget>
    </item>
    <item>
-    <layout class="QVBoxLayout" name="verticalLayout_4">
-     <item>
-      <widget class="ctkCollapsibleButton" name="contoursCollapsibleButton">
-       <property name="text">
-        <string>Contours</string>
-       </property>
-       <property name="contentsFrameShape">
-        <enum>QFrame::StyledPanel</enum>
-       </property>
-       <layout class="QVBoxLayout" name="verticalLayout_3">
+    <widget class="ctkCollapsibleButton" name="contoursCollapsibleButton">
+     <property name="text">
+      <string>Contours</string>
+     </property>
+     <property name="contentsFrameShape">
+      <enum>QFrame::StyledPanel</enum>
+     </property>
+     <layout class="QVBoxLayout" name="verticalLayout_3">
+      <item>
+       <layout class="QHBoxLayout" name="resliceOptions">
         <item>
-         <layout class="QHBoxLayout" name="horizontalLayout_2">
-          <item>
-           <widget class="QLabel" name="resliceLabel">
-            <property name="text">
-             <string>Reslice:</string>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="qMRMLSliderWidget" name="resliceDoubleSlider">
-            <property name="quantity">
-             <string notr="true"/>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QLabel" name="sliceSizeLabel">
-            <property name="text">
-             <string>Slice size:</string>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="ctkDoubleSpinBox" name="sliceSizeDoubleSpinBox">
-            <property name="value">
-             <double>5.000000000000000</double>
-            </property>
-            <property name="SlicerParameterName" stdset="0">
-             <string>resliceSize</string>
-            </property>
-           </widget>
-          </item>
-         </layout>
-        </item>
-        <item>
-         <widget class="QRadioButton" name="polygonRadioButton">
+         <widget class="QLabel" name="resliceLabel">
           <property name="text">
-           <string>Polygon</string>
+           <string>Reslice:</string>
           </property>
          </widget>
         </item>
         <item>
-         <widget class="QRadioButton" name="ellipseRadioButton">
+         <widget class="qMRMLSliderWidget" name="resliceDoubleSlider">
+          <property name="quantity">
+           <string notr="true"/>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QLabel" name="sliceSizeLabel">
           <property name="text">
-           <string>Ellipse</string>
+           <string>Slice size:</string>
           </property>
          </widget>
         </item>
         <item>
-         <widget class="QRadioButton" name="circleRadioButton">
-          <property name="text">
-           <string>Circle</string>
+         <widget class="ctkDoubleSpinBox" name="sliceSizeDoubleSpinBox">
+          <property name="value">
+           <double>5.000000000000000</double>
+          </property>
+          <property name="SlicerParameterName" stdset="0">
+           <string>resliceSize</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="horizontalLayout">
+        <item>
+         <widget class="qMRMLSubjectHierarchyTreeView" name="contourGroupSHTreeView">
+          <property name="levelFilter">
+           <stringlist notr="true"/>
+          </property>
+          <property name="nodeTypes">
+           <stringlist notr="true"/>
+          </property>
+          <property name="hideChildNodeTypes">
+           <stringlist notr="true"/>
+          </property>
+          <property name="visibilityColumnVisible">
+           <bool>false</bool>
+          </property>
+          <property name="idColumnVisible">
+           <bool>false</bool>
+          </property>
+          <property name="colorColumnVisible">
+           <bool>false</bool>
+          </property>
+          <property name="transformColumnVisible">
+           <bool>false</bool>
+          </property>
+          <property name="pluginAllowList">
+           <stringlist notr="true"/>
+          </property>
+          <property name="pluginBlockList">
+           <stringlist notr="true"/>
+          </property>
+          <property name="includeItemAttributeNamesFilter">
+           <stringlist notr="true"/>
+          </property>
+          <property name="includeNodeAttributeNamesFilter">
+           <stringlist notr="true"/>
+          </property>
+          <property name="excludeItemAttributeNamesFilter">
+           <stringlist notr="true"/>
+          </property>
+          <property name="excludeNodeAttributeNamesFilter">
+           <stringlist notr="true"/>
           </property>
          </widget>
         </item>
         <item>
-         <widget class="QRadioButton" name="splinePolyRadioButton">
-          <property name="text">
-           <string>SpinePoly</string>
+         <widget class="QFrame" name="frame">
+          <property name="frameShape">
+           <enum>QFrame::StyledPanel</enum>
           </property>
-         </widget>
-        </item>
-        <item>
-         <widget class="ctkPushButton" name="placeContourPushButton">
-          <property name="text">
-           <string>Place Contour</string>
+          <property name="frameShadow">
+           <enum>QFrame::Raised</enum>
           </property>
-          <property name="checkable">
-           <bool>true</bool>
-          </property>
-         </widget>
-        </item>
-        <item>
-         <widget class="QTabWidget" name="tabWidget">
-          <property name="currentIndex">
-           <number>1</number>
-          </property>
-          <widget class="QWidget" name="levelSetTab">
-           <attribute name="title">
-            <string>LevelSet </string>
-           </attribute>
-           <layout class="QFormLayout" name="formLayout_5">
-            <item row="0" column="1">
-             <widget class="QGroupBox" name="stageOneGroupBox">
-              <property name="title">
-               <string>Stage 1</string>
-              </property>
-              <layout class="QFormLayout" name="formLayout_6">
-               <item row="0" column="1">
-                <widget class="QGroupBox" name="stOneBasicGroupBox">
-                 <property name="title">
-                  <string/>
-                 </property>
-                 <layout class="QGridLayout" name="gridLayout">
-                  <item row="0" column="1">
-                   <widget class="ctkDoubleSpinBox" name="seedRadiusDoubleSpinBox"/>
-                  </item>
-                  <item row="0" column="0">
-                   <widget class="QLabel" name="seedRadiusLabel">
-                    <property name="text">
-                     <string>Seed radius:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="0" column="2">
-                   <widget class="QLabel" name="kthrLabel">
-                    <property name="text">
-                     <string>Kthr:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="0" column="3">
-                   <widget class="ctkDoubleSpinBox" name="kthrDoubleSpinBox"/>
-                  </item>
-                  <item row="1" column="1">
-                   <widget class="ctkDoubleSpinBox" name="stOneBlurFeatDoubleSpinBox"/>
-                  </item>
-                  <item row="1" column="3">
-                   <widget class="ctkDoubleSpinBox" name="stOneBlurAdvDoubleSpinBox"/>
-                  </item>
-                  <item row="1" column="2">
-                   <widget class="QLabel" name="stOneBlurAdvLabel">
-                    <property name="text">
-                     <string>Blur Adv.:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="1" column="0">
-                   <widget class="QLabel" name="stOneBlurFeatLabel">
-                    <property name="text">
-                     <string>Blur Feat.:</string>
-                    </property>
-                   </widget>
-                  </item>
-                 </layout>
-                </widget>
-               </item>
-               <item row="1" column="1">
-                <widget class="QGroupBox" name="stOneAdvancedParameters">
-                 <property name="title">
-                  <string>Advanced Parameters</string>
-                 </property>
-                 <layout class="QGridLayout" name="gridLayout_2">
-                  <item row="0" column="0">
-                   <widget class="QLabel" name="label_4">
-                    <property name="text">
-                     <string>Exp. Rise:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="0" column="1">
-                   <widget class="ctkDoubleSpinBox" name="DoubleSpinBox_8"/>
-                  </item>
-                  <item row="0" column="2">
-                   <widget class="QLabel" name="label_10">
-                    <property name="text">
-                     <string>Exp. Fall:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="0" column="3">
-                   <widget class="ctkDoubleSpinBox" name="DoubleSpinBox_7"/>
-                  </item>
-                  <item row="1" column="0">
-                   <widget class="QLabel" name="label_9">
-                    <property name="text">
-                     <string>Max. Iters:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="1" column="1">
-                   <widget class="ctkDoubleSpinBox" name="DoubleSpinBox_6"/>
-                  </item>
-                  <item row="1" column="2">
-                   <widget class="QLabel" name="label_8">
-                    <property name="text">
-                     <string>Max. Error:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="1" column="3">
-                   <widget class="ctkDoubleSpinBox" name="DoubleSpinBox_5"/>
-                  </item>
-                 </layout>
-                </widget>
-               </item>
-              </layout>
-             </widget>
-            </item>
-            <item row="1" column="1">
-             <widget class="QGroupBox" name="stageTwoGroupBox">
-              <property name="title">
-               <string>Stage 2</string>
-              </property>
-              <layout class="QVBoxLayout" name="verticalLayout_2">
-               <item>
-                <widget class="QGroupBox" name="st2BasicParameters">
-                 <property name="title">
-                  <string/>
-                 </property>
-                 <layout class="QGridLayout" name="gridLayout_3">
-                  <item row="0" column="0">
-                   <widget class="QLabel" name="kUppLabel">
-                    <property name="text">
-                     <string>Kupp:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="0" column="1">
-                   <widget class="ctkDoubleSpinBox" name="kUppDoubleSpinBox"/>
-                  </item>
-                  <item row="0" column="2">
-                   <widget class="QLabel" name="kLowLabel">
-                    <property name="text">
-                     <string>Klow:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="0" column="3">
-                   <widget class="ctkDoubleSpinBox" name="kLowDoubleSpinBox"/>
-                  </item>
-                  <item row="1" column="0">
-                   <widget class="QLabel" name="stTwoBlurGeatLabel">
-                    <property name="text">
-                     <string>Blur Feat.:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="1" column="1">
-                   <widget class="ctkDoubleSpinBox" name="stTwoBlurFeatDoubleSpinBox"/>
-                  </item>
-                  <item row="1" column="2">
-                   <widget class="QLabel" name="stTwoblurAdvLabel">
-                    <property name="text">
-                     <string>Blur Adv.:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="1" column="3">
-                   <widget class="ctkDoubleSpinBox" name="stTwoBlurAdvDoubleSpinBox"/>
-                  </item>
-                 </layout>
-                </widget>
-               </item>
-               <item>
-                <widget class="QGroupBox" name="st2AdvancedParameters">
-                 <property name="title">
-                  <string>Advanced Parameters</string>
-                 </property>
-                 <layout class="QGridLayout" name="gridLayout_4">
-                  <item row="0" column="0">
-                   <widget class="QLabel" name="maxItersLabel">
-                    <property name="text">
-                     <string>Max. Iters:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="0" column="1">
-                   <widget class="ctkDoubleSpinBox" name="maxItersDoubleSpinBox"/>
-                  </item>
-                  <item row="0" column="2">
-                   <widget class="QLabel" name="maxErrorLabel">
-                    <property name="text">
-                     <string>Max. Error:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="0" column="3">
-                   <widget class="ctkDoubleSpinBox" name="maxErrorDoubleSpinBox"/>
-                  </item>
-                 </layout>
-                </widget>
-               </item>
-              </layout>
-             </widget>
-            </item>
-           </layout>
-          </widget>
-          <widget class="QWidget" name="thresholdTab">
-           <attribute name="title">
-            <string>Threshold</string>
-           </attribute>
-           <layout class="QHBoxLayout" name="horizontalLayout_3">
-            <item>
-             <widget class="QLabel" name="presetLabel">
-              <property name="text">
-               <string>Preset</string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="ctkSliderWidget" name="presetSliderWidget"/>
-            </item>
-           </layout>
-          </widget>
-         </widget>
-        </item>
-        <item>
-         <widget class="QGroupBox" name="batchModeGroupBox">
-          <property name="title">
-           <string/>
-          </property>
-          <layout class="QGridLayout" name="gridLayout_5">
-           <item row="1" column="1">
-            <widget class="QLabel" name="ctrlNumberLabel">
+          <layout class="QVBoxLayout" name="verticalLayout_4">
+           <item>
+            <widget class="QRadioButton" name="ellipseRadioButton">
              <property name="text">
-              <string>Ctrl. Number</string>
+              <string>Ellipse</string>
              </property>
             </widget>
            </item>
-           <item row="2" column="2">
-            <widget class="ctkDoubleSpinBox" name="fourierNumberDoubleSpinBox"/>
-           </item>
-           <item row="2" column="1">
-            <widget class="QLabel" name="fourierNumberLabel">
+           <item>
+            <widget class="QRadioButton" name="polygonRadioButton">
              <property name="text">
-              <string>Fourier Number</string>
+              <string>Polygon</string>
              </property>
             </widget>
            </item>
-           <item row="1" column="2">
-            <widget class="ctkDoubleSpinBox" name="crtlNumberDoubleSpinBox"/>
-           </item>
-           <item row="0" column="2">
-            <widget class="ctkFittedTextBrowser" name="listFittedTextBrowser"/>
-           </item>
-           <item row="2" column="0">
-            <widget class="QCheckBox" name="smoothCheckBox">
+           <item>
+            <widget class="QRadioButton" name="circleRadioButton">
              <property name="text">
-              <string>Smooth</string>
+              <string>Circle</string>
              </property>
             </widget>
            </item>
-           <item row="0" column="0">
-            <widget class="QCheckBox" name="batchModeCheckBox">
+           <item>
+            <widget class="QRadioButton" name="splinePolyRadioButton">
              <property name="text">
-              <string>BatchMode</string>
+              <string>SpinePoly</string>
              </property>
             </widget>
            </item>
-           <item row="1" column="0">
-            <widget class="QCheckBox" name="convertSplineCheckBox">
+           <item>
+            <widget class="ctkPushButton" name="placeContourPushButton">
              <property name="text">
-              <string>Convert to Spline</string>
+              <string>Place Contour</string>
              </property>
-            </widget>
-           </item>
-           <item row="0" column="1">
-            <widget class="QLabel" name="listLabel">
-             <property name="text">
-              <string>List</string>
+             <property name="checkable">
+              <bool>true</bool>
              </property>
             </widget>
            </item>
           </layout>
          </widget>
         </item>
+       </layout>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="horizontalLayout_2">
         <item>
          <widget class="ctkPushButton" name="smoothPushButton">
           <property name="text">
@@ -497,12 +289,294 @@
          </widget>
         </item>
        </layout>
-      </widget>
-     </item>
-     <item>
-      <widget class="qMRMLSegmentationRepresentationsListView" name="contoursSegmentationRepresentationsListView"/>
-     </item>
-    </layout>
+      </item>
+      <item>
+       <widget class="QGroupBox" name="batchModeGroupBox">
+        <property name="title">
+         <string/>
+        </property>
+        <layout class="QGridLayout" name="gridLayout_5">
+         <item row="1" column="1">
+          <widget class="QLabel" name="ctrlNumberLabel">
+           <property name="text">
+            <string>Ctrl. Number</string>
+           </property>
+          </widget>
+         </item>
+         <item row="2" column="2">
+          <widget class="ctkDoubleSpinBox" name="fourierNumberDoubleSpinBox"/>
+         </item>
+         <item row="2" column="1">
+          <widget class="QLabel" name="fourierNumberLabel">
+           <property name="text">
+            <string>Fourier Number</string>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="2">
+          <widget class="ctkDoubleSpinBox" name="crtlNumberDoubleSpinBox"/>
+         </item>
+         <item row="0" column="2">
+          <widget class="ctkFittedTextBrowser" name="listFittedTextBrowser"/>
+         </item>
+         <item row="2" column="0">
+          <widget class="QCheckBox" name="smoothCheckBox">
+           <property name="text">
+            <string>Smooth</string>
+           </property>
+          </widget>
+         </item>
+         <item row="0" column="0">
+          <widget class="QCheckBox" name="batchModeCheckBox">
+           <property name="text">
+            <string>BatchMode</string>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="0">
+          <widget class="QCheckBox" name="convertSplineCheckBox">
+           <property name="text">
+            <string>Convert to Spline</string>
+           </property>
+          </widget>
+         </item>
+         <item row="0" column="1">
+          <widget class="QLabel" name="listLabel">
+           <property name="text">
+            <string>List</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item>
+       <widget class="QTabWidget" name="tabWidget">
+        <property name="currentIndex">
+         <number>0</number>
+        </property>
+        <widget class="QWidget" name="levelSetTab">
+         <attribute name="title">
+          <string>LevelSet </string>
+         </attribute>
+         <layout class="QFormLayout" name="formLayout_5">
+          <item row="0" column="1">
+           <widget class="QGroupBox" name="stageOneGroupBox">
+            <property name="title">
+             <string>Stage 1</string>
+            </property>
+            <layout class="QFormLayout" name="formLayout_6">
+             <item row="0" column="1">
+              <widget class="QGroupBox" name="stOneBasicGroupBox">
+               <property name="title">
+                <string/>
+               </property>
+               <layout class="QGridLayout" name="gridLayout">
+                <item row="0" column="1">
+                 <widget class="ctkDoubleSpinBox" name="seedRadiusDoubleSpinBox"/>
+                </item>
+                <item row="0" column="0">
+                 <widget class="QLabel" name="seedRadiusLabel">
+                  <property name="text">
+                   <string>Seed radius:</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="0" column="2">
+                 <widget class="QLabel" name="kthrLabel">
+                  <property name="text">
+                   <string>Kthr:</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="0" column="3">
+                 <widget class="ctkDoubleSpinBox" name="kthrDoubleSpinBox"/>
+                </item>
+                <item row="1" column="1">
+                 <widget class="ctkDoubleSpinBox" name="stOneBlurFeatDoubleSpinBox"/>
+                </item>
+                <item row="1" column="3">
+                 <widget class="ctkDoubleSpinBox" name="stOneBlurAdvDoubleSpinBox"/>
+                </item>
+                <item row="1" column="2">
+                 <widget class="QLabel" name="stOneBlurAdvLabel">
+                  <property name="text">
+                   <string>Blur Adv.:</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="1" column="0">
+                 <widget class="QLabel" name="stOneBlurFeatLabel">
+                  <property name="text">
+                   <string>Blur Feat.:</string>
+                  </property>
+                 </widget>
+                </item>
+               </layout>
+              </widget>
+             </item>
+             <item row="1" column="1">
+              <widget class="QGroupBox" name="stOneAdvancedParameters">
+               <property name="title">
+                <string>Advanced Parameters</string>
+               </property>
+               <layout class="QGridLayout" name="gridLayout_2">
+                <item row="0" column="0">
+                 <widget class="QLabel" name="label_4">
+                  <property name="text">
+                   <string>Exp. Rise:</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="0" column="1">
+                 <widget class="ctkDoubleSpinBox" name="DoubleSpinBox_8"/>
+                </item>
+                <item row="0" column="2">
+                 <widget class="QLabel" name="label_10">
+                  <property name="text">
+                   <string>Exp. Fall:</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="0" column="3">
+                 <widget class="ctkDoubleSpinBox" name="DoubleSpinBox_7"/>
+                </item>
+                <item row="1" column="0">
+                 <widget class="QLabel" name="label_9">
+                  <property name="text">
+                   <string>Max. Iters:</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="1" column="1">
+                 <widget class="ctkDoubleSpinBox" name="DoubleSpinBox_6"/>
+                </item>
+                <item row="1" column="2">
+                 <widget class="QLabel" name="label_8">
+                  <property name="text">
+                   <string>Max. Error:</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="1" column="3">
+                 <widget class="ctkDoubleSpinBox" name="DoubleSpinBox_5"/>
+                </item>
+               </layout>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item row="1" column="1">
+           <widget class="QGroupBox" name="stageTwoGroupBox">
+            <property name="title">
+             <string>Stage 2</string>
+            </property>
+            <layout class="QVBoxLayout" name="verticalLayout_2">
+             <item>
+              <widget class="QGroupBox" name="st2BasicParameters">
+               <property name="title">
+                <string/>
+               </property>
+               <layout class="QGridLayout" name="gridLayout_3">
+                <item row="0" column="0">
+                 <widget class="QLabel" name="kUppLabel">
+                  <property name="text">
+                   <string>Kupp:</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="0" column="1">
+                 <widget class="ctkDoubleSpinBox" name="kUppDoubleSpinBox"/>
+                </item>
+                <item row="0" column="2">
+                 <widget class="QLabel" name="kLowLabel">
+                  <property name="text">
+                   <string>Klow:</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="0" column="3">
+                 <widget class="ctkDoubleSpinBox" name="kLowDoubleSpinBox"/>
+                </item>
+                <item row="1" column="0">
+                 <widget class="QLabel" name="stTwoBlurGeatLabel">
+                  <property name="text">
+                   <string>Blur Feat.:</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="1" column="1">
+                 <widget class="ctkDoubleSpinBox" name="stTwoBlurFeatDoubleSpinBox"/>
+                </item>
+                <item row="1" column="2">
+                 <widget class="QLabel" name="stTwoblurAdvLabel">
+                  <property name="text">
+                   <string>Blur Adv.:</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="1" column="3">
+                 <widget class="ctkDoubleSpinBox" name="stTwoBlurAdvDoubleSpinBox"/>
+                </item>
+               </layout>
+              </widget>
+             </item>
+             <item>
+              <widget class="QGroupBox" name="st2AdvancedParameters">
+               <property name="title">
+                <string>Advanced Parameters</string>
+               </property>
+               <layout class="QGridLayout" name="gridLayout_4">
+                <item row="0" column="0">
+                 <widget class="QLabel" name="maxItersLabel">
+                  <property name="text">
+                   <string>Max. Iters:</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="0" column="1">
+                 <widget class="ctkDoubleSpinBox" name="maxItersDoubleSpinBox"/>
+                </item>
+                <item row="0" column="2">
+                 <widget class="QLabel" name="maxErrorLabel">
+                  <property name="text">
+                   <string>Max. Error:</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="0" column="3">
+                 <widget class="ctkDoubleSpinBox" name="maxErrorDoubleSpinBox"/>
+                </item>
+               </layout>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+        <widget class="QWidget" name="thresholdTab">
+         <attribute name="title">
+          <string>Threshold</string>
+         </attribute>
+         <layout class="QHBoxLayout" name="horizontalLayout_3">
+          <item>
+           <widget class="QLabel" name="presetLabel">
+            <property name="text">
+             <string>Preset</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="ctkSliderWidget" name="presetSliderWidget"/>
+          </item>
+         </layout>
+        </widget>
+       </widget>
+      </item>
+     </layout>
+    </widget>
    </item>
    <item>
     <spacer name="verticalSpacer">
@@ -521,11 +595,6 @@
  </widget>
  <customwidgets>
   <customwidget>
-   <class>qMRMLNodeComboBox</class>
-   <extends>QWidget</extends>
-   <header>qMRMLNodeComboBox.h</header>
-  </customwidget>
-  <customwidget>
    <class>qMRMLSliderWidget</class>
    <extends>ctkSliderWidget</extends>
    <header>qMRMLSliderWidget.h</header>
@@ -537,9 +606,9 @@
    <container>1</container>
   </customwidget>
   <customwidget>
-   <class>qMRMLSegmentationRepresentationsListView</class>
-   <extends>QWidget</extends>
-   <header>qMRMLSegmentationRepresentationsListView.h</header>
+   <class>qMRMLSubjectHierarchyTreeView</class>
+   <extends>QTreeView</extends>
+   <header>qMRMLSubjectHierarchyTreeView.h</header>
   </customwidget>
   <customwidget>
    <class>ctkCollapsibleButton</class>
@@ -569,5 +638,22 @@
   </customwidget>
  </customwidgets>
  <resources/>
- <connections/>
+ <connections>
+  <connection>
+   <sender>SVSegmentation</sender>
+   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
+   <receiver>contourGroupSHTreeView</receiver>
+   <slot>setMRMLScene(vtkMRMLScene*)</slot>
+   <hints>
+    <hint type="sourcelabel">
+     <x>207</x>
+     <y>615</y>
+    </hint>
+    <hint type="destinationlabel">
+     <x>146</x>
+     <y>378</y>
+    </hint>
+   </hints>
+  </connection>
+ </connections>
 </ui>
