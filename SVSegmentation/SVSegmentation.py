@@ -210,6 +210,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.inputVolumeSelector.currentIndexChanged.connect(self._onInputVolumeSelectorChanged)
         self.ui.resliceDoubleSlider.valueChanged.connect(self.onResliceSliderValueChanged)
         self.ui.sliceSizeDoubleSpinBox.valueChanged.connect(self.onResliceSizeChanged)
+        self.ui.visibilityPathCheckBox.toggled.connect(self.onVisibilityPathCheckBoxToggled)
 
         self.ui.splinePolyRadioButton.checked = True
         self.ui.placeContourPushButton.clicked.connect(self.onPlaceContourButtonClicked)
@@ -412,6 +413,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 )
         self._currentPathNode = pathNode
         self.ui.pathNameLabel.text = pathNode.GetName() if pathNode else ""
+        self._syncVisibilityPathCheckBox()
         if pathNode is not None:
             resliceSizeAttr = pathNode.GetAttribute("reslice_size")
             if resliceSizeAttr:
@@ -420,6 +422,21 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._checkCanReslice()
         self._checkCanPlaceContour()
         self._updateReslice()
+
+    def _syncVisibilityPathCheckBox(self) -> None:
+        """Reflects the current path node's display visibility in visibilityPathCheckBox,
+        without re-triggering onVisibilityPathCheckBoxToggled."""
+        checkBox = self.ui.visibilityPathCheckBox
+        displayNode = self._currentPathNode.GetDisplayNode() if self._currentPathNode else None
+        wasBlocked = checkBox.blockSignals(True)
+        checkBox.enabled = displayNode is not None
+        checkBox.checked = displayNode.GetVisibility() if displayNode is not None else False
+        checkBox.blockSignals(wasBlocked)
+
+    def onVisibilityPathCheckBoxToggled(self, checked: bool) -> None:
+        displayNode = self._currentPathNode.GetDisplayNode() if self._currentPathNode else None
+        if displayNode is not None:
+            displayNode.SetVisibility(checked)
 
     def onNewGroupButtonClicked(self) -> None:
         dlg = CreateContourGroupDialog()
