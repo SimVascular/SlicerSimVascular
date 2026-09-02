@@ -1,4 +1,5 @@
 import logging
+import math
 import xml.etree.ElementTree as ET
 import numpy as np
 from enum import IntEnum
@@ -96,7 +97,7 @@ def read_legacy_pth_file(file_path: Path) -> slicer.vtkMRMLMarkupsCurveNode | No
     nc = curve_node.GetNumberOfControlPoints()
     if method == PathMethod.TOTAL_NUMBER:
         n_segs = max(1, nc - 1)
-        pts_per_seg = max(1, (calculation_number - 1) // n_segs)
+        pts_per_seg = max(1, math.ceil((calculation_number - 1) / n_segs))
     elif method == PathMethod.SUBDIVISION:
         pts_per_seg = calculation_number
     else:  # PathMethod.SPACING
@@ -111,17 +112,6 @@ def read_legacy_pth_file(file_path: Path) -> slicer.vtkMRMLMarkupsCurveNode | No
 
     curve_node.SetNumberOfPointsPerInterpolatingSegment(pts_per_seg)
     return curve_node
-
-def _ras_to_lps_matrix() -> vtk.vtkMatrix4x4:
-    """SimVascular .pth files store points/vectors in LPS; Slicer curve nodes use RAS.
-    This is a pure axis flip with no translation, so the same matrix can transform
-    both positions and direction vectors (tangent/rotation)."""
-    matrix = vtk.vtkMatrix4x4()
-    matrix.Identity()
-    matrix.SetElement(0, 0, -1)
-    matrix.SetElement(1, 1, -1)
-    return matrix
-
 
 def write_legacy_pth_file(curve_node: slicer.vtkMRMLMarkupsCurveNode, file_path: str | Path) -> None:
     """Serializes a vtkMRMLMarkupsCurveNode into a legacy SimVascular .pth file.
@@ -165,7 +155,7 @@ def write_legacy_pth_file(curve_node: slicer.vtkMRMLMarkupsCurveNode, file_path:
         "spacing": path_attrs["spacing"],
     })
 
-    ras_to_lps = _ras_to_lps_matrix()
+    ras_to_lps = ras_to_lps_matrix()
 
     # Write the sparse, user-editable control points (see read_legacy_pth_file docstring).
     control_points_element = ET.SubElement(path_element_tag, "control_points")

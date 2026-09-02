@@ -1,18 +1,39 @@
 import logging
+import math
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import numpy as np
 import vtk
 import slicer
 
-# Attributes of <lofting_parameters> carried forward as SVSegmentation.Lofting.<name> node
-# attributes on the group segmentation node -- TODO: These can be used later for generating the lofting preview
-_LOFTING_PARAMETER_ATTRS = (
-    "method", "sampling", "sample_per_seg", "use_linear_sample", "linear_multiplier",
-    "use_fft", "num_modes", "u_degree", "v_degree", "u_knot_type", "v_knot_type",
-    "u_parametric_type", "v_parametric_type",
-)
+from SVHomeLib.utils import ras_to_lps_matrix, get_curve_point
 
+# Fallback <lofting_parameters> values for a contour group that was never loaded from a legacy
+# .ctgr file TODO: Move this to contour group creation? Revisit when implementing lofting
+# Its keys also double as the set of attributes carried forward as SVSegmentation.Lofting.<name>
+# node attributes on the group segmentation node -- TODO: These can be used later for generating
+# the lofting preview
+_LOFTING_PARAMETER_DEFAULTS = {
+    "method": "nurbs", "sampling": "60", "sample_per_seg": "12", "use_linear_sample": "1",
+    "linear_multiplier": "10", "use_fft": "0", "num_modes": "20", "u_degree": "2", "v_degree": "2",
+    "u_knot_type": "average", "v_knot_type": "average", "u_parametric_type": "chord",
+    "v_parametric_type": "chord",
+}
+
+# Per contour-type <contour> attribute defaults
+_CONTOUR_ATTR_DEFAULTS = {
+    "Circle": {"min_control_number": "2", "max_control_number": "2"},
+    "Ellipse": {"min_control_number": "4", "max_control_number": "4"},
+    "Polygon": {"min_control_number": "4", "max_control_number": "200"},
+    "SplinePolygon": {"min_control_number": "4", "max_control_number": "200"},
+}
+
+_CONTOUR_ATTR_TRAILING_DEFAULTS = {
+    "Ellipse": {"as_circle": "false"},
+}
+
+_BOUNDARY_SAMPLE_COUNT = 36  # Circle/Ellipse <contour_points> density
 
 def read_legacy_ctgr_file(file_path: Path) -> slicer.vtkMRMLSegmentationNode | None:
     """Parses a SimVascular .ctgr file into a vtkMRMLSegmentationNode contour group, linked via
@@ -65,7 +86,7 @@ def read_legacy_ctgr_file(file_path: Path) -> slicer.vtkMRMLSegmentationNode | N
 
     lofting_element = group_element.find(".//lofting_parameters")
     if lofting_element is not None:
-        for attr_name in _LOFTING_PARAMETER_ATTRS:
+        for attr_name in _LOFTING_PARAMETER_DEFAULTS:
             attr_value = lofting_element.get(attr_name)
             if attr_value is not None:
                 segNode.SetAttribute(f"SVSegmentation.Lofting.{attr_name}", attr_value)
@@ -185,3 +206,181 @@ def _readTangent(path_point_element) -> list[float]:
     y = float(tangent_element.get("y"))
     z = float(tangent_element.get("z"))
     return [-x, -y, z]
+
+
+def write_legacy_ctgr_file(segNode: "slicer.vtkMRMLSegmentationNode", file_path: str | Path) -> None:
+    """Serializes a vtkMRMLSegmentationNode contour group into a legacy SimVascular .ctgr file.
+    Inverse of read_legacy_ctgr_file.
+
+    A contour group's contour markups nodes are reachable via the SVSegmentation.ContourGroupID 
+    back-attribute each contour node carries -- so
+    this does its own scene scan for them (see _findGroupContourNodes), ordered by
+    SVSegmentation.PathPointIndex for a deterministic <contour id="N"> sequence.
+    """
+    file_path = Path(file_path)
+    pathNodeID = segNode.GetAttribute("SVSegmentation.PathNodeID")
+    pathNode = slicer.mrmlScene.GetNodeByID(pathNodeID) if pathNodeID else None
+    if pathNode is None:
+        raise RuntimeError(
+            f"Contour group '{segNode.GetName()}' has no associated path -- "
+            "every contour group must be linked to a path."
+        )
+
+    group_attrs = {
+        "path_name": pathNode.GetName(),
+        "path_id": pathNode.GetAttribute("id") or "0",
+        "reslice_size": pathNode.GetAttribute("reslice_size") or "",
+        "point_2D_display_size": "",
+        "point_size": "",
+        "version": segNode.GetAttribute("version") or "1.0",
+    }
+    group_element = ET.Element("contourgroup", group_attrs)
+    timestep_element = ET.SubElement(group_element, "timestep", {"id": "0"})
+
+    lofting_attrs = {
+        name: segNode.GetAttribute(f"SVSegmentation.Lofting.{name}") or _LOFTING_PARAMETER_DEFAULTS[name]
+        for name in _LOFTING_PARAMETER_DEFAULTS
+    }
+    ET.SubElement(timestep_element, "lofting_parameters", lofting_attrs)
+
+    ras_to_lps = ras_to_lps_matrix()
+    for contourID, contourNode in enumerate(_findGroupContourNodes(segNode)):
+        _writeContour(timestep_element, contourID, contourNode, pathNode, ras_to_lps)
+
+    ET.indent(group_element, space="    ")
+    xml_body = ET.tostring(group_element, encoding="unicode")
+    file_path.write_text(
+        f'<?xml version="1.0" encoding="UTF-8" ?>\n<format version="1.0" />\n{xml_body}\n', encoding="utf-8"
+    )
+
+
+def _findGroupContourNodes(segNode: "slicer.vtkMRMLSegmentationNode") -> list:
+    """Scene-scans for segNode's contour markups nodes (matched via the SVSegmentation.ContourGroupID
+    back-attribute each contour node carries)."""
+    groupID = segNode.GetID()
+    contourNodes = [
+        node for node in slicer.util.getNodesByClass("vtkMRMLMarkupsNode")
+        if node.GetAttribute("SVContour") == "1" and node.GetAttribute("SVSegmentation.ContourGroupID") == groupID
+    ]
+    # Sort by path point index
+    contourNodes.sort(key=lambda node: int(node.GetAttribute("SVSegmentation.PathPointIndex")))
+    return contourNodes
+
+
+def _writeContour(timestep_element, contourID: int, contourNode, pathNode, ras_to_lps) -> None:
+    """Builds one <contour> element for contourNode and appends it under timestep_element."""
+    contourType = contourNode.GetAttribute("SVSegmentation.ContourType")
+    pathPointIndex = int(contourNode.GetAttribute("SVSegmentation.PathPointIndex"))
+
+    if contourType == "Circle":
+        controlPoints = [
+            list(contourNode.GetNthControlPointPositionWorld(0)),
+            list(contourNode.GetNthControlPointPositionWorld(1)),
+        ]
+        boundaryPoints = _sampleCircleBoundary(contourNode, _BOUNDARY_SAMPLE_COUNT)
+    elif contourType == "Ellipse":
+        center = [0]*3
+        contourNode.GetCenterWorld(center)
+        axis1 = [0]*3
+        contourNode.GetAxis1VectorWorld(axis1)
+        axis1 = np.array(center) + axis1
+        axis2 = [0]*3
+        contourNode.GetAxis2VectorWorld(axis2)
+        axis2 = np.array(center) + axis2
+        # Legacy index 1 is a "scaling" drag-handle slot the reader ignores unconditionally
+        # (see _loadContour) -- reuse center as a harmless placeholder.
+        controlPoints = [center, center, list(axis1), list(axis2)]
+        boundaryPoints = _sampleEllipseBoundary(contourNode, _BOUNDARY_SAMPLE_COUNT)
+    else:  # Polygon / SplinePolygon
+        realVertices = [
+            list(contourNode.GetNthControlPointPositionWorld(i))
+            for i in range(contourNode.GetNumberOfControlPoints())
+        ]
+        # Legacy indices 0/1 are a center + scaling drag-handle pair, not real vertices (see
+        # _loadContour) -- the reader skips them unconditionally, so the centroid is a reasonable
+        # placeholder for both slots.
+        centroid = list(np.mean(realVertices, axis=0))
+        controlPoints = [centroid, centroid, *realVertices]
+        boundaryPoints = _readCurveBoundaryPoints(contourNode)
+
+    contour_attrs = {
+        "id": str(contourID),
+        "type": contourType,
+        "method": "Manual",
+        "closed": "true",
+        **_CONTOUR_ATTR_DEFAULTS[contourType],
+        "subdivision_type": "2",
+        "subdivision_number": str(len(boundaryPoints)),
+        "subdivision_spacing": "0.004",
+        **_CONTOUR_ATTR_TRAILING_DEFAULTS.get(contourType, {}),
+    }
+    contour_element = ET.SubElement(timestep_element, "contour", contour_attrs)
+
+    frame = get_curve_point(pathNode, pathPointIndex)
+    path_point_element = ET.SubElement(contour_element, "path_point", {"id": str(pathPointIndex)})
+    _writePoint(path_point_element, "pos", frame.pos, ras_to_lps)
+    _writePoint(path_point_element, "tangent", frame.tangent, ras_to_lps)
+    _writePoint(path_point_element, "rotation", frame.rotation, ras_to_lps)
+
+    control_points_element = ET.SubElement(contour_element, "control_points")
+    _writePoints(control_points_element, controlPoints, ras_to_lps)
+
+    contour_points_element = ET.SubElement(contour_element, "contour_points")
+    _writePoints(contour_points_element, boundaryPoints, ras_to_lps)
+
+
+def _readCurveBoundaryPoints(contourNode) -> list[list[float]]:
+    """Dense boundary positions (world) for a Polygon/SplinePolygon contour's rendered curve."""
+    return [
+        get_curve_point(contourNode, i).pos
+        for i in range(contourNode.GetCurve().GetNumberOfPoints())
+    ]
+
+
+def _sampleCircleBoundary(circleNode, n: int) -> list[list[float]]:
+    """Parametrically samples n points around the circle's rendered boundary, phase-aligned to
+    the radius control point (matches real .ctgr files, where contour_points[0] is bit-identical
+    to the radius control point)."""
+    center = [0]*3
+    circleNode.GetCenterWorld(center)
+    u = np.array(circleNode.GetNthControlPointPositionWorld(1)) - center  # radius vector
+    normal = [0]*3
+    circleNode.GetNormalWorld(normal)
+    v = np.cross(normal, u)
+    v = v / np.linalg.norm(v) * np.linalg.norm(u)
+    return [
+        list(center + u * math.cos(2 * math.pi * i / n) + v * math.sin(2 * math.pi * i / n))
+        for i in range(n)
+    ]
+
+
+def _sampleEllipseBoundary(ellipseNode, n: int) -> list[list[float]]:
+    """Parametrically samples n points around the ellipse's rendered boundary -- mirrors
+    vtkSlicerEllipseRepresentation2D::BuildEllipseGeometry's P(t) = center + v1*cos(t) + v2*sin(t)."""
+    center = [0]*3
+    ellipseNode.GetCenterWorld(center)
+    center = np.array(center)
+    v1 = [0]*3
+    ellipseNode.GetAxis1VectorWorld(v1)
+    v1 = np.array(v1)
+    v2 = [0]*3
+    ellipseNode.GetAxis2VectorWorld(v2)
+    v2 = np.array(v2)
+    return [
+        list(center + v1 * math.cos(2 * math.pi * i / n) + v2 * math.sin(2 * math.pi * i / n))
+        for i in range(n)
+    ]
+
+
+def _writePoint(parent_element, tag: str, point_ras, ras_to_lps: vtk.vtkMatrix4x4) -> None:
+    """Writes a single <tag x y z /> from an RAS point/vector, converting to LPS."""
+    x, y, z, _ = ras_to_lps.MultiplyPoint((*point_ras, 1.0))
+    ET.SubElement(parent_element, tag, {"x": str(x), "y": str(y), "z": str(z)})
+
+
+def _writePoints(parent_element, points_ras: list, ras_to_lps: vtk.vtkMatrix4x4) -> None:
+    """Inverse of _readPoints: writes <point id x y z /> entries from a list of RAS points,
+    converting each to LPS."""
+    for i, point in enumerate(points_ras):
+        x, y, z, _ = ras_to_lps.MultiplyPoint((*point, 1.0))
+        ET.SubElement(parent_element, "point", {"id": str(i), "x": str(x), "y": str(y), "z": str(z)})

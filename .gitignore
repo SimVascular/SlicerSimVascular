@@ -1,6 +1,10 @@
 build/
 */__pycache__
 */*/__pycache__
+<<<<<<< HEAD
 CLAUDE.md
 __pycache__/
 *.pyc
+=======
+CLAUDE.md
+>>>>>>> a103b01 (Add support for writing legacy contour groups)

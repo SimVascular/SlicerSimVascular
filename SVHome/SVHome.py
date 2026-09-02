@@ -16,7 +16,7 @@ from slicer.parameterNodeWrapper import (
 
 from slicer import vtkMRMLScalarVolumeNode
 from SVHomeLib.path_io import read_legacy_pth_file, write_legacy_pth_file
-from SVHomeLib.contour_io import read_legacy_ctgr_file
+from SVHomeLib.contour_io import read_legacy_ctgr_file, write_legacy_ctgr_file
 from SVHomeLib.utils import SV_PROJECT_FOLDERS
 
 
@@ -626,6 +626,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
     def save_legacy_project(self, project_dir: str) -> None:
         pdir = Path(project_dir)
         self._save_legacy_paths_folder(pdir / "Paths")
+        self._save_legacy_segmentations_folder(pdir / "Segmentations")
 
     def _save_legacy_paths_folder(self, folder_dir: Path) -> None:
         """Writes every SVPath-tagged markups curve node in the scene out as a
@@ -638,7 +639,6 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
             if node.GetAttribute("SVPath") == "1"
         ]
         if not path_nodes:
-            slicer.util.infoDisplay("No paths in the scene to save.")
             return
 
         folder_dir.mkdir(parents=True, exist_ok=True)
@@ -649,7 +649,34 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
             except Exception as e:
                 raise RuntimeError(f"Failed to save path '{node.GetName()}' to {file_path}: {e}")
 
-        slicer.util.infoDisplay(f"Saved {len(path_nodes)} path(s) to {folder_dir}")
+        message = f"Saved {len(path_nodes)} path(s) to {folder_dir}"
+        logging.info(message)
+        slicer.util.showStatusMessage(message, 3000)
+
+    def _save_legacy_segmentations_folder(self, folder_dir: Path) -> None:
+        """Writes every SVContourGroup-tagged segmentation node in the scene out as a
+        legacy .ctgr file (see write_legacy_ctgr_file)."""
+
+        # TODO: This assumes that a single project is loaded in the scene.
+        # Add support for possibly multiple projects in the scene by checking the parent subject hierarchy item of each segmentation node.
+        seg_nodes = [
+            node for node in slicer.util.getNodesByClass("vtkMRMLSegmentationNode")
+            if node.GetAttribute("SVContourGroup") == "1"
+        ]
+        if not seg_nodes:
+            return
+
+        folder_dir.mkdir(parents=True, exist_ok=True)
+        for node in seg_nodes:
+            file_path = folder_dir / f"{node.GetName()}.ctgr"
+            try:
+                write_legacy_ctgr_file(node, file_path)
+            except Exception as e:
+                raise RuntimeError(f"Failed to save contour group '{node.GetName()}' to {file_path}: {e}")
+
+        message = f"Saved {len(seg_nodes)} segmentation(s) to {folder_dir}"
+        logging.info(message)
+        slicer.util.showStatusMessage(message, 3000)
 
     def _load_mesh_folder(self, folder_dir: Path, shNode, meshesFolderItemID) -> None:
         """Groups mesh files by filename stem (e.g. XXX.vtp, XXX.vtu, XXX.msh
