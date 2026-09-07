@@ -471,10 +471,14 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def onSVHomeParameterNodeModified(self, caller=None, event=None) -> None:
         """Called when the active SimVascualar project is changed."""
         self._updatePathsSelectorRoot()
-        # Clear the current path selection -- it likely doesn't belong to the newly active
-        # project. This triggers onParameterNodeModified, which resets the path browser and labels.
-        if self._parameterNode:
-            self._parameterNode.currentPath = None
+        # Keep the current path only if it still belongs to the active project; otherwise clear it.
+        # Clearing triggers onParameterNodeModified, which resets the path browser and labels.
+        if self._parameterNode and self._parameterNode.currentPath is not None:
+            svHomeLogic = slicer.util.getModuleLogic("SVHome")
+            projectItemID = svHomeLogic.get_active_project_item_id()
+            projectPaths = svHomeLogic.list_project_paths(projectItemID) if projectItemID else []
+            if self._parameterNode.currentPath not in projectPaths:
+                self._parameterNode.currentPath = None
         if self.ui.reslicingCheckBox.checked:
             self._updateResliceGradientVolume()
 
@@ -494,8 +498,9 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         self.setParameterNode(self.logic.getParameterNode())
 
-        # Observe SVHome's parameter node to detect changes to the active project
+        # Observe SVHome's parameter node to detect changes to the active project.
         svHomeParameterNode = slicer.util.getModuleLogic("SVHome").getParameterNode()
+        self.removeObservers(self.onSVHomeParameterNodeModified)
         self.addObserver(svHomeParameterNode, vtk.vtkCommand.ModifiedEvent, self.onSVHomeParameterNodeModified)
         self.onSVHomeParameterNodeModified()
 

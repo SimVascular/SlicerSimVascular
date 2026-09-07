@@ -343,29 +343,37 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         self.setParameterNode(self.logic.getParameterNode())
 
-        # Observe SVHome's parameter node to detect changes to the active project
+        # Observe SVHome's parameter node to detect changes to the active project.
         svHomeParameterNode = slicer.util.getModuleLogic("SVHome").getParameterNode()
+        self.removeObservers(self.onSVHomeParameterNodeModified)
         self.addObserver(svHomeParameterNode, vtk.vtkCommand.ModifiedEvent, self.onSVHomeParameterNodeModified)
         self.onSVHomeParameterNodeModified()
 
     def onSVHomeParameterNodeModified(self, caller=None, event=None) -> None:
-        """Called when the active SimVascular project changes."""
-        self._populateInputVolumeSelector()
-        self._populateContourGroupComboBox()
+        """Called when the active SimVascular project changes. Rebuilds the project-scoped selectors,
+        keeping the current selections if they still belong to the active project."""
+        currentVolume = self._currentInputVolume()
+        currentGroup = self._currentContourGroup()
+        self._populateInputVolumeSelector(selectNodeID=currentVolume.GetID() if currentVolume else None)
+        self._populateContourGroupComboBox(selectNodeID=currentGroup.GetID() if currentGroup else None)
 
-    def _populateInputVolumeSelector(self) -> None:
+    def _populateInputVolumeSelector(self, selectNodeID: str | None = None) -> None:
         """Repopulates inputVolumeSelector with the active project's volumes, found by walking its
-        Images subject-hierarchy folder."""
+        Images subject-hierarchy folder. Selects the first volume unless selectNodeID names one of
+        the listed volumes."""
         svHomeLogic = slicer.util.getModuleLogic("SVHome")
         projectItemID = svHomeLogic.get_active_project_item_id()
         volumes = svHomeLogic.list_project_volumes(projectItemID) if projectItemID else []
         combo = self.ui.inputVolumeSelector
         wasBlocked = combo.blockSignals(True)
         combo.clear()
-        for volumeNode in volumes:
+        selectIndex = 0 if volumes else -1
+        for i, volumeNode in enumerate(volumes):
             combo.addItem(volumeNode.GetName(), volumeNode.GetID())
+            if volumeNode.GetID() == selectNodeID:
+                selectIndex = i
         combo.blockSignals(wasBlocked)
-        combo.setCurrentIndex(0 if volumes else -1)
+        combo.setCurrentIndex(selectIndex)
         self._onInputVolumeSelectorChanged(combo.currentIndex)
 
     def _onInputVolumeSelectorChanged(self, index: int) -> None:
