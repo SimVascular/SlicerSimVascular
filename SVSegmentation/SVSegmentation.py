@@ -542,6 +542,12 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         yellowSliceNode = slicer.mrmlScene.GetNodeByID("vtkMRMLSliceNodeYellow")
         path_logic.updateReslice(curveNode, resliceSize, redSliceNode, sliderValue)
         path_logic.updateReslice(curveNode, resliceSize, yellowSliceNode, sliderValue)
+        # Show this cross-section's gradient magnitude in Yellow's background, to help place contours -- only
+        # while the reslice layout is active, since leaving it restores Yellow's plain volume.
+        if self._previousLayout is not None:
+            gradientVolumeNode = path_logic.updateResliceGradientVolume(volumeNode, yellowSliceNode)
+            if gradientVolumeNode is not None:
+                slicer.util.getNode('vtkMRMLSliceCompositeNodeYellow').SetBackgroundVolumeID(gradientVolumeNode.GetID())
 
 
 #

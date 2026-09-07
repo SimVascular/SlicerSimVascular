@@ -4,8 +4,7 @@ import numpy as np
 import qt
 
 import vtk
-import SimpleITK as sitk
-import sitkUtils
+from vtk.util.numpy_support import vtk_to_numpy
 
 import slicer
 from slicer.i18n import tr as _
@@ -16,6 +15,7 @@ from slicer.parameterNodeWrapper import (
     parameterNodeWrapper,
 )
 from SVHomeLib.custom_layouts import RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML
+from SVHomeLib.utils import CurveFramePoint, get_curve_point
 
 
 #
@@ -23,13 +23,16 @@ from SVHomeLib.custom_layouts import RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML
 #
 
 @dataclass
-class PathPoint:
+class PathPoint(CurveFramePoint):
     """A point along the dense, interpolated path curve, with the local
     tangent/rotation frame needed to serialize the legacy .pth 'path_points' format."""
-    pos: np.ndarray
-    tangent: np.ndarray
-    rotation: np.ndarray
     id: int
+
+
+# Marks the single hidden helper volume holding the gradient-magnitude image of the current reslice plane.
+_RESLICE_GRADIENT_ATTRIBUTE = "SVPathPlanning.ResliceGradientVolume"
+# Background value for reslice samples outside the volume, far below any real intensity.
+_OUTSIDE_VOLUME = -1.0e30
 
 
 # Undo/redo control point history
@@ -566,7 +569,6 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self._setResliceWheelNavigation(True)
             self._updateResliceSliderRange()
             self._updateReslice()
-            self._updateResliceGradientVolume()
         else:
             if self._previousLayout is not None:
                 layoutManager.setLayout(self._previousLayout)
@@ -634,11 +636,11 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         return min(volumeNode.GetSpacing()) if volumeNode is not None else 0.1
 
     def _updateResliceGradientVolume(self) -> None:
-        """Shows the gradient-magnitude image of the active project's volume on Yellow,
-        matching SVSegmentation's reslice display."""
-        volumeNode = self._activeProjectVolume()
-        if volumeNode is not None:
-            gradientVolumeNode = self.logic.computeGradientVolume(volumeNode)
+        """Shows the gradient magnitude of the active project's volume over Yellow's current reslice plane
+        (see SVPathPlanningLogic.updateResliceGradientVolume), matching SVSegmentation's reslice display."""
+        yellowSliceNode = slicer.mrmlScene.GetNodeByID("vtkMRMLSliceNodeYellow")
+        gradientVolumeNode = self.logic.updateResliceGradientVolume(self._activeProjectVolume(), yellowSliceNode)
+        if gradientVolumeNode is not None:
             slicer.util.getNode('vtkMRMLSliceCompositeNodeYellow').SetBackgroundVolumeID(gradientVolumeNode.GetID())
 
     def onReslicePointChanged(self, value: float) -> None:
@@ -701,6 +703,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self._lastReslicePos = self.logic.get_reslice_path_point(curveNode, int(round(sliderValue)), stepSpacing).pos
         self.logic.updateReslice(curveNode, resliceSize, redSliceNode, sliderValue, stepSpacing)
         self.logic.updateReslice(curveNode, resliceSize, yellowSliceNode, sliderValue, stepSpacing)
+        self._updateResliceGradientVolume()
 
     def onNewPathButtonClicked(self) -> None:
         dlg = ChangeTypeDialog()
@@ -1329,15 +1332,10 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
         curveNode: slicer.vtkMRMLMarkupsCurveNode,
         index: int,
     ) -> PathPoint:
-        """Get the position, tangent, and rotation of the dense curve point at `index`.
-        Tangent/rotation come from vtkMRMLMarkupsCurveNode::GetCurvePointToWorldTransformAtPointIndex.
-        """
-        matrix = vtk.vtkMatrix4x4()
-        curveNode.GetCurvePointToWorldTransformAtPointIndex(index, matrix)
-        pos = np.array([matrix.GetElement(r, 3) for r in range(3)])
-        rotation = np.array([matrix.GetElement(r, 0) for r in range(3)])
-        tangent = np.array([matrix.GetElement(r, 2) for r in range(3)])
-        return PathPoint(pos=pos, tangent=tangent, rotation=rotation, id=index)
+        """Get the position, tangent, and rotation of the dense curve point at `index`
+        (see SVHomeLib.utils.get_curve_point)."""
+        frame = get_curve_point(curveNode, index)
+        return PathPoint(pos=frame.pos, tangent=frame.tangent, rotation=frame.rotation, binormal=frame.binormal, id=index)
 
     def get_path_points(self, curveNode: slicer.vtkMRMLMarkupsCurveNode) -> list[PathPoint]:
         numPoints = curveNode.GetCurve().GetNumberOfPoints()
@@ -1347,7 +1345,7 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
         """Get the position/tangent/rotation for the dense curve point at 'pointIndex'. If
         `pointIndex` falls before the first or after the last existing dense point, extrapolates
         a straight-line continuation spaced 'stepSpacing' apart, reusing the nearest endpoint's
-        own tangent/rotation unchanged. """
+        own tangent and in-plane axes unchanged. """
         numPoints = curveNode.GetCurve().GetNumberOfPoints()
         if 0 <= pointIndex < numPoints:
             return self.get_path_point(curveNode, pointIndex)
@@ -1361,6 +1359,7 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
             pos=endPoint.pos + steps * stepSpacing * endPoint.tangent,
             tangent=endPoint.tangent,
             rotation=endPoint.rotation,
+            binormal=endPoint.binormal,
             id=pointIndex,
         )
 
@@ -1392,10 +1391,11 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
             else self.get_reslice_path_point(curveNode, pointIndex, stepSpacing)
         )
         with slicer.util.RenderBlocker():
-            # N must be the slice's normal (perpendicular to the vessel), which is the
-            # tangent direction; T is an in-plane axis, which is the curve's own normal.
+            # N is the cross-section's viewer-facing normal (the tangent, or its negation to keep Slicer's
+            # standard viewing side) and T its screen-right axis. Orientation 0 builds SliceToRAS as
+            # [T, N x T, N], so screen-up comes out as the frame's binormal.
             sliceNode.SetSliceToRASByNTP(
-                *pathPoint.tangent,
+                *pathPoint.normal,
                 *pathPoint.rotation,
                 *pathPoint.pos,
                 0,
@@ -1419,33 +1419,94 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
         )
         self.updateSliceToPathPoint(sliceNode, curveNode, pointIndex, resliceSize, stepSpacing)
 
-    def computeGradientVolume(self, volumeNode) -> "slicer.vtkMRMLScalarVolumeNode":
-        """Return the cached gradient-magnitude volume derived from volumeNode, computing it the
-        first time it's needed."""
-        existing = self._findGradientVolumeNode(volumeNode)
-        if existing is not None:
-            return existing
+    def updateResliceGradientVolume(self, volumeNode, sliceNode) -> "slicer.vtkMRMLScalarVolumeNode | None":
+        """Gradient magnitude of volumeNode over sliceNode's current plane and field of view, computed the way
+        SimVascular's reslice view displays it: an unsmoothed
+        central-difference vtkImageGradientMagnitude of the 2D resliced image, with pixels on or next to the
+        volume's edge zeroed and the window/level fit to this slice alone. Written into a single hidden helper
+        volume that is created on first use and reused for every later slice."""
+        imageData = volumeNode.GetImageData() if volumeNode else None
+        if imageData is None or sliceNode is None:
+            return None
+        spacing = min(volumeNode.GetSpacing())
+        fov = sliceNode.GetFieldOfView()
+        dims = (max(2, int(round(fov[0] / spacing))), max(2, int(round(fov[1] / spacing))))
 
-        sigma = 0.2  # matches SimVascular's LS_GradMag_DoubleSpinBox default
-        sitkImage = sitk.Cast(sitkUtils.PullVolumeFromSlicer(volumeNode), sitk.sitkFloat32)
-        gradientFilter = sitk.GradientMagnitudeRecursiveGaussianImageFilter()
-        gradientFilter.SetSigma(sigma)
-        gradientImage = gradientFilter.Execute(sitkImage)
-        rescaleFilter = sitk.RescaleIntensityImageFilter()
-        rescaleFilter.SetOutputMinimum(0.0)
-        rescaleFilter.SetOutputMaximum(1.0)
-        gradientImage = rescaleFilter.Execute(gradientImage)
+        # The slice view's screen-right/screen-up/normal axes, centred on the middle of the view.
+        sliceToRAS = sliceNode.GetSliceToRAS()
+        axes = [np.array([sliceToRAS.GetElement(row, col) for row in range(3)]) for col in range(3)]
+        axes = [axis / np.linalg.norm(axis) for axis in axes]
+        viewDims = sliceNode.GetDimensions()
+        center = np.array(sliceNode.GetXYToRAS().MultiplyPoint((viewDims[0] / 2.0, viewDims[1] / 2.0, 0.0, 1.0))[:3])
+        origin = (-0.5 * (dims[0] - 1) * spacing, -0.5 * (dims[1] - 1) * spacing)
 
-        gradientVolumeNode = sitkUtils.PushVolumeToSlicer(gradientImage, name=f"{volumeNode.GetName()}_gradient")
-        gradientVolumeNode.SetHideFromEditors(True)
-        gradientVolumeNode.SetAttribute("SVPathPlanning.GradientVolume", "1")
-        gradientVolumeNode.SetAttribute("SVPathPlanning.SourceVolumeID", volumeNode.GetID())
+        # vtkImageReslice samples the volume's image data, whose coordinates are IJK in Slicer.
+        planeToRAS = vtk.vtkMatrix4x4()
+        for row in range(3):
+            for col in range(3):
+                planeToRAS.SetElement(row, col, axes[col][row])
+            planeToRAS.SetElement(row, 3, center[row])
+        rasToIJK = vtk.vtkMatrix4x4()
+        volumeNode.GetRASToIJKMatrix(rasToIJK)
+        planeToIJK = vtk.vtkMatrix4x4()
+        vtk.vtkMatrix4x4.Multiply4x4(rasToIJK, planeToRAS, planeToIJK)
+
+        reslice = vtk.vtkImageReslice()
+        reslice.SetInputData(imageData)
+        reslice.SetResliceAxes(planeToIJK)
+        reslice.SetOutputDimensionality(2)
+        reslice.SetOutputSpacing(spacing, spacing, spacing)
+        reslice.SetOutputOrigin(origin[0], origin[1], 0.0)
+        reslice.SetOutputExtent(0, dims[0] - 1, 0, dims[1] - 1, 0, 0)
+        reslice.SetInterpolationModeToLinear()
+        reslice.SetOutputScalarType(vtk.VTK_FLOAT)
+        reslice.SetBackgroundLevel(_OUTSIDE_VOLUME)
+
+        gradient = vtk.vtkImageGradientMagnitude()
+        gradient.SetDimensionality(2)
+        gradient.HandleBoundariesOn()
+        gradient.SetInputConnection(reslice.GetOutputPort())
+        gradient.Update()
+
+        shape = (dims[1], dims[0])
+        resliced = vtk_to_numpy(reslice.GetOutput().GetPointData().GetScalars()).reshape(shape)
+        magnitude = vtk_to_numpy(gradient.GetOutput().GetPointData().GetScalars()).reshape(shape).astype(np.float32)
+        # A difference against an out-of-volume sample isn't an image edge: zero every pixel outside the
+        # volume or 4-adjacent to it, as SimVascular does.
+        outside = resliced <= 0.5 * _OUTSIDE_VOLUME
+        nearOutside = outside.copy()
+        nearOutside[1:, :] |= outside[:-1, :]
+        nearOutside[:-1, :] |= outside[1:, :]
+        nearOutside[:, 1:] |= outside[:, :-1]
+        nearOutside[:, :-1] |= outside[:, 1:]
+        magnitude[nearOutside] = 0.0
+        # Window this slice on its own 1st-99th percentile range, like SimVascular's per-slice auto range.
+        low, high = (float(value) for value in np.percentile(magnitude, (1, 99)))
+        if high <= low:
+            high = low + 1.0
+
+        gradientVolumeNode = self._findResliceGradientVolumeNode()
+        if gradientVolumeNode is None:
+            gradientVolumeNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeNode", "ResliceGradient")
+            gradientVolumeNode.SetHideFromEditors(True)
+            gradientVolumeNode.SetAttribute(_RESLICE_GRADIENT_ATTRIBUTE, "1")
+            gradientVolumeNode.CreateDefaultDisplayNodes()
+            gradientVolumeNode.GetDisplayNode().AutoWindowLevelOff()
+        ijkToRAS = vtk.vtkMatrix4x4()
+        for row in range(3):
+            for col in range(3):
+                ijkToRAS.SetElement(row, col, axes[col][row] * spacing)
+            ijkToRAS.SetElement(row, 3, center[row] + origin[0] * axes[0][row] + origin[1] * axes[1][row])
+        wasModifying = gradientVolumeNode.StartModify()
+        slicer.util.updateVolumeFromArray(gradientVolumeNode, magnitude[np.newaxis])
+        gradientVolumeNode.SetIJKToRASMatrix(ijkToRAS)
+        gradientVolumeNode.GetDisplayNode().SetWindowLevelMinMax(low, high)
+        gradientVolumeNode.EndModify(wasModifying)
         return gradientVolumeNode
 
-    def _findGradientVolumeNode(self, volumeNode):
-        nodes = slicer.util.getNodesByClass("vtkMRMLScalarVolumeNode")
-        for node in nodes:
-            if node.GetAttribute("SVPathPlanning.SourceVolumeID") == volumeNode.GetID():
+    def _findResliceGradientVolumeNode(self):
+        for node in slicer.util.getNodesByClass("vtkMRMLScalarVolumeNode"):
+            if node.GetAttribute(_RESLICE_GRADIENT_ATTRIBUTE) == "1":
                 return node
         return None
 

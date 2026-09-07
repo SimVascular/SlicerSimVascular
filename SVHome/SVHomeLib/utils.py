@@ -1,4 +1,8 @@
-"""Shared constants for the SVHome module and its Subject Hierarchy plugin."""
+from dataclasses import dataclass
+
+import numpy as np
+import vtk
+import slicer
 
 # The 8 top-level category folders every SimVascular project contains.
 SV_PROJECT_FOLDERS = [
@@ -11,3 +15,96 @@ SV_PROJECT_FOLDERS = [
     "svFSI",  # renamed from MultiPhysics?
     "ROMSimulations",
 ]
+
+
+def ras_to_lps_matrix() -> vtk.vtkMatrix4x4:
+    """SimVascular legacy XML files (.pth, .ctgr) store points/vectors in LPS;
+    Slicer nodes use RAS."""
+    matrix = vtk.vtkMatrix4x4()
+    matrix.Identity()
+    matrix.SetElement(0, 0, -1)
+    matrix.SetElement(1, 1, -1)
+    return matrix
+
+
+@dataclass
+class CurveFramePoint:
+    """Position and reslice-plane frame at one point along a markups curve node's dense, interpolated
+    curve, in world coordinates. `rotation` and `binormal` are the cross-section's screen-right and
+    screen-up axes (the names match SimVascular's path-point fields)."""
+    pos: np.ndarray
+    tangent: np.ndarray
+    rotation: np.ndarray
+    binormal: np.ndarray
+
+    @property
+    def normal(self) -> np.ndarray:
+        """The cross-section's normal, pointing toward the viewer: the tangent, or its negation where
+        that keeps the view on its standard view's side (see get_frame)."""
+        return np.cross(self.rotation, self.binormal)
+
+
+# Screen-right and screen-up (RAS) of Slicer's standard views, with its default patient-right-on-screen-left
+# convention (vtkMRMLSliceNode::Get{Axial,Coronal,Sagittal}SliceToRASMatrix). Only used if the scene's
+# default slice node doesn't carry the orientation presets.
+_DEFAULT_STANDARD_VIEW_AXES = {
+    "Axial": ((-1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),     # L right, A up
+    "Coronal": ((-1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),   # L right, S up
+    "Sagittal": ((0.0, -1.0, 0.0), (0.0, 0.0, 1.0)),  # P right, S up
+}
+
+
+def _standard_view_axes() -> list[tuple[np.ndarray, np.ndarray]]:
+    """(screen-right, screen-up) of Slicer's Axial, Coronal and Sagittal views, read from the scene's slice
+    orientation presets so the application's patient-right-is-screen-left setting is honoured."""
+    defaultSliceNode = slicer.mrmlScene.GetDefaultNodeByClass("vtkMRMLSliceNode") if slicer.mrmlScene else None
+    axes = []
+    for name, (right, up) in _DEFAULT_STANDARD_VIEW_AXES.items():
+        preset = defaultSliceNode.GetSliceOrientationPreset(name) if defaultSliceNode else None
+        if preset is not None:
+            right = [preset.GetElement(row, 0) for row in range(3)]
+            up = [preset.GetElement(row, 1) for row in range(3)]
+        axes.append((np.array(right, dtype=float), np.array(up, dtype=float)))
+    return axes
+
+
+def get_path_view_axes(curveNode: "slicer.vtkMRMLMarkupsCurveNode") -> tuple[np.ndarray, np.ndarray]:
+    """The standard view (screen-right, screen-up) a path's cross-sections are oriented from: the one whose
+    viewing direction the path travels along the most, so e.g. a head-foot vessel reads like an axial slice.
+    Chosen once per path rather than per point, so the view doesn't jump as the path bends."""
+    points = slicer.util.arrayFromMarkupsCurvePoints(curveNode, world=True)
+    travel = np.abs(np.diff(points, axis=0)).sum(axis=0) if points is not None and len(points) > 1 else np.zeros(3)
+    return max(_standard_view_axes(), key=lambda axes: float(travel @ np.abs(np.cross(*axes))))
+
+
+def get_frame(tangent: np.ndarray, viewAxes: tuple[np.ndarray, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+    """Screen-right and screen-up axes of the cross-section perpendicular to `tangent`, following Slicer's
+    anatomical view conventions: the standard view `viewAxes` is turned by the smallest rotation that makes
+    its plane perpendicular to the tangent -- the rule Slicer's Reformat module applies when it sets a slice
+    normal. The viewer stays on the standard view's side of the plane (the normal is the tangent or its
+    negation, whichever is within 90 degrees of the view's), so a cross-section is never mirrored relative to
+    Slicer's standard views, and the rotation angle stays at most 90 degrees, so it is always well defined."""
+    right, up = viewAxes
+    viewNormal = np.cross(right, up)
+    normal = tangent / np.linalg.norm(tangent)
+    if np.dot(normal, viewNormal) < 0:
+        normal = -normal
+    # Rodrigues' rotation taking viewNormal onto normal: R = I + [v]x + [v]x^2 / (1 + c), with c >= 0 here.
+    v = np.cross(viewNormal, normal)
+    c = float(np.dot(viewNormal, normal))
+    vx = np.array([[0.0, -v[2], v[1]], [v[2], 0.0, -v[0]], [-v[1], v[0], 0.0]])
+    rotation = np.eye(3) + vx + vx @ vx / (1.0 + c)
+    return rotation @ right, rotation @ up
+
+
+def get_curve_point(curveNode: "slicer.vtkMRMLMarkupsCurveNode", index: int) -> CurveFramePoint:
+    """Position, tangent, and cross-section frame of the dense curve point at `index`. Position and tangent
+    come from vtkMRMLMarkupsCurveNode.GetCurvePointToWorldTransformAtPointIndex; the in-plane axes follow
+    Slicer's anatomical view conventions (get_frame) rather than that matrix's arbitrarily seeded
+    parallel-transport normal."""
+    matrix = vtk.vtkMatrix4x4()
+    curveNode.GetCurvePointToWorldTransformAtPointIndex(index, matrix)
+    pos = np.array([matrix.GetElement(r, 3) for r in range(3)])
+    tangent = np.array([matrix.GetElement(r, 2) for r in range(3)])
+    rotation, binormal = get_frame(tangent, get_path_view_axes(curveNode))
+    return CurveFramePoint(pos=pos, tangent=tangent, rotation=rotation, binormal=binormal)

@@ -7,6 +7,8 @@ from pathlib import Path
 import vtk
 import slicer
 
+from SVHomeLib.utils import get_curve_point, ras_to_lps_matrix
+
 
 class PathMethod(IntEnum):
     """Corresponds to the 'method' attribute in SimVascular's .pth file format."""
@@ -179,15 +181,14 @@ def write_legacy_pth_file(curve_node: slicer.vtkMRMLMarkupsCurveNode, file_path:
     # Write the dense, resampled path points with their tangent/rotation frame.
     path_points_element = ET.SubElement(path_element_tag, "path_points")
     num_points = curve_node.GetCurve().GetNumberOfPoints()
-    curve_point_matrix = vtk.vtkMatrix4x4()
-    lps_matrix = vtk.vtkMatrix4x4()
     for i in range(num_points):
-        curve_node.GetCurvePointToWorldTransformAtPointIndex(i, curve_point_matrix)
-        # Apply the RAS-to-LPS flip to the whole frame before extracting pos/tangent/rotation.
-        vtk.vtkMatrix4x4.Multiply4x4(ras_to_lps, curve_point_matrix, lps_matrix)
-        pos = [lps_matrix.GetElement(r, 3) for r in range(3)]
-        rotation = [lps_matrix.GetElement(r, 0) for r in range(3)]
-        tangent = [lps_matrix.GetElement(r, 2) for r in range(3)]
+        # Go through get_curve_point rather than reading the curve-point-to-world matrix directly, so the
+        # rotation written here is the same reference-pinned axis the reslice views and .ctgr files use.
+        frame = get_curve_point(curve_node, i)
+        # The RAS-to-LPS flip negates x and y; it has no translation, so it applies to vectors as well.
+        pos = ras_to_lps.MultiplyPoint((*frame.pos, 1.0))[:3]
+        rotation = ras_to_lps.MultiplyPoint((*frame.rotation, 1.0))[:3]
+        tangent = ras_to_lps.MultiplyPoint((*frame.tangent, 1.0))[:3]
 
         path_point_element = ET.SubElement(path_points_element, "path_point", {"id": str(i)})
         ET.SubElement(path_point_element, "pos", {"x": str(pos[0]), "y": str(pos[1]), "z": str(pos[2])})
