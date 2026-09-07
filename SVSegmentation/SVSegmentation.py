@@ -214,6 +214,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         self.ui.splinePolyRadioButton.checked = True
         self.ui.placeContourPushButton.clicked.connect(self.onPlaceContourButtonClicked)
+        self.ui.deletePushButton.clicked.connect(self.onDeleteContourButtonClicked)
 
         # Keep the (checkable) Place Contour button pressed only while actually in
         # place mode, so it un-presses itself when Circle/Ellipse self-terminate
@@ -414,6 +415,19 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         combo = self.ui.contourGroupComboBox
         nodeID = combo.itemData(combo.currentIndex)
         return slicer.mrmlScene.GetNodeByID(nodeID) if nodeID else None
+
+    def _currentContourNode(self) -> "slicer.vtkMRMLMarkupsNode | None":
+        """The contour markups node currently selected in contourGroupSHTreeView, or None if the
+        current tree item isn't a contour (e.g. nothing selected, or the group itself is current)."""
+        node = self.ui.contourGroupSHTreeView.currentNode()
+        return node if node is not None and node.GetAttribute("SVContour") == "1" else None
+
+    def onDeleteContourButtonClicked(self) -> None:
+        contourNode = self._currentContourNode()
+        if contourNode is None:
+            slicer.util.warningDisplay("Please select a contour to delete.")
+            return
+        slicer.mrmlScene.RemoveNode(contourNode)
 
     def setParameterNode(self, inputParameterNode: SVSegmentationParameterNode | None) -> None:
         """
