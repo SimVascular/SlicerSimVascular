@@ -106,6 +106,12 @@ def get_frame(tangent: np.ndarray, viewAxes: tuple[np.ndarray, np.ndarray]) -> t
     rotation = np.eye(3) + vx + vx @ vx / (1.0 + c)
     return rotation @ right, rotation @ up
 
+    @property
+    def binormal(self) -> np.ndarray:
+        """The second in-plane axis of the cross-section at this point: rotation and binormal span
+        the plane perpendicular to tangent (the plane the reslice views show)."""
+        return np.cross(self.tangent, self.rotation)
+
 
 def get_curve_point(curveNode: "slicer.vtkMRMLMarkupsCurveNode", index: int) -> CurveFramePoint:
     """Position, tangent, and cross-section frame of the dense curve point at `index`. Position and tangent

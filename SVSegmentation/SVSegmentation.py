@@ -174,6 +174,9 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._previousLayout = None
         self._previousSliceVisibility = None
         self._currentPathNode = None
+        # Copy/paste clipboard: the selected contour's shape as in-plane coordinates of its reslice
+        # plane, so Paste can re-place it on another path point's plane. See onCopyContourButtonClicked.
+        self._contourClipboard = None
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -206,6 +209,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.EndCloseEvent, self.onSceneEndClose)
 
         self.ui.contourGroupComboBox.currentIndexChanged.connect(self._onContourGroupComboBoxChanged)
+        self.ui.contourGroupSHTreeView.clicked.connect(self.onContourItemClicked)
         self.ui.newGroupPushButton.clicked.connect(self.onNewGroupButtonClicked)
         self.ui.inputVolumeSelector.currentIndexChanged.connect(self._onInputVolumeSelectorChanged)
         self.ui.resliceDoubleSlider.valueChanged.connect(self.onResliceSliderValueChanged)
@@ -215,6 +219,8 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.splinePolyRadioButton.checked = True
         self.ui.placeContourPushButton.clicked.connect(self.onPlaceContourButtonClicked)
         self.ui.deletePushButton.clicked.connect(self.onDeleteContourButtonClicked)
+        self.ui.copyPushButton.clicked.connect(self.onCopyContourButtonClicked)
+        self.ui.pastePushButton.clicked.connect(self.onPasteContourButtonClicked)
 
         # Keep the (checkable) Place Contour button pressed only while actually in
         # place mode, so it un-presses itself when Circle/Ellipse self-terminate
@@ -422,6 +428,72 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         node = self.ui.contourGroupSHTreeView.currentNode()
         return node if node is not None and node.GetAttribute("SVContour") == "1" else None
 
+    def onContourItemClicked(self, index) -> None:
+        """Called when an item in contourGroupSHTreeView is clicked. Jumps the reslice slider to the
+        path point the clicked contour was placed on, which reslices the views onto that contour."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        itemID = self.ui.contourGroupSHTreeView.sortFilterProxyModel().subjectHierarchyItemFromIndex(index)
+        node = shNode.GetItemDataNode(itemID)
+        if node is None or node.GetAttribute("SVContour") != "1":
+            return
+        pathPointIndex = node.GetAttribute("SVSegmentation.PathPointIndex")
+        if not pathPointIndex:
+            raise RuntimeError(
+                f"Contour '{node.GetName()}' has no SVSegmentation.PathPointIndex attribute. "
+                "Every contour must record the path point it was placed on."
+            )
+        slider = self.ui.resliceDoubleSlider
+        value = float(pathPointIndex)
+        if not slider.minimum <= value <= slider.maximum:
+            raise RuntimeError(
+                f"Contour '{node.GetName()}' is at path point {value}, outside its path's reslice "
+                f"range [{slider.minimum}, {slider.maximum}]."
+            )
+        # Set the slider without emitting valueChanged, which would deselect the contour we just
+        # clicked, then reslice by hand.
+        wasBlocked = slider.blockSignals(True)
+        slider.value = value
+        slider.blockSignals(wasBlocked)
+        self._updateReslice(value)
+
+    def onCopyContourButtonClicked(self) -> None:
+        """Snapshots the selected contour's shape as in-plane coordinates of the reslice plane it was
+        placed on, so Paste can re-place it on another path point's plane."""
+        contourNode = self._currentContourNode()
+        if contourNode is None:
+            logging.info("Copy contour: no contour is selected.")
+            return
+        self._contourClipboard = {
+            "contourGroupID": self._currentContourGroup().GetID(),
+            "contourType": ContourType(contourNode.GetAttribute("SVSegmentation.ContourType")),
+            "points": self.logic.getContourPointsInPathFrame(contourNode, self._currentPathNode),
+        }
+
+    def onPasteContourButtonClicked(self) -> None:
+        """Re-places the copied contour on the plane at the current reslice slider position. The in-plane
+        coordinates are kept, so the shape and its orientation relative to the vessel are unchanged."""
+        if self._contourClipboard is None:
+            logging.info("Paste contour: nothing has been copied.")
+            return
+        groupNode = self._currentContourGroup()
+        if groupNode is None or groupNode.GetID() != self._contourClipboard["contourGroupID"]:
+            logging.info("Paste contour: the copied contour belongs to a different contour group.")
+            return
+        pathPointIndex = int(round(self.ui.resliceDoubleSlider.value))
+        if self.logic.findContourAtPathPoint(groupNode, pathPointIndex) is not None:
+            logging.info(f"Paste contour: a contour already exists at path point {pathPointIndex}.")
+            return
+        contourNode = self.logic.pasteContourPointsInPathFrame(
+            groupNode,
+            self._currentPathNode,
+            self._contourClipboard["contourType"],
+            self._contourClipboard["points"],
+            pathPointIndex,
+        )
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        shNode.SetItemParent(shNode.GetItemByDataNode(contourNode), shNode.GetItemByDataNode(groupNode))
+        self.ui.contourGroupSHTreeView.setCurrentNode(contourNode)
+
     def onDeleteContourButtonClicked(self) -> None:
         contourNode = self._currentContourNode()
         if contourNode is None:
@@ -583,7 +655,14 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._updateReslice()
 
     def onResliceSliderValueChanged(self, value: float) -> None:
+        # Moving off a contour's plane means it is no longer the contour on screen
+        self._clearContourSelection()
         self._updateReslice(value)
+
+    def _clearContourSelection(self) -> None:
+        """Deselects whatever is current in contourGroupSHTreeView."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        self.ui.contourGroupSHTreeView.setCurrentItem(shNode.GetInvalidItemID())
 
     def onResliceSizeChanged(self, value: float) -> None:
         self._updateReslice()
@@ -677,6 +756,53 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         contourNode.SetAttribute("SVSegmentation.ContourGroupID", groupNode.GetID())
         contourNode.SetAttribute("SVSegmentation.ContourType", contourType.value)
         contourNode.SetAttribute("SVSegmentation.PathPointIndex", str(pathPointIndex))
+        return contourNode
+
+    def findContourAtPathPoint(self, groupNode, pathPointIndex: int) -> "slicer.vtkMRMLMarkupsNode | None":
+        """The contour markups node in groupNode placed at the given dense path-point index, or None."""
+        groupID = groupNode.GetID()
+        for node in slicer.util.getNodesByClass("vtkMRMLMarkupsNode"):
+            if node.GetAttribute("SVContour") != "1":
+                continue
+            if node.GetAttribute("SVSegmentation.ContourGroupID") != groupID:
+                continue
+            if int(node.GetAttribute("SVSegmentation.PathPointIndex")) == pathPointIndex:
+                return node
+        return None
+
+    def getContourPointsInPathFrame(self, contourNode, pathNode) -> list[tuple[float, float]]:
+        """The contour's control points as (u, v) coordinates in the reslice plane it was placed on:
+        u along the path frame's rotation axis, v along its binormal. Frame-relative coordinates let
+        the same shape be re-placed on another path point's plane -- see pasteContourPointsInPathFrame."""
+        pathPointIndex = int(contourNode.GetAttribute("SVSegmentation.PathPointIndex"))
+        frame = slicer.util.getModuleLogic("SVPathPlanning").get_path_point(pathNode, pathPointIndex)
+        points = []
+        for i in range(contourNode.GetNumberOfControlPoints()):
+            offset = np.array(contourNode.GetNthControlPointPositionWorld(i)) - frame.pos
+            points.append((float(np.dot(offset, frame.rotation)), float(np.dot(offset, frame.binormal))))
+        return points
+
+    def pasteContourPointsInPathFrame(
+        self, groupNode, pathNode, contourType: ContourType, points, pathPointIndex: int
+    ) -> "slicer.vtkMRMLMarkupsNode":
+        """Create a contour of the given style at pathPointIndex, with its control points at the given
+        in-plane (u, v) coordinates of that path point's reslice plane (see getContourPointsInPathFrame)."""
+        frame = slicer.util.getModuleLogic("SVPathPlanning").get_path_point(pathNode, pathPointIndex)
+        contourNode = self.createContourNode(groupNode, contourType, pathPointIndex)
+        # SetControlPointPositionsWorld replaces the whole point list; SetNthControlPointPositionWorld
+        # can't be used here because createContourNode returns a node with no control points yet.
+        vtkPoints = vtk.vtkPoints()
+        for u, v in points:
+            vtkPoints.InsertNextPoint(*(frame.pos + u * frame.rotation + v * frame.binormal))
+        contourNode.SetControlPointPositionsWorld(vtkPoints)
+        # A circle's 2 control points don't determine a plane on their own, and an ellipse stores its
+        # orientation explicitly -- same fix-up contour_io._loadContour applies when reading a .ctgr.
+        if contourType in (ContourType.CIRCLE, ContourType.ELLIPSE):
+            contourNode.SetNormalWorld(list(frame.tangent))
+        # createContourNode leaves display nodes to the placement widget, which a pasted contour
+        # never goes through.
+        contourNode.CreateDefaultDisplayNodes()
+        contourNode.GetDisplayNode().SetPropertiesLabelVisibility(False)
         return contourNode
 
 
