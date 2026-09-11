@@ -287,6 +287,11 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._previousLayout = None
         self._previousSliceVisibility = None
         self._supress_jump_to_controlpoint = False
+        # Selected-path observation state (see _observePath)
+        self._refreshingPath = False
+        self._pathInteractionInProgress = False
+        self._lastPathGeometry = None
+        self._lastReslicePos = None
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -524,6 +529,10 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             if displayNode is not None:
                 self.addObserver(displayNode, slicer.vtkMRMLMarkupsDisplayNode.JumpToPointEvent, self.onViewPointClicked)
 
+        # Observe the selected path's points so everything derived from its geometry (point
+        # count, reslice slider range) refreshes after any edit
+        self._observePath(node)
+
         self._setPathOpacities(node)
         self.ui.changeTypePushButton.enabled = node is not None
         self.ui.pathBrowserSimpleMarkupsWidget.setCurrentNode(node)
@@ -660,6 +669,9 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         stepSpacing = self._currentStepSpacing()
         redSliceNode = slicer.mrmlScene.GetNodeByID("vtkMRMLSliceNodeRed")
         yellowSliceNode = slicer.mrmlScene.GetNodeByID("vtkMRMLSliceNodeYellow")
+        if curveNode.GetCurve().GetNumberOfPoints() > 0:
+            # Remembered so the slider can stay on this location after the path is edited
+            self._lastReslicePos = self.logic.get_reslice_path_point(curveNode, int(round(sliderValue)), stepSpacing).pos
         self.logic.updateReslice(curveNode, resliceSize, redSliceNode, sliderValue, stepSpacing)
         self.logic.updateReslice(curveNode, resliceSize, yellowSliceNode, sliderValue, stepSpacing)
 
@@ -701,7 +713,6 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         pointsPerSegment = self.logic.compute_points_per_segment(curveNode, subdivType, value)
         curveNode.SetCurveType(curveType)
         curveNode.SetNumberOfPointsPerInterpolatingSegment(pointsPerSegment)
-        self._updatePathPointCount(curveNode)
 
     def _getCurrentAddingMode(self) -> str:
         return self.ui.addModeComboBox.currentText
@@ -725,6 +736,84 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         else:
             self.ui.pathPointNumberLabel.text = ""
 
+    def _observePath(self, node: slicer.vtkMRMLMarkupsCurveNode | None) -> None:
+        """Moves the point observers to `node` (the selected path), off the previously selected one."""
+        if node is not None and self.hasObserver(node, slicer.vtkMRMLMarkupsNode.PointModifiedEvent, self.onPathPointsModified):
+            return
+        self.removeObservers(self.onPathPointsModified)
+        self.removeObservers(self.onPathInteractionStarted)
+        self.removeObservers(self.onPathInteractionEnded)
+        self._pathInteractionInProgress = False
+        self._lastReslicePos = None
+        self._lastPathGeometry = self._pathGeometry(node) if node is not None else None
+        if node is None:
+            return
+        # Custom markups events all reach Python callbacks as "NoEvent", so interaction start/end
+        # need their own callbacks to be told apart.
+        for event in (slicer.vtkMRMLMarkupsNode.PointAddedEvent,
+                      slicer.vtkMRMLMarkupsNode.PointRemovedEvent,
+                      slicer.vtkMRMLMarkupsNode.PointModifiedEvent):
+            self.addObserver(node, event, self.onPathPointsModified)
+        self.addObserver(node, slicer.vtkMRMLMarkupsNode.PointStartInteractionEvent, self.onPathInteractionStarted)
+        self.addObserver(node, slicer.vtkMRMLMarkupsNode.PointEndInteractionEvent, self.onPathInteractionEnded)
+
+    def onPathPointsModified(self, caller=None, event=None) -> None:
+        """Called when a control point of the selected path is added/removed/modified, including
+        curve type / points-per-segment changes. Edits that change several points should be wrapped
+        in StartModify/EndModify so the events fire once the edit is complete. Ignored while a point
+        is being dragged in a view, since PointModifiedEvent fires on every mouse move."""
+        if not self._pathInteractionInProgress:
+            self._updateAfterPathPointsChanged()
+
+    def onPathInteractionStarted(self, caller=None, event=None) -> None:
+        self._pathInteractionInProgress = True
+
+    def onPathInteractionEnded(self, caller=None, event=None) -> None:
+        self._pathInteractionInProgress = False
+        self._updateAfterPathPointsChanged()
+
+    @staticmethod
+    def _pathGeometry(curveNode: slicer.vtkMRMLMarkupsCurveNode) -> tuple[np.ndarray, np.ndarray]:
+        """Copies of the control point and curve point positions, used to tell geometry edits
+        apart from selection/label changes (which also fire PointModifiedEvent)."""
+        controlPoints = slicer.util.arrayFromMarkupsControlPoints(curveNode, world=True)
+        curvePoints = slicer.util.arrayFromMarkupsCurvePoints(curveNode, world=True)
+        return tuple(np.zeros((0, 3)) if points is None else np.array(points, copy=True)
+                     for points in (controlPoints, curvePoints))
+
+    def _updateAfterPathPointsChanged(self) -> None:
+        """Refreshes everything derived from the selected path's points: the "Total Number"
+        subdivision, the path point count and the reslice slider range. While reslicing, the
+        slider is moved to the curve point closest to the location it was showing, since slider
+        indices shift when the number of curve points changes."""
+        # recompute_path_if_needed below fires PointModifiedEvent, which calls back into this method
+        if self._refreshingPath:
+            return
+        self._updateUndoRedoButtonStates()
+        curveNode = self._currentPathNode()
+        if curveNode is None:
+            return
+        geometry = self._pathGeometry(curveNode)
+        if self._lastPathGeometry is not None and all(
+            np.array_equal(new, old) for new, old in zip(geometry, self._lastPathGeometry)
+        ):
+            return
+        self._refreshingPath = True
+        try:
+            self.logic.recompute_path_if_needed(curveNode)
+        finally:
+            self._refreshingPath = False
+        self._lastPathGeometry = self._pathGeometry(curveNode)
+        self._updatePathPointCount(curveNode)
+        reslicePos = self._lastReslicePos if self.ui.reslicingCheckBox.checked else None
+        self._updateResliceSliderRange()
+        if reslicePos is not None:
+            slider = self.ui.reslicePointSlider
+            wasBlocked = slider.blockSignals(True)
+            slider.value = self._closestReslicePointIndex(curveNode, reslicePos)
+            slider.blockSignals(wasBlocked)
+        self._updateReslice()
+
     def _selectControlPointRow(self, index: int, jumpSlices: bool = True) -> None:
         """Selects the given row in the control point table (e.g. after adding a new point).
         jumpSlices=False skips the slice-jump this triggers in onControlPointSelectionChanged."""
@@ -743,18 +832,12 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if not self.logic.can_undo(curveNode):
             return
         self.logic.undo(curveNode)
-        self.logic.recompute_path_if_needed(curveNode)
-        self._updatePathPointCount(curveNode)
-        self._updateUndoRedoButtonStates()
 
     def onRedoButtonClicked(self) -> None:
         curveNode = self._currentPathNode()
         if not self.logic.can_redo(curveNode):
             return
         self.logic.redo(curveNode)
-        self.logic.recompute_path_if_needed(curveNode)
-        self._updatePathPointCount(curveNode)
-        self._updateUndoRedoButtonStates()
 
     def _insertControlPointAtPosition(self, curveNode, mode: str, indices: list[int], pos,
                                        supressControlPointJump: bool = False) -> int:
@@ -779,10 +862,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         curveNode.EndModify(wasModifying)
 
         self._relabelControlPoints(curveNode)
-        self.logic.recompute_path_if_needed(curveNode)
-        self._updatePathPointCount(curveNode)
         self._selectControlPointRow(targetIndex, jumpSlices=not supressControlPointJump)
-        self._updateUndoRedoButtonStates()
         return targetIndex
 
     def onAddButtonClicked(self) -> None:
@@ -816,14 +896,9 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 return
             pos = self.logic.compute_slice_intersection_point(sliceNodes)
 
-        targetIndex = self._insertControlPointAtPosition(curveNode, mode, indices, pos, supressControlPointJump=True)
-        if self.ui.reslicingCheckBox.checked:
-            # Recompute the slider's extension against the now-longer path, and keep the view on
-            # the point just added instead of snapping back to the path's start. targetIndex is a
-            # control-point index, not a dense reslice-point index, so map the inserted point's
-            # actual position back to the slider's index space rather than using it directly.
-            self._updateResliceSliderRange()
-            self.ui.reslicePointSlider.value = self._closestReslicePointIndex(curveNode, pos)
+        # When reslicing, `pos` is the location the slider is showing, so the path refresh keeps
+        # the reslice view on the point just added.
+        self._insertControlPointAtPosition(curveNode, mode, indices, pos, supressControlPointJump=True)
 
     def onAddManuallyButtonClicked(self) -> None:
         curveNode = self._currentPathNode()
@@ -869,9 +944,6 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         curveNode.EndModify(wasModifying)
 
         self._relabelControlPoints(curveNode)
-        self.logic.recompute_path_if_needed(curveNode)
-        self._updatePathPointCount(curveNode)
-        self._updateUndoRedoButtonStates()
 
     def onControlPointSelectionChanged(self, currentRow: int, currentColumn: int, previousRow: int, previousColumn: int) -> None:
         if currentRow < 0:
@@ -916,8 +988,6 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic.push_undo_snapshot(curveNode)
         self.logic.smooth_control_points(curveNode, numModes=numModes)
         self._relabelControlPoints(curveNode)
-        self._updatePathPointCount(curveNode)
-        self._updateUndoRedoButtonStates()
         logging.info(
             f"Smoothed control points of '{curveNode.GetName()}' with {numModes} Fourier mode(s). "
             f"{curveNode.GetNumberOfControlPoints()} control points."
@@ -936,8 +1006,6 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic.push_undo_snapshot(curveNode)
         self.logic.resample_control_points(curveNode, factor)
         self._relabelControlPoints(curveNode)
-        self._updatePathPointCount(curveNode)
-        self._updateUndoRedoButtonStates()
         logging.info(
             f"Resampled control points of '{curveNode.GetName()}' with factor {factor}x: "
             f"{nBefore} → {curveNode.GetNumberOfControlPoints()} control points."
@@ -1177,7 +1245,10 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
         newN = max(2, round(n * resampleFactor))
         totalLength = curveNode.GetCurveLengthWorld()
         sampleDist = totalLength / newN
+        # Batch the point events so observers only see the finished resample
+        wasModifying = curveNode.StartModify()
         curveNode.ResampleCurveWorld(sampleDist)
+        curveNode.EndModify(wasModifying)
 
     def recompute_path_if_needed(self, curveNode: slicer.vtkMRMLMarkupsCurveNode) -> None:
         """ If the path's subdivision type is "Total Number", update the number of 
