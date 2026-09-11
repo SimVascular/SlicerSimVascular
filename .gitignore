@@ -1,3 +1,6 @@
 build/
 */__pycache__
-*/*/__pychache__
+*/*/__pycache__
+CLAUDE.md
+__pycache__/
+*.pyc
