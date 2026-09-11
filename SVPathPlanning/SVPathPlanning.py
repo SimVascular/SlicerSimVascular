@@ -1248,6 +1248,10 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
         # Batch the point events so observers only see the finished resample
         wasModifying = curveNode.StartModify()
         curveNode.ResampleCurveWorld(sampleDist)
+        # Resampled points inherit the selected state of the original points, which no longer
+        # matches the (now unselected) control point table.
+        for i in range(curveNode.GetNumberOfControlPoints()):
+            curveNode.SetNthControlPointSelected(i, False)
         curveNode.EndModify(wasModifying)
 
     def recompute_path_if_needed(self, curveNode: slicer.vtkMRMLMarkupsCurveNode) -> None:
