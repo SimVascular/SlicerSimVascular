@@ -563,6 +563,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             slicer.util.getNode('vtkMRMLSliceNodeGreen').SetSliceVisible(False)
             for sliceViewName in ('Red', 'Yellow'):
                 layoutManager.sliceWidget(sliceViewName).sliceController().sliceOffsetSlider().visible = False
+            self._setResliceWheelNavigation(True)
             self._updateResliceSliderRange()
             self._updateReslice()
             self._updateResliceGradientVolume()
@@ -580,6 +581,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 sliceLogic = slicer.app.applicationLogic().GetSliceLogic(sliceNode)
                 if sliceLogic:
                     sliceLogic.FitSliceToBackground()
+            self._setResliceWheelNavigation(False)
             # Show all slice planes in the 3D view again
             for sliceViewName in ('Red', 'Yellow', 'Green'):
                 slicer.util.getNode(f'vtkMRMLSliceNode{sliceViewName}').SetSliceVisible(True)
@@ -587,6 +589,38 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             volumeNode = self._activeProjectVolume()
             if volumeNode is not None:
                 slicer.util.getNode('vtkMRMLSliceCompositeNodeYellow').SetBackgroundVolumeID(volumeNode.GetID())
+
+    def _setResliceWheelNavigation(self, enabled: bool) -> None:
+        """While reslicing, makes the mouse wheel in the Red/Yellow views step the reslice slider
+        one curve point per notch, in place of Slicer's default slice browsing."""
+        layoutManager = slicer.app.layoutManager()
+        for sliceViewName in ('Red', 'Yellow'):
+            sliceWidget = layoutManager.sliceWidget(sliceViewName)
+            if sliceWidget is None:
+                continue
+            sliceView = sliceWidget.sliceView()
+            interactorObserver = sliceView.interactorObserver()
+            interactorObserver.SetActionEnabled(interactorObserver.BrowseSlice, not enabled)
+            if enabled:
+                self.addObserver(sliceView.interactor(), vtk.vtkCommand.MouseWheelForwardEvent, self.onResliceWheelForward)
+                self.addObserver(sliceView.interactor(), vtk.vtkCommand.MouseWheelBackwardEvent, self.onResliceWheelBackward)
+        if not enabled:
+            self.removeObservers(self.onResliceWheelForward)
+            self.removeObservers(self.onResliceWheelBackward)
+
+    def onResliceWheelForward(self, caller, event) -> None:
+        self._stepReslicePoint(caller, 1)
+
+    def onResliceWheelBackward(self, caller, event) -> None:
+        self._stepReslicePoint(caller, -1)
+
+    def _stepReslicePoint(self, interactor, step: int) -> None:
+        # Leave modified wheel events (e.g. Ctrl+wheel zoom) to Slicer
+        if interactor.GetControlKey() or interactor.GetShiftKey() or interactor.GetAltKey():
+            return
+        slider = self.ui.reslicePointSlider
+        if slider.enabled:
+            slider.value = slider.value + step
 
     def _activeProjectVolume(self):
         svHomeLogic = slicer.util.getModuleLogic("SVHome")
@@ -809,7 +843,8 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _selectControlPointRow(self, index: int, jumpSlices: bool = True) -> None:
         """Selects the given row in the control point table (e.g. after adding a new point).
-        jumpSlices=False skips the slice-jump this triggers in onControlPointSelectionChanged."""
+        jumpSlices=False skips the slice-jump (or, while reslicing, the reslice slider move) this
+        triggers in onControlPointSelectionChanged."""
         tableWidget = self.ui.pathBrowserSimpleMarkupsWidget.tableWidget()
         if 0 <= index < tableWidget.rowCount:
             self._supress_jump_to_controlpoint = not jumpSlices
@@ -947,6 +982,15 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             return
         if self._supress_jump_to_controlpoint:
             self._supress_jump_to_controlpoint = False
+        elif self.ui.reslicingCheckBox.checked:
+            # Keep the slice views on the reslice plane: move the reslice slider to the curve point
+            # at this control point instead of jumping the slices to it. The reslice is applied
+            # explicitly since setting the slider to its current value emits no valueChanged.
+            slider = self.ui.reslicePointSlider
+            wasBlocked = slider.blockSignals(True)
+            slider.value = curveNode.GetCurvePointIndexFromControlPointIndex(row)
+            slider.blockSignals(wasBlocked)
+            self._updateReslice()
         else:
             slicer.modules.markups.logic().JumpSlicesToNthPointInMarkup(
                 curveNode.GetID(), row, True
