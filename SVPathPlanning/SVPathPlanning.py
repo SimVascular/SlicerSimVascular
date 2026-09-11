@@ -540,6 +540,9 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.pathBrowserSimpleMarkupsWidget.setCurrentNode(node)
         self._updateUndoRedoButtonStates()
         self._updateResliceSliderRange()
+        # While reslicing, show the newly selected path's first cross-section. No-op when reslicing
+        # is off, or when the new path has too few points for _updateResliceSliderRange to keep it on.
+        self._updateReslice()
         if node is None:
             self.ui.currentPathLabel.text = ""
             self.ui.pathPointNumberLabel.text = ""
