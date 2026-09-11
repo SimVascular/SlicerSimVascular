@@ -285,7 +285,6 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._parameterNodeGuiTag = None
         self._shortcuts = []
         self._previousLayout = None
-        self._previousSliceVisibility = None
         self._supress_jump_to_controlpoint = False
         # Selected-path observation state (see _observePath)
         self._refreshingPath = False
@@ -558,15 +557,10 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if checked:
             self._previousLayout = layoutManager.layout
             layoutManager.setLayout(RESLICE_LAYOUT_ID)
-            red = slicer.util.getNode('vtkMRMLSliceNodeRed')
-            yellow = slicer.util.getNode('vtkMRMLSliceNodeYellow')
-            green = slicer.util.getNode('vtkMRMLSliceNodeGreen')
-            self._previousSliceVisibility = {
-                'Red': red.GetSliceVisible(), 'Yellow': yellow.GetSliceVisible(), 'Green': green.GetSliceVisible(),
-            }
-            red.SetSliceVisible(True)
-            yellow.SetSliceVisible(False)
-            green.SetSliceVisible(False)
+            # Show only the Red (reslice) plane in the 3D view while reslicing
+            slicer.util.getNode('vtkMRMLSliceNodeRed').SetSliceVisible(True)
+            slicer.util.getNode('vtkMRMLSliceNodeYellow').SetSliceVisible(False)
+            slicer.util.getNode('vtkMRMLSliceNodeGreen').SetSliceVisible(False)
             for sliceViewName in ('Red', 'Yellow'):
                 layoutManager.sliceWidget(sliceViewName).sliceController().sliceOffsetSlider().visible = False
             self._updateResliceSliderRange()
@@ -586,10 +580,9 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 sliceLogic = slicer.app.applicationLogic().GetSliceLogic(sliceNode)
                 if sliceLogic:
                     sliceLogic.FitSliceToBackground()
-            if self._previousSliceVisibility is not None:
-                for name, visible in self._previousSliceVisibility.items():
-                    slicer.util.getNode(f'vtkMRMLSliceNode{name}').SetSliceVisible(visible)
-                self._previousSliceVisibility = None
+            # Show all slice planes in the 3D view again
+            for sliceViewName in ('Red', 'Yellow', 'Green'):
+                slicer.util.getNode(f'vtkMRMLSliceNode{sliceViewName}').SetSliceVisible(True)
             # Restore Yellow's background to the plain (active project's) volume.
             volumeNode = self._activeProjectVolume()
             if volumeNode is not None:
