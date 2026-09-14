@@ -68,12 +68,22 @@ def _standard_view_axes() -> list[tuple[np.ndarray, np.ndarray]]:
     return axes
 
 
+def get_curve_points(curveNode: "slicer.vtkMRMLMarkupsCurveNode") -> np.ndarray:
+    """World positions of a curve node's dense, interpolated curve points, as an (N, 3) array.
+    A path with no control points has no curve poly data at all, which
+    slicer.util.arrayFromMarkupsCurvePoints raises an AttributeError on -
+      that case comes back as an empty (0, 3) array here."""
+    if curveNode is None or curveNode.GetCurvePointsWorld() is None:
+        return np.zeros((0, 3))
+    return slicer.util.arrayFromMarkupsCurvePoints(curveNode, world=True)
+
+
 def get_path_view_axes(curveNode: "slicer.vtkMRMLMarkupsCurveNode") -> tuple[np.ndarray, np.ndarray]:
     """The standard view (screen-right, screen-up) a path's cross-sections are oriented from: the one whose
     viewing direction the path travels along the most, so e.g. a head-foot vessel reads like an axial slice.
     Chosen once per path rather than per point, so the view doesn't jump as the path bends."""
-    points = slicer.util.arrayFromMarkupsCurvePoints(curveNode, world=True)
-    travel = np.abs(np.diff(points, axis=0)).sum(axis=0) if points is not None and len(points) > 1 else np.zeros(3)
+    points = get_curve_points(curveNode)
+    travel = np.abs(np.diff(points, axis=0)).sum(axis=0) if len(points) > 1 else np.zeros(3)
     return max(_standard_view_axes(), key=lambda axes: float(travel @ np.abs(np.cross(*axes))))
 
 

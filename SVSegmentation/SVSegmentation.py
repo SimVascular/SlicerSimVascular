@@ -493,10 +493,10 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onInputVolumeChanged(self, volumeNode) -> None:
         if volumeNode is not None:
-            gradientVolumeNode = slicer.util.getModuleLogic("SVPathPlanning").computeGradientVolume(volumeNode)
-            slicer.util.getNode('vtkMRMLSliceCompositeNodeRed').SetBackgroundVolumeID(volumeNode.GetID())
-            slicer.util.getNode('vtkMRMLSliceCompositeNodeYellow').SetBackgroundVolumeID(gradientVolumeNode.GetID())
-            slicer.util.getNode('vtkMRMLSliceCompositeNodeGreen').SetBackgroundVolumeID(volumeNode.GetID())
+            # Yellow starts on the plain volume like the others: the gradient magnitude it shows while
+            # reslicing is computed per cross-section, and _updateReslice below puts it in place.
+            for sliceViewName in ('Red', 'Yellow', 'Green'):
+                slicer.util.getNode(f'vtkMRMLSliceCompositeNode{sliceViewName}').SetBackgroundVolumeID(volumeNode.GetID())
         self._checkCanReslice()
         self._updateReslice()
 

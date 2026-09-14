@@ -15,7 +15,7 @@ from slicer.parameterNodeWrapper import (
     parameterNodeWrapper,
 )
 from SVHomeLib.custom_layouts import RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML
-from SVHomeLib.utils import CurveFramePoint, get_curve_point
+from SVHomeLib.utils import CurveFramePoint, get_curve_point, get_curve_points
 
 
 #
@@ -576,6 +576,11 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             if self._previousLayout is not None:
                 layoutManager.setLayout(self._previousLayout)
                 self._previousLayout = None
+            # Restore Yellow's background to the plain (active project's) volume. This must happen
+            # before the fit below, which would otherwise fit Yellow to the single-slice gradient volume.
+            volumeNode = self._activeProjectVolume()
+            if volumeNode is not None:
+                slicer.util.getNode('vtkMRMLSliceCompositeNodeYellow').SetBackgroundVolumeID(volumeNode.GetID())
             for sliceViewName in ('Red', 'Yellow'):
                 sliceWidget = layoutManager.sliceWidget(sliceViewName)
                 if sliceWidget:
@@ -590,10 +595,6 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             # Show all slice planes in the 3D view again
             for sliceViewName in ('Red', 'Yellow', 'Green'):
                 slicer.util.getNode(f'vtkMRMLSliceNode{sliceViewName}').SetSliceVisible(True)
-            # Restore Yellow's background to the plain (active project's) volume.
-            volumeNode = self._activeProjectVolume()
-            if volumeNode is not None:
-                slicer.util.getNode('vtkMRMLSliceCompositeNodeYellow').SetBackgroundVolumeID(volumeNode.GetID())
 
     def _setResliceWheelNavigation(self, enabled: bool) -> None:
         """While reslicing, makes the mouse wheel in the Red/Yellow views step the reslice slider
@@ -684,8 +685,8 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         """Returns the index of curveNode's dense curve point closest to `posWorld` (world/RAS
         coordinates). Used to keep the reslice slider on the same physical location after the
         curve is recomputed."""
-        points = slicer.util.arrayFromMarkupsCurvePoints(curveNode, world=True)
-        if points is None or len(points) == 0:
+        points = get_curve_points(curveNode)
+        if len(points) == 0:
             return 0
         return int(np.argmin(np.linalg.norm(points - posWorld, axis=1)))
 
@@ -808,9 +809,10 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     @staticmethod
     def _pathGeometry(curveNode: slicer.vtkMRMLMarkupsCurveNode) -> tuple[np.ndarray, np.ndarray]:
         """Copies of the control point and curve point positions, used to tell geometry edits
-        apart from selection/label changes (which also fire PointModifiedEvent)."""
+        apart from selection/label changes (which also fire PointModifiedEvent). Both come back
+        empty for a path that has no points yet."""
         controlPoints = slicer.util.arrayFromMarkupsControlPoints(curveNode, world=True)
-        curvePoints = slicer.util.arrayFromMarkupsCurvePoints(curveNode, world=True)
+        curvePoints = get_curve_points(curveNode)
         return tuple(np.zeros((0, 3)) if points is None else np.array(points, copy=True)
                      for points in (controlPoints, curvePoints))
 
