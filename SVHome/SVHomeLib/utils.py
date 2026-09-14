@@ -106,12 +106,6 @@ def get_frame(tangent: np.ndarray, viewAxes: tuple[np.ndarray, np.ndarray]) -> t
     rotation = np.eye(3) + vx + vx @ vx / (1.0 + c)
     return rotation @ right, rotation @ up
 
-    @property
-    def binormal(self) -> np.ndarray:
-        """The second in-plane axis of the cross-section at this point: rotation and binormal span
-        the plane perpendicular to tangent (the plane the reslice views show)."""
-        return np.cross(self.tangent, self.rotation)
-
 
 def get_curve_point(curveNode: "slicer.vtkMRMLMarkupsCurveNode", index: int) -> CurveFramePoint:
     """Position, tangent, and cross-section frame of the dense curve point at `index`. Position and tangent
@@ -124,3 +118,37 @@ def get_curve_point(curveNode: "slicer.vtkMRMLMarkupsCurveNode", index: int) -> 
     tangent = np.array([matrix.GetElement(r, 2) for r in range(3)])
     rotation, binormal = get_frame(tangent, get_path_view_axes(curveNode))
     return CurveFramePoint(pos=pos, tangent=tangent, rotation=rotation, binormal=binormal)
+
+
+def closest_curve_point_index(curvePoints: np.ndarray, posWorld) -> int:
+    """Index of the dense curve point nearest `posWorld` (world/RAS), or 0 for an empty curve.
+
+    Binding something recorded at a world position -- a legacy contour, or the reslice slider across a
+    curve recomputation -- back to a curve point index. Position is the only stable link: a stored
+    index is meaningless once the dense curve has been regenerated with different point numbering."""
+    if len(curvePoints) == 0:
+        return 0
+    return int(np.argmin(np.linalg.norm(curvePoints - np.asarray(posWorld), axis=1)))
+
+
+def compute_points_per_segment(curveNode, subdivType: str, value: float) -> int:
+    """Points per interpolating segment implied by a path's subdivision settings.
+
+    Shared by SVPathPlanning (which re-applies it whenever control points are edited) and
+    path_io.read_legacy_pth_file (which applies it when reconstructing a loaded .pth), so a path's
+    dense point count does not change out from under the contours bound to it on the first edit."""
+    if subdivType == "Total Number":
+        nSegments = max(1, curveNode.GetNumberOfControlPoints() - 1)
+        return max(1, (int(value) - 1) // nSegments)
+    elif subdivType == "Spacing Based":
+        nc = curveNode.GetNumberOfControlPoints()
+        if nc < 2:
+            return 1
+        # Compute the average distance between control points
+        positions = np.zeros((nc, 3))
+        for i in range(nc):
+            curveNode.GetNthControlPointPosition(i, positions[i])
+        avg_l = float(np.linalg.norm(np.diff(positions, axis=0), axis=1).mean())
+        return max(1, int(avg_l / value))
+    else:
+        return int(value)

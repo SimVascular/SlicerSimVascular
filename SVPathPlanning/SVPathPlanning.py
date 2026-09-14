@@ -15,7 +15,13 @@ from slicer.parameterNodeWrapper import (
     parameterNodeWrapper,
 )
 from SVHomeLib.custom_layouts import RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML
-from SVHomeLib.utils import CurveFramePoint, get_curve_point, get_curve_points
+from SVHomeLib.utils import (
+    CurveFramePoint,
+    closest_curve_point_index,
+    compute_points_per_segment,
+    get_curve_point,
+    get_curve_points,
+)
 
 
 #
@@ -690,10 +696,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         """Returns the index of curveNode's dense curve point closest to `posWorld` (world/RAS
         coordinates). Used to keep the reslice slider on the same physical location after the
         curve is recomputed."""
-        points = get_curve_points(curveNode)
-        if len(points) == 0:
-            return 0
-        return int(np.argmin(np.linalg.norm(points - posWorld, axis=1)))
+        return closest_curve_point_index(get_curve_points(curveNode), posWorld)
 
     def _updateReslice(self, sliderValue: float | None = None) -> None:
         if not self.ui.reslicingCheckBox.checked:
@@ -1234,24 +1237,8 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
         subdivType: str,
         value: float,
     ) -> int:
-        if subdivType == "Total Number":
-            nSegments = max(1, curveNode.GetNumberOfControlPoints() - 1)
-            return max(1, (int(value) - 1) // nSegments)
-        elif subdivType == "Spacing Based":
-            nc = curveNode.GetNumberOfControlPoints()
-            if nc < 2:
-                return 1
-            # Compute the average distance between control points
-            positions = []
-            for i in range(nc):
-                p = [0.0, 0.0, 0.0]
-                curveNode.GetNthControlPointPosition(i, p)
-                positions.append(np.array(p))
-            distances = [np.linalg.norm(positions[i + 1] - positions[i]) for i in range(nc - 1)]
-            avg_l = sum(distances) / len(distances)
-            return max(1, int(avg_l / value))
-        else:
-            return int(value)
+        # Shared with path_io.read_legacy_pth_file -- see SVHomeLib.utils.compute_points_per_segment.
+        return compute_points_per_segment(curveNode, subdivType, value)
 
     def smooth_control_points(
         self,

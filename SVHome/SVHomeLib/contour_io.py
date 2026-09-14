@@ -7,7 +7,12 @@ import numpy as np
 import vtk
 import slicer
 
-from SVHomeLib.utils import ras_to_lps_matrix, get_curve_point
+from SVHomeLib.utils import (
+    closest_curve_point_index,
+    get_curve_point,
+    get_curve_points,
+    ras_to_lps_matrix,
+)
 
 # Fallback <lofting_parameters> values for a contour group that was never loaded from a legacy
 # .ctgr file TODO: Move this to contour group creation? Revisit when implementing lofting
@@ -35,10 +40,21 @@ _CONTOUR_ATTR_TRAILING_DEFAULTS = {
 
 _BOUNDARY_SAMPLE_COUNT = 36  # Circle/Ellipse <contour_points> density
 
-def read_legacy_ctgr_file(file_path: Path) -> slicer.vtkMRMLSegmentationNode | None:
+# How far a contour may sit from the curve point it snaps to before that is worth warning about (see
+# _resolveContourPathPointIndex).
+_CONTOUR_SNAP_WARN_MM = 1.0
+
+def read_legacy_ctgr_file(
+    file_path: Path, path_nodes: list | None = None
+) -> slicer.vtkMRMLSegmentationNode | None:
     """Parses a SimVascular .ctgr file into a vtkMRMLSegmentationNode contour group, linked via
-    SVSegmentation.PathNodeID to a path curve node it reslices along (matched by
-    the legacy path id, falling back to path name).
+    SVSegmentation.PathNodeID to a path curve node it reslices along (matched by the legacy path id,
+    falling back to path name, among `path_nodes` -- see _find_path_node).
+
+    Each contour's SVSegmentation.PathPointIndex is re-derived from where the contour actually sits
+    on the loaded curve, rather than taken from the file: the file's <path_point id> indexes
+    SimVascular's own dense path-point list, which is not reproduced on load. See
+    _resolveContourPathPointIndex.
 
     Each <contour> is loaded as a markups node matching what manual contour creation produces (see
     SVSegmentation.py's createContourNode), using a sparse set of control points -- not
@@ -67,7 +83,9 @@ def read_legacy_ctgr_file(file_path: Path) -> slicer.vtkMRMLSegmentationNode | N
         logging.warning(f"Invalid .ctgr file: 'contourgroup' tag not found in {file_path}")
         return None
 
-    path_node = _find_path_node(group_element.get("path_id"), group_element.get("path_name"))
+    path_node = _find_path_node(
+        group_element.get("path_id"), group_element.get("path_name"), path_nodes
+    )
     if path_node is None:
         logging.warning(
             f"Could not find a matching path for contour group in {file_path} "
@@ -91,19 +109,42 @@ def read_legacy_ctgr_file(file_path: Path) -> slicer.vtkMRMLSegmentationNode | N
             if attr_value is not None:
                 segNode.SetAttribute(f"SVSegmentation.Lofting.{attr_name}", attr_value)
 
+    # Fetched once for the whole group -- every contour is re-indexed against this same point list.
+    curvePoints = get_curve_points(path_node)
+
+    indexOwners: dict[int, str] = {}
     for contour_element in group_element.findall(".//contour"):
-        _loadContour(contour_element, segNode)
+        contourNode = _loadContour(contour_element, segNode, curvePoints)
+        if contourNode is None:
+            continue
+        index = int(contourNode.GetAttribute("SVSegmentation.PathPointIndex"))
+        if index in indexOwners:
+            logging.warning(
+                f"Contours '{indexOwners[index]}' and '{contourNode.GetName()}' in {file_path.name} "
+                f"both snapped to path point {index}; the path's curve is too coarse to separate "
+                "them, so only one of them can be reached from the reslice slider."
+            )
+        indexOwners[index] = contourNode.GetName()
 
     return segNode
 
 
-def _find_path_node(path_id: str | None, path_name: str | None) -> slicer.vtkMRMLMarkupsCurveNode | None:
+def _find_path_node(
+    path_id: str | None, path_name: str | None, path_nodes: list | None = None
+) -> slicer.vtkMRMLMarkupsCurveNode | None:
     """Finds the already-loaded SVPath-tagged curve node matching a legacy path id (as set on the
-    node by path_io.read_legacy_pth_file), falling back to matching its name."""
-    path_nodes = [
-        node for node in slicer.util.getNodesByClass("vtkMRMLMarkupsCurveNode")
-        if node.GetAttribute("SVPath") == "1"
-    ]
+    node by path_io.read_legacy_pth_file), falling back to matching its name.
+
+    `path_nodes` is the candidate list to search: pass the paths of the project being loaded. Legacy
+    path ids are only unique *within* a project, while a scene can hold several projects at once, so
+    searching the whole scene lets one project's path win another's id match -- 0059_H_PULMFON_TAT's
+    RMB.pth and 0061_H_PULMGLN_SVD's RML.ctgr both use id 400. Defaults to every SVPath node in the
+    scene when not given."""
+    if path_nodes is None:
+        path_nodes = [
+            node for node in slicer.util.getNodesByClass("vtkMRMLMarkupsCurveNode")
+            if node.GetAttribute("SVPath") == "1"
+        ]
     if path_id is not None:
         for node in path_nodes:
             if node.GetAttribute("id") == path_id:
@@ -119,15 +160,18 @@ _FREEHAND_SPLINE_CONTROL_POINT_TARGET = 12  # sparse points synthesized for free
 # contours, which don't record a meaningful sparse point set of their own (see _loadContour).
 
 
-def _loadContour(contour_element, segNode: slicer.vtkMRMLSegmentationNode) -> None:
+def _loadContour(
+    contour_element, segNode: slicer.vtkMRMLSegmentationNode, curvePoints: np.ndarray
+) -> "slicer.vtkMRMLMarkupsNode | None":
     """Creates one contour markups node from a <contour> element and parents it under segNode
-    (via the SVSegmentation.ContourGroupID attribute, matching createContourNode)."""
+    (via the SVSegmentation.ContourGroupID attribute, matching createContourNode). Returns the new
+    node, or None if the element could not be read."""
     path_point_element = contour_element.find("path_point")
     if path_point_element is None:
         logging.warning("Skipping <contour> with no <path_point>")
-        return
-    path_point_index = int(path_point_element.get("id"))
-    name = f"{segNode.GetName()}_contour_{path_point_index}"
+        return None
+    legacy_path_point_index = int(path_point_element.get("id"))
+    name = f"{segNode.GetName()}_contour_{legacy_path_point_index}"
     contour_type = contour_element.get("type")
 
     if contour_type == "Circle":
@@ -173,7 +217,15 @@ def _loadContour(contour_element, segNode: slicer.vtkMRMLSegmentationNode) -> No
     contourNode.SetAttribute("SVContour", "1")
     contourNode.SetAttribute("SVSegmentation.ContourGroupID", segNode.GetID())
     contourNode.SetAttribute("SVSegmentation.ContourType", markupsContourType)
+
+    path_point_index = _resolveContourPathPointIndex(
+        path_point_element, contourNode, curvePoints, legacy_path_point_index
+    )
     contourNode.SetAttribute("SVSegmentation.PathPointIndex", str(path_point_index))
+    if path_point_index != legacy_path_point_index:
+        # Name after the index actually in use, matching createContourNode's convention.
+        contourNode.SetName(f"{segNode.GetName()}_contour_{path_point_index}")
+    return contourNode
 
 
 def _setControlPoints(node: slicer.vtkMRMLMarkupsNode, points: list[list[float]]) -> None:
@@ -206,6 +258,49 @@ def _readTangent(path_point_element) -> list[float]:
     y = float(tangent_element.get("y"))
     z = float(tangent_element.get("z"))
     return [-x, -y, z]
+
+
+def _readPathPointPos(path_point_element) -> "np.ndarray | None":
+    """Reads <path_point>/<pos> x/y/z, converting LPS to RAS (negate x, y) -- the origin of the plane
+    SimVascular recorded this contour on. None if the element has no <pos>."""
+    pos_element = path_point_element.find("pos")
+    if pos_element is None:
+        return None
+    return np.array([
+        -float(pos_element.get("x")),
+        -float(pos_element.get("y")),
+        float(pos_element.get("z")),
+    ])
+
+
+def _resolveContourPathPointIndex(
+    path_point_element, contourNode, curvePoints: np.ndarray, legacy_index: int
+) -> int:
+    """The index of the dense curve point this contour actually sits on.
+
+    The <path_point id> in the file indexes SimVascular's *own* densified path-point list, which
+    read_legacy_pth_file does not reproduce -- it regenerates the dense curve from <control_points>,
+    and SimVascular's sampling is not reconstructible from the file's attributes.
+    Re-derive it from geometry instead, anchored on the plane origin
+    SimVascular recorded for this contour, falling back to the contour's own centroid."""
+    anchor = _readPathPointPos(path_point_element)
+    if anchor is None:
+        anchor = np.mean(
+            [
+                contourNode.GetNthControlPointPositionWorld(i)
+                for i in range(contourNode.GetNumberOfControlPoints())
+            ],
+            axis=0,
+        )
+    index = closest_curve_point_index(curvePoints, anchor)
+    distance = float(np.linalg.norm(curvePoints[index] - anchor)) if len(curvePoints) else float("inf")
+    if distance > _CONTOUR_SNAP_WARN_MM:
+        logging.warning(
+            f"Contour '{contourNode.GetName()}' snapped to path point {index}, {distance:.2f} mm "
+            f"from the plane origin recorded in the file (legacy id {legacy_index}). It may belong "
+            "to a different path, or the path's control points may have changed since."
+        )
+    return index
 
 
 def write_legacy_ctgr_file(segNode: "slicer.vtkMRMLSegmentationNode", file_path: str | Path) -> None:

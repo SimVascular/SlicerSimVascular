@@ -617,7 +617,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
             elif folder == "Paths":
                 self._load_paths_folder(folder_dir, shNode, folderItemID)
             elif folder == "Segmentations":
-                self._load_segmentations_folder(folder_dir, shNode, folderItemID)
+                self._load_segmentations_folder(folder_dir, shNode, folderItemID, projectItemID)
             elif folder == "Simulations":
                 self._load_simulations_folder(folder_dir, shNode, folderItemID)
 
@@ -856,11 +856,18 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
             except Exception as e:
                 raise RuntimeError(f"Failed to load {f}: {e}")
 
-    def _load_segmentations_folder(self, folder_dir: Path, shNode, segmentationsFolderItemID) -> None:
+    def _load_segmentations_folder(
+        self, folder_dir: Path, shNode, segmentationsFolderItemID, projectItemID
+    ) -> None:
         """Loads each .ctgr file in the Segmentations folder as a contour-group segmentation node
         (see read_legacy_ctgr_file) and adds it, and its contour nodes, under segmentationsFolderItemID.
 
+        Contour groups are matched only against *this* project's paths: legacy path ids are unique
+        within a project, not across the several a scene can hold at once (see _find_path_node).
+        SV_PROJECT_FOLDERS puts Paths before Segmentations, so they are already loaded by now.
+
         TODO: extension to read: .s3d"""
+        path_nodes = self.list_project_paths(projectItemID)
         for f in folder_dir.iterdir():
             if not f.is_file():
                 continue
@@ -868,7 +875,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                 logging.warning(f"Detected unknown file {f} in segmentations folder")
                 continue
             try:
-                segNode = read_legacy_ctgr_file(f)
+                segNode = read_legacy_ctgr_file(f, path_nodes)
                 if segNode is None:
                     continue
                 shNode.CreateItem(segmentationsFolderItemID, segNode)

@@ -1,14 +1,12 @@
 import logging
-import math
 import xml.etree.ElementTree as ET
-import numpy as np
 from enum import IntEnum
 from pathlib import Path
 
 import vtk
 import slicer
 
-from SVHomeLib.utils import get_curve_point, ras_to_lps_matrix
+from SVHomeLib.utils import compute_points_per_segment, get_curve_point, ras_to_lps_matrix
 
 
 class PathMethod(IntEnum):
@@ -94,22 +92,9 @@ def read_legacy_pth_file(file_path: Path) -> slicer.vtkMRMLMarkupsCurveNode | No
     curve_node.SetAttribute("SVPathPlanning.SubdivisionType", subdiv_type)
     curve_node.SetAttribute("SVPathPlanning.SubdivisionValue", str(subdiv_value))
 
-    nc = curve_node.GetNumberOfControlPoints()
-    if method == PathMethod.TOTAL_NUMBER:
-        n_segs = max(1, nc - 1)
-        pts_per_seg = max(1, math.ceil((calculation_number - 1) / n_segs))
-    elif method == PathMethod.SUBDIVISION:
-        pts_per_seg = calculation_number
-    else:  # PathMethod.SPACING
-        if nc >= 2:
-            positions = np.zeros((nc, 3))
-            for i in range(nc):
-                curve_node.GetNthControlPointPosition(i, positions[i])
-            dists = np.linalg.norm(np.diff(positions, axis=0), axis=1)
-            pts_per_seg = max(1, int(dists.mean() / spacing))
-        else:
-            pts_per_seg = 1
-
+    # The same formula SVPathPlanning re-applies whenever control points are edited
+    # (recompute_path_if_needed), so a loaded path's dense point count survives its first edit.
+    pts_per_seg = compute_points_per_segment(curve_node, subdiv_type, subdiv_value)
     curve_node.SetNumberOfPointsPerInterpolatingSegment(pts_per_seg)
     return curve_node
 
@@ -132,6 +117,13 @@ def write_legacy_pth_file(curve_node: slicer.vtkMRMLMarkupsCurveNode, file_path:
         method = PathMethod(int(curve_node.GetAttribute("method") or 0))
         calculation_number = int(curve_node.GetAttribute("calculation_number") or 100)
         spacing = float(curve_node.GetAttribute("spacing") or 0.1)
+
+    # The <path_points> list written below is the Slicer curve's, so the header has to describe that
+    # same list: under Total Number, calculation_number is the point count. Subdivision Number (points per segment) and Spacing Based don't encode a total,
+    # so they are left alone.
+    num_points = curve_node.GetCurve().GetNumberOfPoints()
+    if method == PathMethod.TOTAL_NUMBER:
+        calculation_number = num_points
 
     path_attrs = {
         "id": curve_node.GetAttribute("id") or "0",
@@ -170,7 +162,6 @@ def write_legacy_pth_file(curve_node: slicer.vtkMRMLMarkupsCurveNode, file_path:
 
     # Write the dense, resampled path points with their tangent/rotation frame.
     path_points_element = ET.SubElement(path_element_tag, "path_points")
-    num_points = curve_node.GetCurve().GetNumberOfPoints()
     for i in range(num_points):
         # Go through get_curve_point rather than reading the curve-point-to-world matrix directly, so the
         # rotation written here is the same reference-pinned axis the reslice views and .ctgr files use.
