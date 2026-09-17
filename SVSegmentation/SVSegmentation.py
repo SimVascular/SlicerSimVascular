@@ -294,10 +294,12 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             for sliceViewName in ('Red', 'Yellow'):
                 sliceWidget = layoutManager.sliceWidget(sliceViewName)
                 sliceWidget.sliceController().sliceOffsetSlider().visible = False
+            self._setResliceWheelNavigation(True)
 
             # Re-apply the reformat from current UI state (path/volume/slider/size)
             self._updateReslice()
         else:
+            self._setResliceWheelNavigation(False)
             # Restore the layout that was active before reslice mode was entered
             layoutManager.setLayout(self._previousLayout)
             self._previousLayout = None
@@ -325,6 +327,39 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             slicer.util.getNode('vtkMRMLSliceNodeYellow').SetSliceVisible(self._previousSliceVisibility['Yellow'])
             slicer.util.getNode('vtkMRMLSliceNodeGreen').SetSliceVisible(self._previousSliceVisibility['Green'])
             self._previousSliceVisibility = None
+
+    def _setResliceWheelNavigation(self, enabled: bool) -> None:
+        """While the reslice layout is active, makes the mouse wheel in the Red/Yellow views step the
+        reslice slider one path point per notch, in place of Slicer's default slice browsing
+        (mirrors SVPathPlanning's reslice-mode wheel navigation)."""
+        layoutManager = slicer.app.layoutManager()
+        for sliceViewName in ('Red', 'Yellow'):
+            sliceWidget = layoutManager.sliceWidget(sliceViewName)
+            if sliceWidget is None:
+                continue
+            sliceView = sliceWidget.sliceView()
+            interactorObserver = sliceView.interactorObserver()
+            interactorObserver.SetActionEnabled(interactorObserver.BrowseSlice, not enabled)
+            if enabled:
+                self.addObserver(sliceView.interactor(), vtk.vtkCommand.MouseWheelForwardEvent, self.onResliceWheelForward)
+                self.addObserver(sliceView.interactor(), vtk.vtkCommand.MouseWheelBackwardEvent, self.onResliceWheelBackward)
+        if not enabled:
+            self.removeObservers(self.onResliceWheelForward)
+            self.removeObservers(self.onResliceWheelBackward)
+
+    def onResliceWheelForward(self, caller, event) -> None:
+        self._stepReslicePoint(caller, 1)
+
+    def onResliceWheelBackward(self, caller, event) -> None:
+        self._stepReslicePoint(caller, -1)
+
+    def _stepReslicePoint(self, interactor, step: int) -> None:
+        # Leave modified wheel events (e.g. Ctrl+wheel zoom) to Slicer
+        if interactor.GetControlKey() or interactor.GetShiftKey() or interactor.GetAltKey():
+            return
+        slider = self.ui.resliceDoubleSlider
+        if slider.enabled:
+            slider.value = slider.value + step
 
     def onSceneStartClose(self, caller, event) -> None:
         """Called just before the scene is closed."""
