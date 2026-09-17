@@ -138,8 +138,15 @@ def compute_points_per_segment(curveNode, subdivType: str, value: float) -> int:
     path_io.read_legacy_pth_file (which applies it when reconstructing a loaded .pth), so a path's
     dense point count does not change out from under the contours bound to it on the first edit."""
     if subdivType == "Total Number":
+        # The curve ends up with nSegments * pointsPerSegment + 1 points, so the exact answer is
+        # (value - 1) / nSegments. Round rather than floor: flooring loses a whole point per segment
+        # as soon as the division isn't exact, which for a many-segment path costs a sizeable
+        # fraction of the requested total (0141_H_AO_H's aorta: 50 segments, 200 requested -- 151
+        # points floored, 201 rounded, against SimVascular's own 201). A coarser curve means legacy
+        # contours snap to path points further from the plane they were drawn on (see
+        # contour_io._resolveContourPathPointIndex).
         nSegments = max(1, curveNode.GetNumberOfControlPoints() - 1)
-        return max(1, (int(value) - 1) // nSegments)
+        return max(1, round((int(value) - 1) / nSegments))
     elif subdivType == "Spacing Based":
         nc = curveNode.GetNumberOfControlPoints()
         if nc < 2:

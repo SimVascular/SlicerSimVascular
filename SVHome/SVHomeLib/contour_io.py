@@ -54,7 +54,14 @@ def read_legacy_ctgr_file(
     Each contour's SVSegmentation.PathPointIndex is re-derived from where the contour actually sits
     on the loaded curve, rather than taken from the file: the file's <path_point id> indexes
     SimVascular's own dense path-point list, which is not reproduced on load. See
-    _resolveContourPathPointIndex.
+    _resolveContourPathPointIndex. The id the file used is kept on the node as
+    SVSegmentation.LegacyPathPointIndex.
+
+    Each contour is then moved onto the reslice plane of the curve point it snapped to
+    (_placeOnPathPointPlane), so a contour is exactly where the reslice slider shows it: the
+    regenerated curve has no point that reproduces the plane SimVascular recorded, so contours left
+    at their file coordinates sit slightly off (and slightly tilted against) that plane and can miss
+    the 2D views entirely.
 
     Each <contour> is loaded as a markups node matching what manual contour creation produces (see
     SVSegmentation.py's createContourNode), using a sparse set of control points -- not
@@ -114,7 +121,7 @@ def read_legacy_ctgr_file(
 
     indexOwners: dict[int, str] = {}
     for contour_element in group_element.findall(".//contour"):
-        contourNode = _loadContour(contour_element, segNode, curvePoints)
+        contourNode = _loadContour(contour_element, segNode, path_node, curvePoints)
         if contourNode is None:
             continue
         index = int(contourNode.GetAttribute("SVSegmentation.PathPointIndex"))
@@ -161,7 +168,10 @@ _FREEHAND_SPLINE_CONTROL_POINT_TARGET = 12  # sparse points synthesized for free
 
 
 def _loadContour(
-    contour_element, segNode: slicer.vtkMRMLSegmentationNode, curvePoints: np.ndarray
+    contour_element,
+    segNode: slicer.vtkMRMLSegmentationNode,
+    pathNode: slicer.vtkMRMLMarkupsCurveNode,
+    curvePoints: np.ndarray,
 ) -> "slicer.vtkMRMLMarkupsNode | None":
     """Creates one contour markups node from a <contour> element and parents it under segNode
     (via the SVSegmentation.ContourGroupID attribute, matching createContourNode). Returns the new
@@ -171,44 +181,60 @@ def _loadContour(
         logging.warning("Skipping <contour> with no <path_point>")
         return None
     legacy_path_point_index = int(path_point_element.get("id"))
-    name = f"{segNode.GetName()}_contour_{legacy_path_point_index}"
     contour_type = contour_element.get("type")
 
+    # The sparse, editable points for this contour type (see this module's docstring), still at the
+    # coordinates the file recorded -- _placeOnPathPointPlane below moves them into place.
     if contour_type == "Circle":
         cp = _readPoints(contour_element, "control_points")
-        contourNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsCircleNode", name)
-        _setControlPoints(contourNode, [cp[0], cp[1]])
-        contourNode.SetNormalWorld(_readTangent(path_point_element))
-        markupsContourType = "Circle"
+        points = [cp[0], cp[1]]
+        nodeClass, markupsContourType = "vtkMRMLMarkupsCircleNode", "Circle"
     elif contour_type == "Ellipse":
         cp = _readPoints(contour_element, "control_points")
-        contourNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsEllipseNode", name)
         # index 0 = center, index 1 = unused scaling point, index 2/3 = the two axis points.
-        _setControlPoints(contourNode, [cp[0], cp[2], cp[3]])
-        contourNode.SetNormalWorld(_readTangent(path_point_element))
-        markupsContourType = "Ellipse"
+        points = [cp[0], cp[2], cp[3]]
+        nodeClass, markupsContourType = "vtkMRMLMarkupsEllipseNode", "Ellipse"
     elif contour_type in ("Polygon", "SplinePolygon", "TensionPolygon"):
         # index 0/1 are a center + scaling drag-handle pair every sv4guiContourPolygon-family type
         # carries (not real vertices); the actual editable points start at index 2.
-        cp = _readPoints(contour_element, "control_points")[2:]
-        contourNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsClosedCurveNode", name)
-        if contour_type == "Polygon":
-            contourNode.SetCurveTypeToLinear()
-            markupsContourType = "Polygon"
-        else:
-            contourNode.SetCurveTypeToCardinalSpline()
-            markupsContourType = "SplinePolygon"
-        _setControlPoints(contourNode, cp)
+        points = _readPoints(contour_element, "control_points")[2:]
+        nodeClass = "vtkMRMLMarkupsClosedCurveNode"
+        markupsContourType = "Polygon" if contour_type == "Polygon" else "SplinePolygon"
     else:
         # Plain freehand ("Contour") or per-slice thresholded ("Threshold"):
         # treat it as a spline poly and synthesize sparse control points by sampling every Nth
         # boundary point.
         boundary = _readPoints(contour_element, "contour_points")
-        contourNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsClosedCurveNode", name)
-        contourNode.SetCurveTypeToCardinalSpline()
         stride = max(1, round(len(boundary) / _FREEHAND_SPLINE_CONTROL_POINT_TARGET))
-        _setControlPoints(contourNode, boundary[::stride])
-        markupsContourType = "SplinePolygon"
+        points = boundary[::stride]
+        nodeClass, markupsContourType = "vtkMRMLMarkupsClosedCurveNode", "SplinePolygon"
+
+    # Where the file put this contour: the plane origin it was drawn on, the curve point that lands
+    # closest to it, and that curve point's own reslice plane.
+    origin = _readPathPointPos(path_point_element)
+    if origin is None:
+        origin = np.mean(points, axis=0)
+    path_point_index = _resolveContourPathPointIndex(
+        origin, curvePoints, legacy_path_point_index, segNode.GetName()
+    )
+    frame = get_curve_point(pathNode, path_point_index)
+    normal = _readTangent(path_point_element)
+    if normal is None:
+        normal = _bestFitPlaneNormal(points) if len(points) >= 3 else frame.tangent
+    points = _placeOnPathPointPlane(points, origin, normal, frame)
+
+    contourNode = slicer.mrmlScene.AddNewNodeByClass(
+        nodeClass, f"{segNode.GetName()}_contour_{path_point_index}"
+    )
+    if markupsContourType == "Polygon":
+        contourNode.SetCurveTypeToLinear()
+    elif markupsContourType == "SplinePolygon":
+        contourNode.SetCurveTypeToCardinalSpline()
+    _setControlPoints(contourNode, points)
+    if markupsContourType in ("Circle", "Ellipse"):
+        # A circle's 2 control points don't determine a plane on their own, and an ellipse stores its
+        # orientation explicitly -- same fix-up SVSegmentation's pasteContourPointsInPathFrame applies.
+        contourNode.SetNormalWorld(list(frame.tangent))
 
     contourNode.CreateDefaultDisplayNodes()
     display_node = contourNode.GetDisplayNode()
@@ -217,14 +243,8 @@ def _loadContour(
     contourNode.SetAttribute("SVContour", "1")
     contourNode.SetAttribute("SVSegmentation.ContourGroupID", segNode.GetID())
     contourNode.SetAttribute("SVSegmentation.ContourType", markupsContourType)
-
-    path_point_index = _resolveContourPathPointIndex(
-        path_point_element, contourNode, curvePoints, legacy_path_point_index
-    )
     contourNode.SetAttribute("SVSegmentation.PathPointIndex", str(path_point_index))
-    if path_point_index != legacy_path_point_index:
-        # Name after the index actually in use, matching createContourNode's convention.
-        contourNode.SetName(f"{segNode.GetName()}_contour_{path_point_index}")
+    contourNode.SetAttribute("SVSegmentation.LegacyPathPointIndex", str(legacy_path_point_index))
     return contourNode
 
 
@@ -249,15 +269,17 @@ def _readPoints(contour_element, pointsTag: str) -> list[list[float]]:
     return points
 
 
-def _readTangent(path_point_element) -> list[float]:
-    """Reads <path_point>/<tangent> x/y/z, converting LPS to RAS (negate x, y). Used as the
-    reslice-plane normal for Circle/Ellipse contours, which can't derive one from their own
-    control points."""
+def _readTangent(path_point_element) -> "np.ndarray | None":
+    """Reads <path_point>/<tangent> x/y/z, converting LPS to RAS (negate x, y) -- the normal of the
+    plane SimVascular recorded this contour on. None if the element has no <tangent>."""
     tangent_element = path_point_element.find("tangent")
-    x = float(tangent_element.get("x"))
-    y = float(tangent_element.get("y"))
-    z = float(tangent_element.get("z"))
-    return [-x, -y, z]
+    if tangent_element is None:
+        return None
+    return np.array([
+        -float(tangent_element.get("x")),
+        -float(tangent_element.get("y")),
+        float(tangent_element.get("z")),
+    ])
 
 
 def _readPathPointPos(path_point_element) -> "np.ndarray | None":
@@ -274,33 +296,55 @@ def _readPathPointPos(path_point_element) -> "np.ndarray | None":
 
 
 def _resolveContourPathPointIndex(
-    path_point_element, contourNode, curvePoints: np.ndarray, legacy_index: int
+    anchor: np.ndarray, curvePoints: np.ndarray, legacy_index: int, group_name: str
 ) -> int:
-    """The index of the dense curve point this contour actually sits on.
+    """The index of the dense curve point this contour sits on, given the plane origin SimVascular
+    recorded for it (`anchor`, RAS).
 
     The <path_point id> in the file indexes SimVascular's *own* densified path-point list, which
     read_legacy_pth_file does not reproduce -- it regenerates the dense curve from <control_points>,
     and SimVascular's sampling is not reconstructible from the file's attributes.
-    Re-derive it from geometry instead, anchored on the plane origin
-    SimVascular recorded for this contour, falling back to the contour's own centroid."""
-    anchor = _readPathPointPos(path_point_element)
-    if anchor is None:
-        anchor = np.mean(
-            [
-                contourNode.GetNthControlPointPositionWorld(i)
-                for i in range(contourNode.GetNumberOfControlPoints())
-            ],
-            axis=0,
-        )
+    Re-derive it from geometry instead."""
     index = closest_curve_point_index(curvePoints, anchor)
     distance = float(np.linalg.norm(curvePoints[index] - anchor)) if len(curvePoints) else float("inf")
     if distance > _CONTOUR_SNAP_WARN_MM:
         logging.warning(
-            f"Contour '{contourNode.GetName()}' snapped to path point {index}, {distance:.2f} mm "
-            f"from the plane origin recorded in the file (legacy id {legacy_index}). It may belong "
-            "to a different path, or the path's control points may have changed since."
+            f"Contour {legacy_index} of '{group_name}' snapped to path point {index}, "
+            f"{distance:.2f} mm from the plane origin recorded in the file."
         )
     return index
+
+
+def _bestFitPlaneNormal(points) -> np.ndarray:
+    """Unit normal of the best-fit plane through `points`: the direction of least spread, i.e. the
+    singular vector of the centred points with the smallest singular value. Only used for a contour
+    whose <path_point> records no <tangent> to take the plane normal from."""
+    centred = np.asarray(points, dtype=float) - np.mean(points, axis=0)
+    return np.linalg.svd(centred)[2][-1]
+
+
+def _placeOnPathPointPlane(points, origin: np.ndarray, normal: np.ndarray, frame) -> list:
+    """Moves a contour from the plane the file recorded it on (`origin` + `normal`, RAS) onto the
+    reslice plane of the curve point it snapped to (`frame`), as the rigid motion that takes one
+    plane onto the other by the smallest rotation: the contour's shape and its orientation relative
+    to the vessel are unchanged, and the motion is the identity where the two planes already agree.
+
+    NOTE: the nearest curve point sits a fraction of the point spacing away from the recorded origin, and its tangent differs from
+    the recorded one by up to a few degrees (the curve is a Kochanek spline through the .pth's
+    control points, not SimVascular's own dense sampling -- see read_legacy_pth_file)."""
+    target = frame.normal
+    normal = np.asarray(normal, dtype=float)
+    normal = normal / np.linalg.norm(normal)
+    # Both describe the same plane either way up; take the reading that keeps the rotation below 90
+    # degrees, so a contour is never turned over onto its own back.
+    if np.dot(normal, target) < 0:
+        normal = -normal
+    # Rodrigues' rotation taking `normal` onto `target`, the same construction get_frame uses.
+    v = np.cross(normal, target)
+    c = float(np.dot(normal, target))
+    vx = np.array([[0.0, -v[2], v[1]], [v[2], 0.0, -v[0]], [-v[1], v[0], 0.0]])
+    rotation = np.eye(3) + vx + vx @ vx / (1.0 + c)
+    return [list(frame.pos + rotation @ (np.asarray(p, dtype=float) - origin)) for p in points]
 
 
 def write_legacy_ctgr_file(segNode: "slicer.vtkMRMLSegmentationNode", file_path: str | Path) -> None:
@@ -411,6 +455,9 @@ def _writeContour(timestep_element, contourID: int, contourNode, pathNode, ras_t
     }
     contour_element = ET.SubElement(timestep_element, "contour", contour_attrs)
 
+    # The index written here is the Slicer one, never SVSegmentation.LegacyPathPointIndex: it has to
+    # index the <path_points> list of the .pth written alongside this file, which write_legacy_pth_file
+    # fills from this same curve (and sizes with the same calculation_number).
     frame = get_curve_point(pathNode, pathPointIndex)
     path_point_element = ET.SubElement(contour_element, "path_point", {"id": str(pathPointIndex)})
     _writePoint(path_point_element, "pos", frame.pos, ras_to_lps)
