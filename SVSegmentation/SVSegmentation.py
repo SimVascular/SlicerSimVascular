@@ -17,7 +17,6 @@ from slicer.parameterNodeWrapper import (
 )
 
 from slicer import vtkMRMLScalarVolumeNode
-from SVPathPlanning import SVPathPlanningLogic
 from SVHomeLib.custom_layouts import RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML
 
 
@@ -271,14 +270,9 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             # Switch to the custom layout, remembering the previous one so it can be restored later
             self._previousLayout = layoutManager.layout
             layoutManager.setLayout(RESLICE_LAYOUT_ID)
-
-            # Show the gradient-magnitude volume in Yellow's background, to help place contours.
-            # computeGradientVolume caches its result per source volume, so this only actually
-            # computes anything the first time a given volume is reslice-activated.
             volumeNode = self._currentInputVolume()
             if volumeNode is not None:
-                gradientVolumeNode = slicer.util.getModuleLogic("SVPathPlanning").computeGradientVolume(volumeNode)
-                slicer.util.getNode('vtkMRMLSliceCompositeNodeYellow').SetBackgroundVolumeID(gradientVolumeNode.GetID())
+                slicer.util.getNode('vtkMRMLSliceCompositeNodeYellow').SetBackgroundVolumeID(volumeNode.GetID())
 
             # Save current slice visibility so it can be restored later
             # show only the Red slice plane in the 3D view while segmenting
