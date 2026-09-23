@@ -7,12 +7,17 @@ import numpy as np
 import vtk
 import slicer
 
-from SVHomeLib.utils import (
+from SVHomeLib.utils import ras_to_lps_matrix
+from SVPathPlanningLib.reslice import (
     closest_curve_point_index,
-    find_group_contour_nodes,
     get_curve_point,
     get_curve_points,
-    ras_to_lps_matrix,
+)
+from SVSegmentationLib.contours import (
+    ContourType,
+    create_contour_group,
+    create_contour_node,
+    find_group_contour_nodes,
 )
 
 # Fallback <lofting_parameters> values for a contour group that was never loaded from a legacy
@@ -64,8 +69,8 @@ def read_legacy_ctgr_file(
     on the regenerated curve reproduces the plane SimVascular recorded, so a contour left at its file
     coordinates sits tilted off that plane and can miss the 2D views entirely.
 
-    Each <contour> is loaded as a markups node matching what manual contour creation produces (see
-    SVSegmentation.py's createContourNode), using a sparse set of control points -- not
+    Each <contour> is loaded as a markups node matching what manual contour creation produces (via
+    contours.create_contour_node), using a sparse set of control points -- not
     <contour_points>, SimVascular's own densified render of the boundary -- as the node's editable
     points, same as native SimVascular itself does:
     - Circle/Ellipse: vtkMRMLMarkupsCircleNode/EllipseNode from <control_points> (center + radius
@@ -102,10 +107,7 @@ def read_legacy_ctgr_file(
         return 0
 
     shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-    group_name = file_path.stem
-    group_item_id = shNode.CreateFolderItem(segmentations_folder_item_id, group_name)
-    shNode.SetItemAttribute(group_item_id, "SVContourGroup", "1")
-    shNode.SetItemAttribute(group_item_id, "SVSegmentation.PathNodeID", path_node.GetID())
+    group_item_id = create_contour_group(file_path.stem, path_node, segmentations_folder_item_id)
 
     reslice_size = group_element.get("reslice_size")
     if reslice_size and not path_node.GetAttribute("reslice_size"):
@@ -125,7 +127,7 @@ def read_legacy_ctgr_file(
 
     indexOwners: dict[int, str] = {}
     for contour_element in group_element.findall(".//contour"):
-        contourNode = _loadContour(contour_element, group_name, path_node, curvePoints)
+        contourNode = _loadContour(contour_element, group_item_id, path_node, curvePoints)
         if contourNode is None:
             continue
         index = int(contourNode.GetAttribute("SVSegmentation.PathPointIndex"))
@@ -147,11 +149,8 @@ def _find_path_node(
     """Finds the already-loaded SVPath-tagged curve node matching a legacy path id (as set on the
     node by path_io.read_legacy_pth_file), falling back to matching its name.
 
-    `path_nodes` is the candidate list to search: pass the paths of the project being loaded. Legacy
-    path ids are only unique *within* a project, while a scene can hold several projects at once, so
-    searching the whole scene lets one project's path win another's id match -- 0059_H_PULMFON_TAT's
-    RMB.pth and 0061_H_PULMGLN_SVD's RML.ctgr both use id 400. Defaults to every SVPath node in the
-    scene when not given."""
+    `path_nodes` is the candidate list to search: pass the paths of the project being loaded.
+    Defaults to every SVPath node in the scene when not given."""
     if path_nodes is None:
         path_nodes = [
             node for node in slicer.util.getNodesByClass("vtkMRMLMarkupsCurveNode")
@@ -174,13 +173,14 @@ _FREEHAND_SPLINE_CONTROL_POINT_TARGET = 12  # sparse points synthesized for free
 
 def _loadContour(
     contour_element,
-    groupName: str,
+    groupItemID: int,
     pathNode: slicer.vtkMRMLMarkupsCurveNode,
     curvePoints: np.ndarray,
 ) -> "slicer.vtkMRMLMarkupsNode | None":
-    """Creates one contour markups node from a <contour> element and binds it to its contour group
-    (via the SVSegmentation.ContourGroupName attribute, matching createContourNode). Returns the new
-    node, or None if the element could not be read."""
+    """Creates one contour markups node from a <contour> element. Everything about the node that is
+    not specific to the legacy format -- its class, curve type, name and SVContour attributes -- comes
+    from create_contour_node, so a loaded contour is indistinguishable from a manually placed one.
+    Returns the new node, or None if the element could not be read."""
     path_point_element = contour_element.find("path_point")
     if path_point_element is None:
         logging.warning("Skipping <contour> with no <path_point>")
@@ -193,17 +193,16 @@ def _loadContour(
     if contour_type == "Circle":
         cp = _readPoints(contour_element, "control_points")
         points = [cp[0], cp[1]]
-        nodeClass, markupsContourType = "vtkMRMLMarkupsCircleNode", "Circle"
+        markupsContourType = "Circle"
     elif contour_type == "Ellipse":
         cp = _readPoints(contour_element, "control_points")
         # index 0 = center, index 1 = unused scaling point, index 2/3 = the two axis points.
         points = [cp[0], cp[2], cp[3]]
-        nodeClass, markupsContourType = "vtkMRMLMarkupsEllipseNode", "Ellipse"
+        markupsContourType = "Ellipse"
     elif contour_type in ("Polygon", "SplinePolygon", "TensionPolygon"):
         # index 0/1 are a center + scaling drag-handle pair every sv4guiContourPolygon-family type
         # carries (not real vertices); the actual editable points start at index 2.
         points = _readPoints(contour_element, "control_points")[2:]
-        nodeClass = "vtkMRMLMarkupsClosedCurveNode"
         markupsContourType = "Polygon" if contour_type == "Polygon" else "SplinePolygon"
     else:
         # Plain freehand ("Contour") or per-slice thresholded ("Threshold"):
@@ -212,7 +211,7 @@ def _loadContour(
         boundary = _readPoints(contour_element, "contour_points")
         stride = max(1, round(len(boundary) / _FREEHAND_SPLINE_CONTROL_POINT_TARGET))
         points = boundary[::stride]
-        nodeClass, markupsContourType = "vtkMRMLMarkupsClosedCurveNode", "SplinePolygon"
+        markupsContourType = "SplinePolygon"
 
     # Where the file put this contour: the plane origin it was drawn on, the curve point that lands
     # closest to it, and that curve point's own reslice plane.
@@ -220,7 +219,7 @@ def _loadContour(
     if origin is None:
         origin = np.mean(points, axis=0)
     path_point_index = _resolveContourPathPointIndex(
-        origin, curvePoints, legacy_path_point_index, groupName
+        origin, curvePoints, legacy_path_point_index, groupItemID
     )
     frame = get_curve_point(pathNode, path_point_index)
     normal = _readTangent(path_point_element)
@@ -228,28 +227,20 @@ def _loadContour(
         normal = _bestFitPlaneNormal(points) if len(points) >= 3 else frame.tangent
     points = _placeOnPathPointPlane(points, origin, normal, frame)
 
-    contourNode = slicer.mrmlScene.AddNewNodeByClass(
-        nodeClass, f"{groupName}_contour_{path_point_index}"
+    contourNode = create_contour_node(
+        groupItemID, ContourType(markupsContourType), path_point_index
     )
-    if markupsContourType == "Polygon":
-        contourNode.SetCurveTypeToLinear()
-    elif markupsContourType == "SplinePolygon":
-        contourNode.SetCurveTypeToCardinalSpline()
     _setControlPoints(contourNode, points)
     if markupsContourType in ("Circle", "Ellipse"):
         # A circle's 2 control points don't determine a plane on their own, and an ellipse stores its
-        # orientation explicitly -- same fix-up SVSegmentation's pasteContourPointsInPathFrame applies.
+        # orientation explicitly.
         contourNode.SetNormalWorld(list(frame.tangent))
 
-    contourNode.CreateDefaultDisplayNodes()
     display_node = contourNode.GetDisplayNode()
     display_node.SetVisibility(False)
     display_node.SetPropertiesLabelVisibility(False)
-    display_node.SetGlyphScale(1.0)  # matches SVSegmentationLogic.createContourNode
-    contourNode.SetAttribute("SVContour", "1")
-    contourNode.SetAttribute("SVSegmentation.ContourGroupName", groupName)
-    contourNode.SetAttribute("SVSegmentation.ContourType", markupsContourType)
-    contourNode.SetAttribute("SVSegmentation.PathPointIndex", str(path_point_index))
+    # The file's own path-point id, kept for reference; SVSegmentation.PathPointIndex holds the index
+    # re-derived against the loaded curve (see _resolveContourPathPointIndex).
     contourNode.SetAttribute("SVSegmentation.LegacyPathPointIndex", str(legacy_path_point_index))
     return contourNode
 
@@ -302,7 +293,7 @@ def _readPathPointPos(path_point_element) -> "np.ndarray | None":
 
 
 def _resolveContourPathPointIndex(
-    anchor: np.ndarray, curvePoints: np.ndarray, legacy_index: int, group_name: str
+    anchor: np.ndarray, curvePoints: np.ndarray, legacy_index: int, groupItemID: int
 ) -> int:
     """The index of the dense curve point this contour sits on, derived from the plane origin
     SimVascular recorded for it (`anchor`, RAS).
@@ -313,8 +304,9 @@ def _resolveContourPathPointIndex(
     index = closest_curve_point_index(curvePoints, anchor)
     distance = float(np.linalg.norm(curvePoints[index] - anchor)) if len(curvePoints) else float("inf")
     if distance > _CONTOUR_SNAP_WARN_MM:
+        groupName = slicer.mrmlScene.GetSubjectHierarchyNode().GetItemName(groupItemID)
         logging.warning(
-            f"Contour {legacy_index} of '{group_name}' snapped to path point {index}, "
+            f"Contour {legacy_index} of '{groupName}' snapped to path point {index}, "
             f"{distance:.2f} mm from the plane origin recorded in the file."
         )
     return index
@@ -358,7 +350,7 @@ def write_legacy_ctgr_file(groupItemID: int, file_path: str | Path) -> None:
 
     A contour group's contour markups nodes are reachable via the SVSegmentation.ContourGroupName
     back-attribute each contour node carries -- so this does its own scene scan for them (see
-    utils.find_group_contour_nodes), ordered by SVSegmentation.PathPointIndex for a deterministic
+    contours.find_group_contour_nodes), ordered by SVSegmentation.PathPointIndex for a deterministic
     <contour id="N"> sequence.
     """
     file_path = Path(file_path)

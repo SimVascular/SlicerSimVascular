@@ -4,6 +4,9 @@ set(MODULE_NAME SVSegmentation)
 #-----------------------------------------------------------------------------
 set(MODULE_PYTHON_SCRIPTS
   ${MODULE_NAME}.py
+  SVSegmentationLib/__init__.py
+  SVSegmentationLib/contours.py
+  SVSegmentationLib/contour_io.py
   )
 
 set(MODULE_PYTHON_RESOURCES

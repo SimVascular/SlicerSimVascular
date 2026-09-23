@@ -6,7 +6,8 @@ from pathlib import Path
 import vtk
 import slicer
 
-from SVHomeLib.utils import compute_points_per_segment, get_curve_point, ras_to_lps_matrix
+from SVHomeLib.utils import ras_to_lps_matrix
+from SVPathPlanningLib.reslice import compute_points_per_segment, get_curve_point
 
 
 class PathMethod(IntEnum):

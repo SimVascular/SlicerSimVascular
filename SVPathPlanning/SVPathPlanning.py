@@ -15,13 +15,14 @@ from slicer.parameterNodeWrapper import (
     parameterNodeWrapper,
 )
 from SVHomeLib.custom_layouts import RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML
-from SVHomeLib.utils import (
+from SVPathPlanningLib.reslice import (
     CurveFramePoint,
     closest_curve_point_index,
     compute_points_per_segment,
     get_curve_point,
     get_curve_points,
 )
+from SVPathPlanningLib.path_io import read_legacy_pth_file, write_legacy_pth_file
 
 
 #
@@ -1237,7 +1238,7 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
         subdivType: str,
         value: float,
     ) -> int:
-        # Shared with path_io.read_legacy_pth_file -- see SVHomeLib.utils.compute_points_per_segment.
+        # Shared with path_io.read_legacy_pth_file -- see SVPathPlanningLib.reslice.compute_points_per_segment.
         return compute_points_per_segment(curveNode, subdivType, value)
 
     def smooth_control_points(
@@ -1324,13 +1325,23 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
         curveNode.InsertControlPoint(toIndex, pos, label)
         curveNode.EndModify(wasModifying)
 
+    def read_legacy_path(self, file_path) -> "slicer.vtkMRMLMarkupsCurveNode":
+        """Load a SimVascular .pth file as a path curve node. SVHome calls this while loading a
+        legacy project."""
+        return read_legacy_pth_file(file_path)
+
+    def write_legacy_path(self, curveNode, file_path) -> None:
+        """Write a path curve node out as a SimVascular .pth file. SVHome calls this while saving a
+        legacy project."""
+        write_legacy_pth_file(curveNode, file_path)
+
     def get_path_point(
         self,
         curveNode: slicer.vtkMRMLMarkupsCurveNode,
         index: int,
     ) -> PathPoint:
         """Get the position, tangent, and rotation of the dense curve point at `index`
-        (see SVHomeLib.utils.get_curve_point)."""
+        (see SVPathPlanningLib.reslice.get_curve_point)."""
         frame = get_curve_point(curveNode, index)
         return PathPoint(pos=frame.pos, tangent=frame.tangent, rotation=frame.rotation, binormal=frame.binormal, id=index)
 

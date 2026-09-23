@@ -4,6 +4,9 @@ set(MODULE_NAME SVPathPlanning)
 #-----------------------------------------------------------------------------
 set(MODULE_PYTHON_SCRIPTS
   ${MODULE_NAME}.py
+  SVPathPlanningLib/__init__.py
+  SVPathPlanningLib/reslice.py
+  SVPathPlanningLib/path_io.py
   )
 
 set(MODULE_PYTHON_RESOURCES

@@ -1,5 +1,4 @@
 import logging
-from enum import Enum
 from typing import Annotated
 
 import numpy as np
@@ -18,37 +17,16 @@ from slicer.parameterNodeWrapper import (
 
 from slicer import vtkMRMLScalarVolumeNode
 from SVHomeLib.custom_layouts import RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML
-from SVHomeLib.utils import (
+from SVPathPlanningLib.reslice import get_curve_points
+from SVSegmentationLib.contours import (
+    ContourType,
+    create_contour_group,
+    create_contour_node,
     find_group_contour_nodes,
-    get_curve_points,
     get_or_create_segmentations_folder,
     list_contour_group_items,
 )
-
-
-#
-# ContourType
-#
-
-
-class ContourType(Enum):
-    POLYGON = "Polygon"
-    SPLINE_POLYGON = "SplinePolygon"
-    CIRCLE = "Circle"
-    ELLIPSE = "Ellipse"
-
-
-_CONTOUR_CURVE_TYPE = {
-    ContourType.POLYGON: 0, # Linear
-    ContourType.SPLINE_POLYGON: 1, # Cardinal Spline
-}
-
-_CONTOUR_NODE_CLASS = {
-    ContourType.POLYGON: "vtkMRMLMarkupsClosedCurveNode",
-    ContourType.SPLINE_POLYGON: "vtkMRMLMarkupsClosedCurveNode",
-    ContourType.CIRCLE: "vtkMRMLMarkupsCircleNode",
-    ContourType.ELLIPSE: "vtkMRMLMarkupsEllipseNode",
-}
+from SVSegmentationLib.contour_io import read_legacy_ctgr_file, write_legacy_ctgr_file
 
 
 #
@@ -793,31 +771,31 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
     def createContourGroup(self, name: str, pathNode, segmentationsFolderItemID: int) -> int:
         """Create a new contour-group folder associated with a path curve node, and return its item
         id. The caller is responsible for `name` being unique among the folder's contour groups."""
-        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        groupItemID = shNode.CreateFolderItem(segmentationsFolderItemID, name)
-        shNode.SetItemAttribute(groupItemID, "SVContourGroup", "1")
-        shNode.SetItemAttribute(groupItemID, "SVSegmentation.PathNodeID", pathNode.GetID())
-        return groupItemID
+        return create_contour_group(name, pathNode, segmentationsFolderItemID)
 
     def createContourNode(
         self, groupItemID: int, contourType: ContourType, pathPointIndex: int
     ) -> "slicer.vtkMRMLMarkupsNode":
         """Create a new contour markups node of the given style, belonging to the contour group
         folder groupItemID, at the given dense path-point index."""
-        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        groupName = shNode.GetItemName(groupItemID)
-        name = f"{groupName}_contour_{pathPointIndex}"
-        contourNode = slicer.mrmlScene.AddNewNodeByClass(_CONTOUR_NODE_CLASS[contourType], name)
-        if contourType in _CONTOUR_CURVE_TYPE:
-            contourNode.SetCurveType(_CONTOUR_CURVE_TYPE[contourType])
-        contourNode.SetAttribute("SVContour", "1")
-        contourNode.SetAttribute("SVSegmentation.ContourGroupName", groupName)
-        contourNode.SetAttribute("SVSegmentation.ContourType", contourType.value)
-        contourNode.SetAttribute("SVSegmentation.PathPointIndex", str(pathPointIndex))
-        # Reduce default glyph size
-        contourNode.CreateDefaultDisplayNodes()
-        contourNode.GetDisplayNode().SetGlyphScale(1.0)
-        return contourNode
+        return create_contour_node(groupItemID, contourType, pathPointIndex)
+
+    def listContourGroupItems(self, segmentationsFolderItemID: int) -> list[int]:
+        """The contour group folder items under a project's "Segmentations" folder. Exposed on the
+        logic so SVHome can reach it without importing this module's package."""
+        return list_contour_group_items(segmentationsFolderItemID)
+
+    def readLegacyContourGroup(
+        self, filePath, segmentationsFolderItemID: int, pathNodes: list | None = None
+    ) -> int:
+        """Load a SimVascular .ctgr file as a contour group, returning its folder item id (0 on
+        failure). SVHome calls this while loading a legacy project."""
+        return read_legacy_ctgr_file(filePath, segmentationsFolderItemID, pathNodes)
+
+    def writeLegacyContourGroup(self, groupItemID: int, filePath) -> None:
+        """Write a contour group out as a SimVascular .ctgr file. SVHome calls this while saving a
+        legacy project."""
+        write_legacy_ctgr_file(groupItemID, filePath)
 
     def findContourAtPathPoint(self, groupItemID: int, pathPointIndex: int) -> "slicer.vtkMRMLMarkupsNode | None":
         """The contour markups node in a contour group placed at the given dense path-point index,

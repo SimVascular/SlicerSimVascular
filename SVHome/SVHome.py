@@ -15,9 +15,7 @@ from slicer.parameterNodeWrapper import (
 )
 
 from slicer import vtkMRMLScalarVolumeNode
-from SVHomeLib.path_io import read_legacy_pth_file, write_legacy_pth_file
-from SVHomeLib.contour_io import read_legacy_ctgr_file, write_legacy_ctgr_file
-from SVHomeLib.utils import SV_PROJECT_FOLDERS, list_contour_group_items
+from SVHomeLib.utils import SV_PROJECT_FOLDERS
 
 
 class CreateSVProjectDialog(qt.QDialog):
@@ -551,7 +549,10 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         """Returns the item id of every contour group folder directly under projectItemID's
         "Segmentations" subfolder. Item ids, not nodes, unlike the listings above."""
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        return list_contour_group_items(shNode.GetItemChildWithName(projectItemID, "Segmentations"))
+        segLogic = slicer.util.getModuleLogic("SVSegmentation")
+        return segLogic.listContourGroupItems(
+            shNode.GetItemChildWithName(projectItemID, "Segmentations")
+        )
 
     def get_project_volume(self, projectItemID: int) -> vtkMRMLScalarVolumeNode | None:
         """Returns the project's volume -- a project should only have one. Logs a warning and
@@ -632,7 +633,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
 
     def _save_legacy_paths_folder(self, folder_dir: Path) -> None:
         """Writes every SVPath-tagged markups curve node in the scene out as a
-        legacy .pth file (see write_legacy_pth_file)."""
+        legacy .pth file (see SVPathPlanningLogic.write_legacy_path)."""
 
         # TODO: This assumes that a single project is loaded in the scene. 
         # Add support for possibly multiple projects in the scene by checking the parent subject hierarchy item of each path node.
@@ -644,10 +645,11 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
             return
 
         folder_dir.mkdir(parents=True, exist_ok=True)
+        pathLogic = slicer.util.getModuleLogic("SVPathPlanning")
         for node in path_nodes:
             file_path = folder_dir / f"{node.GetName()}.pth"
             try:
-                write_legacy_pth_file(node, file_path)
+                pathLogic.write_legacy_path(node, file_path)
             except Exception as e:
                 raise RuntimeError(f"Failed to save path '{node.GetName()}' to {file_path}: {e}")
 
@@ -657,7 +659,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
 
     def _save_legacy_segmentations_folder(self, folder_dir: Path) -> None:
         """Writes every SVContourGroup-tagged folder in the active project out as a legacy .ctgr
-        file (see write_legacy_ctgr_file)."""
+        file (see SVSegmentationLogic.writeLegacyContourGroup)."""
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         projectItemID = self.get_active_project_item_id()
         group_item_ids = self.list_project_segmentations(projectItemID) if projectItemID else []
@@ -665,11 +667,12 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
             return
 
         folder_dir.mkdir(parents=True, exist_ok=True)
+        segLogic = slicer.util.getModuleLogic("SVSegmentation")
         for groupItemID in group_item_ids:
             groupName = shNode.GetItemName(groupItemID)
             file_path = folder_dir / f"{groupName}.ctgr"
             try:
-                write_legacy_ctgr_file(groupItemID, file_path)
+                segLogic.writeLegacyContourGroup(groupItemID, file_path)
             except Exception as e:
                 raise RuntimeError(f"Failed to save contour group '{groupName}' to {file_path}: {e}")
 
@@ -859,7 +862,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         self, folder_dir: Path, shNode, segmentationsFolderItemID, projectItemID
     ) -> None:
         """Loads each .ctgr file in the Segmentations folder as a contour-group folder
-        (see read_legacy_ctgr_file) under segmentationsFolderItemID.
+        (see SVSegmentationLogic.readLegacyContourGroup) under segmentationsFolderItemID.
 
         Contour groups are matched only against *this* project's paths: legacy path ids are unique
         within a project, not across the several a scene can hold at once (see _find_path_node).
@@ -867,6 +870,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
 
         TODO: extension to read: .s3d"""
         path_nodes = self.list_project_paths(projectItemID)
+        segLogic = slicer.util.getModuleLogic("SVSegmentation")
         for f in folder_dir.iterdir():
             if not f.is_file():
                 continue
@@ -874,11 +878,12 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                 logging.warning(f"Detected unknown file {f} in segmentations folder")
                 continue
             try:
-                groupItemID = read_legacy_ctgr_file(f, segmentationsFolderItemID, path_nodes)
+                groupItemID = segLogic.readLegacyContourGroup(
+                    f, segmentationsFolderItemID, path_nodes
+                )
                 if not groupItemID:
                     continue
-                # Collapsed by default -- a contour group's contours are clutter in the project
-                # tree view until the user wants to look at them.
+                # Collapsed by default
                 shNode.SetItemExpanded(groupItemID, False)
             except Exception as e:
                 raise RuntimeError(f"Failed to load {f}: {e}")
@@ -977,7 +982,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         return matrix
 
     def _read_data_from_pth_file(self, file_path: Path) -> slicer.vtkMRMLMarkupsCurveNode | None:
-        path_curve_node = read_legacy_pth_file(file_path)
+        path_curve_node = slicer.util.getModuleLogic("SVPathPlanning").read_legacy_path(file_path)
         # Turn off visibility and name label by default
         if path_curve_node is not None:
             display_node = path_curve_node.GetDisplayNode()
