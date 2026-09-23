@@ -17,6 +17,44 @@ SV_PROJECT_FOLDERS = [
 ]
 
 
+def get_or_create_segmentations_folder(projectItemID: int) -> int:
+    """The project's "Segmentations" folder item, creating it if it doesn't exist."""
+    shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+    folderItemID = shNode.GetItemChildWithName(projectItemID, "Segmentations")
+    if not folderItemID:
+        folderItemID = shNode.CreateFolderItem(projectItemID, "Segmentations")
+    return folderItemID
+
+
+def list_contour_group_items(segmentationsFolderItemID: int) -> list[int]:
+    """The contour group folder items directly under a project's "Segmentations" folder."""
+    shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+    if not segmentationsFolderItemID:
+        return []
+    childItemIDs = vtk.vtkIdList()
+    shNode.GetItemChildren(segmentationsFolderItemID, childItemIDs)
+    return [
+        childItemIDs.GetId(i)
+        for i in range(childItemIDs.GetNumberOfIds())
+        if shNode.GetItemAttribute(childItemIDs.GetId(i), "SVContourGroup") == "1"
+    ]
+
+
+def find_group_contour_nodes(groupName: str) -> list:
+    """A contour group's contour markups nodes, sorted by path point index.
+
+    Contours name their group rather than pointing at its folder item: item ids are renumbered on
+    every scene load, while names and attributes are saved with the scene. Group names are kept
+    unique when a group is created."""
+    contourNodes = [
+        node for node in slicer.util.getNodesByClass("vtkMRMLMarkupsNode")
+        if node.GetAttribute("SVContour") == "1"
+        and node.GetAttribute("SVSegmentation.ContourGroupName") == groupName
+    ]
+    contourNodes.sort(key=lambda node: int(node.GetAttribute("SVSegmentation.PathPointIndex")))
+    return contourNodes
+
+
 def ras_to_lps_matrix() -> vtk.vtkMatrix4x4:
     """SimVascular legacy XML files (.pth, .ctgr) store points/vectors in LPS;
     Slicer nodes use RAS."""

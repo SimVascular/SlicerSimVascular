@@ -18,7 +18,12 @@ from slicer.parameterNodeWrapper import (
 
 from slicer import vtkMRMLScalarVolumeNode
 from SVHomeLib.custom_layouts import RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML
-from SVHomeLib.utils import get_curve_points
+from SVHomeLib.utils import (
+    find_group_contour_nodes,
+    get_curve_points,
+    get_or_create_segmentations_folder,
+    list_contour_group_items,
+)
 
 
 #
@@ -396,7 +401,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         currentVolume = self._currentInputVolume()
         currentGroup = self._currentContourGroup()
         self._populateInputVolumeSelector(selectNodeID=currentVolume.GetID() if currentVolume else None)
-        self._populateContourGroupComboBox(selectNodeID=currentGroup.GetID() if currentGroup else None)
+        self._populateContourGroupComboBox(selectItemID=currentGroup)
 
     def _populateInputVolumeSelector(self, selectNodeID: str | None = None) -> None:
         """Repopulates inputVolumeSelector with the active project's volumes, found by walking its
@@ -428,21 +433,22 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         nodeID = combo.itemData(combo.currentIndex)
         return slicer.mrmlScene.GetNodeByID(nodeID) if nodeID else None
 
-    def _populateContourGroupComboBox(self, selectNodeID: str | None = None) -> None:
+    def _populateContourGroupComboBox(self, selectItemID: int = 0) -> None:
         """Repopulates contourGroupComboBox with a "None" option followed by the active project's
-        contour groups, found by walking its Segmentations subject-hierarchy folder. Defaults to
-        "None" unless selectNodeID names one of the listed groups."""
+        contour groups -- the folders under its Segmentations subject-hierarchy folder. Defaults to
+        "None" unless selectItemID names one of the listed groups."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         svHomeLogic = slicer.util.getModuleLogic("SVHome")
         projectItemID = svHomeLogic.get_active_project_item_id()
-        contourGroups = svHomeLogic.list_project_segmentations(projectItemID) if projectItemID else []
+        folderItemID = shNode.GetItemChildWithName(projectItemID, "Segmentations") if projectItemID else 0
         combo = self.ui.contourGroupComboBox
         wasBlocked = combo.blockSignals(True)
         combo.clear()
         combo.addItem("None", None)
         selectIndex = 0
-        for i, segNode in enumerate(contourGroups, start=1):
-            combo.addItem(segNode.GetName(), segNode.GetID())
-            if segNode.GetID() == selectNodeID:
+        for i, groupItemID in enumerate(list_contour_group_items(folderItemID), start=1):
+            combo.addItem(shNode.GetItemName(groupItemID), groupItemID)
+            if groupItemID == selectItemID:
                 selectIndex = i
         combo.blockSignals(wasBlocked)
         combo.setCurrentIndex(selectIndex)
@@ -451,10 +457,10 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def _onContourGroupComboBoxChanged(self, index: int) -> None:
         self.onContourGroupChanged(self._currentContourGroup())
 
-    def _currentContourGroup(self):
+    def _currentContourGroup(self) -> int:
+        """The subject hierarchy folder item of the contour group selected in the combo box, or 0."""
         combo = self.ui.contourGroupComboBox
-        nodeID = combo.itemData(combo.currentIndex)
-        return slicer.mrmlScene.GetNodeByID(nodeID) if nodeID else None
+        return combo.itemData(combo.currentIndex) or 0
 
     def _currentContourNode(self) -> "slicer.vtkMRMLMarkupsNode | None":
         """The contour markups node currently selected in contourGroupSHTreeView, or None if the
@@ -492,7 +498,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onSmoothContourButtonClicked(self) -> None:
         contourNode = self._currentContourNode()
-        # SimVascular exposes the mode count as a spin box defaulting to 4; fixed here for now.
+        # Matches the default of SimVascular's Fourier Number spin box.
         numModes = 4
         self.logic.smoothContour(contourNode, numModes=numModes)
         logging.info(f"Smoothed contour '{contourNode.GetName()}' with {numModes} Fourier mode(s).")
@@ -505,7 +511,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             logging.info("Copy contour: no contour is selected.")
             return
         self._contourClipboard = {
-            "contourGroupID": self._currentContourGroup().GetID(),
+            "contourGroupName": contourNode.GetAttribute("SVSegmentation.ContourGroupName"),
             "contourType": ContourType(contourNode.GetAttribute("SVSegmentation.ContourType")),
             "points": self.logic.getContourPointsInPathFrame(contourNode, self._currentPathNode),
         }
@@ -516,23 +522,23 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if self._contourClipboard is None:
             logging.info("Paste contour: nothing has been copied.")
             return
-        groupNode = self._currentContourGroup()
-        if groupNode is None or groupNode.GetID() != self._contourClipboard["contourGroupID"]:
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        groupItemID = self._currentContourGroup()
+        if not groupItemID or shNode.GetItemName(groupItemID) != self._contourClipboard["contourGroupName"]:
             logging.info("Paste contour: the copied contour belongs to a different contour group.")
             return
         pathPointIndex = int(round(self.ui.resliceDoubleSlider.value))
-        if self.logic.findContourAtPathPoint(groupNode, pathPointIndex) is not None:
+        if self.logic.findContourAtPathPoint(groupItemID, pathPointIndex) is not None:
             logging.info(f"Paste contour: a contour already exists at path point {pathPointIndex}.")
             return
         contourNode = self.logic.pasteContourPointsInPathFrame(
-            groupNode,
+            groupItemID,
             self._currentPathNode,
             self._contourClipboard["contourType"],
             self._contourClipboard["points"],
             pathPointIndex,
         )
-        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        shNode.SetItemParent(shNode.GetItemByDataNode(contourNode), shNode.GetItemByDataNode(groupNode))
+        shNode.SetItemParent(shNode.GetItemByDataNode(contourNode), groupItemID)
         self.ui.contourGroupSHTreeView.setCurrentNode(contourNode)
 
     def onDeleteContourButtonClicked(self) -> None:
@@ -557,14 +563,15 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             # ui element that needs connection.
             self._parameterNodeGuiTag = self._parameterNode.connectGui(self.ui)
 
-    def onContourGroupChanged(self, segNode: slicer.vtkMRMLSegmentationNode) -> None:
+    def onContourGroupChanged(self, groupItemID: int) -> None:
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         pathNode = None
-        if segNode is not None:
-            pathNodeID = segNode.GetAttribute("SVSegmentation.PathNodeID")
+        if groupItemID:
+            pathNodeID = shNode.GetItemAttribute(groupItemID, "SVSegmentation.PathNodeID")
             pathNode = slicer.mrmlScene.GetNodeByID(pathNodeID) if pathNodeID else None
             if pathNode is None:
                 raise RuntimeError(
-                    f"Contour group '{segNode.GetName()}' has no associated path "
+                    f"Contour group '{shNode.GetItemName(groupItemID)}' has no associated path "
                     "Every contour group must be linked to a path."
                 )
         self._currentPathNode = pathNode
@@ -578,29 +585,31 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._checkCanReslice()
         self._checkCanPlaceContour()
         self._checkCanSmooth()
-        self._updateContourGroupTreeRoot(segNode)
-        self._updateContourVisibility(segNode)
+        self._updateContourGroupTreeRoot(groupItemID)
+        self._updateContourVisibility(groupItemID)
         # Update view layout
-        self._setResliceLayoutActive(segNode is not None)
+        self._setResliceLayoutActive(bool(groupItemID))
         self._updateReslice()
 
-    def _updateContourVisibility(self, segNode) -> None:
+    def _updateContourVisibility(self, groupItemID: int) -> None:
         """Shows the contour markups nodes belonging to the selected contour group, and hides
         every other contour group's."""
-        selectedGroupID = segNode.GetID() if segNode is not None else None
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        selectedGroupName = shNode.GetItemName(groupItemID) if groupItemID else None
         for contourNode in slicer.util.getNodesByClass("vtkMRMLMarkupsNode"):
             if contourNode.GetAttribute("SVContour") != "1":
                 continue
             displayNode = contourNode.GetDisplayNode()
             if displayNode is not None:
-                displayNode.SetVisibility(contourNode.GetAttribute("SVSegmentation.ContourGroupID") == selectedGroupID)
+                displayNode.SetVisibility(
+                    contourNode.GetAttribute("SVSegmentation.ContourGroupName") == selectedGroupName
+                )
 
-    def _updateContourGroupTreeRoot(self, segNode) -> None:
-        """Roots contourGroupSHTreeView at the selected contour group so it shows only that
+    def _updateContourGroupTreeRoot(self, groupItemID: int) -> None:
+        """Roots contourGroupSHTreeView at the selected contour group's folder so it shows only that
         group's contours. Empty if no group is selected."""
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        rootItemID = shNode.GetItemByDataNode(segNode) if segNode is not None else shNode.GetInvalidItemID()
-        self.ui.contourGroupSHTreeView.setRootItem(rootItemID)
+        self.ui.contourGroupSHTreeView.setRootItem(groupItemID or shNode.GetInvalidItemID())
 
     def _syncVisibilityPathCheckBox(self) -> None:
         """Reflects the current path node's display visibility in visibilityPathCheckBox,
@@ -623,9 +632,17 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if not returncode or pathNode is None:
             return
         groupName = name or f"{pathNode.GetName()} segmentation"
-        segNode = self.logic.createContourGroup(groupName, pathNode, self._currentInputVolume())
-        self._addNodeToSegmentationsFolder(segNode)
-        self._populateContourGroupComboBox(selectNodeID=segNode.GetID())
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        svHomeLogic = slicer.util.getModuleLogic("SVHome")
+        projectItemID = svHomeLogic.get_active_project_item_id() or shNode.GetSceneItemID()
+        folderItemID = get_or_create_segmentations_folder(projectItemID)
+        # Contours find their group by name (see utils.find_group_contour_nodes), so two groups
+        # sharing one would be indistinguishable.
+        if any(shNode.GetItemName(i) == groupName for i in list_contour_group_items(folderItemID)):
+            slicer.util.warningDisplay(f"A contour group named '{groupName}' already exists.")
+            return
+        groupItemID = self.logic.createContourGroup(groupName, pathNode, folderItemID)
+        self._populateContourGroupComboBox(selectItemID=groupItemID)
 
     def _checkCanPlaceContour(self) -> None:
         curveNode = self._currentPathNode
@@ -651,7 +668,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 interactionNode.SetCurrentInteractionMode(interactionNode.ViewTransform)
             return
 
-        groupNode = self._currentContourGroup()
+        groupItemID = self._currentContourGroup()
         if self.ui.polygonRadioButton.checked:
             contourType = ContourType.POLYGON
         elif self.ui.splinePolyRadioButton.checked:
@@ -663,15 +680,15 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         else:
             contourType = None
 
-        if groupNode is None or self._currentPathNode is None or contourType is None:
+        if not groupItemID or self._currentPathNode is None or contourType is None:
             self.ui.placeContourPushButton.checked = False
             return
 
         pathPointIndex = int(round(self.ui.resliceDoubleSlider.value))
-        contourNode = self.logic.createContourNode(groupNode, contourType, pathPointIndex)
+        contourNode = self.logic.createContourNode(groupItemID, contourType, pathPointIndex)
 
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        shNode.SetItemParent(shNode.GetItemByDataNode(contourNode), shNode.GetItemByDataNode(groupNode))
+        shNode.SetItemParent(shNode.GetItemByDataNode(contourNode), groupItemID)
 
         selectionNode = slicer.app.applicationLogic().GetSelectionNode()
         selectionNode.SetReferenceActivePlaceNodeID(contourNode.GetID())
@@ -684,18 +701,6 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def _onInteractionModeChanged(self, caller, event) -> None:
         interactionNode = slicer.app.applicationLogic().GetInteractionNode()
         self.ui.placeContourPushButton.checked = interactionNode.GetCurrentInteractionMode() == interactionNode.Place
-
-    def _addNodeToSegmentationsFolder(self, node: slicer.vtkMRMLNode) -> None:
-        """Places `node` under the active SimVascular project's "Segmentations" subject
-        hierarchy folder. If no project is active, creates/reuses a top-level one."""
-        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        svHomeLogic = slicer.util.getModuleLogic("SVHome")
-        parentItemID = svHomeLogic.get_active_project_item_id() or shNode.GetSceneItemID()
-
-        segmentationsFolderItemID = shNode.GetItemChildWithName(parentItemID, "Segmentations")
-        if not segmentationsFolderItemID:
-            segmentationsFolderItemID = shNode.CreateFolderItem(parentItemID, "Segmentations")
-        shNode.CreateItem(segmentationsFolderItemID, node)
 
     def onInputVolumeChanged(self, volumeNode) -> None:
         if volumeNode is not None:
@@ -785,39 +790,40 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
     def getParameterNode(self):
         return SVSegmentationParameterNode(super().getParameterNode())
 
-    def createContourGroup(self, name: str, pathNode, volumeNode) -> "slicer.vtkMRMLSegmentationNode":
-        """Create a new contour-group segmentation node associated with path curve node."""
-        segNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLSegmentationNode", name)
-        segNode.CreateDefaultDisplayNodes()
-        segNode.SetAttribute("SVContourGroup", "1")
-        segNode.SetAttribute("SVSegmentation.PathNodeID", pathNode.GetID())
-        if volumeNode is not None:
-            segNode.SetReferenceImageGeometryParameterFromVolumeNode(volumeNode)
-        return segNode
+    def createContourGroup(self, name: str, pathNode, segmentationsFolderItemID: int) -> int:
+        """Create a new contour-group folder associated with a path curve node, and return its item
+        id. The caller is responsible for `name` being unique among the folder's contour groups."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        groupItemID = shNode.CreateFolderItem(segmentationsFolderItemID, name)
+        shNode.SetItemAttribute(groupItemID, "SVContourGroup", "1")
+        shNode.SetItemAttribute(groupItemID, "SVSegmentation.PathNodeID", pathNode.GetID())
+        return groupItemID
 
     def createContourNode(
-        self, groupNode, contourType: ContourType, pathPointIndex: int
+        self, groupItemID: int, contourType: ContourType, pathPointIndex: int
     ) -> "slicer.vtkMRMLMarkupsNode":
-        """Create a new contour markups node of the given style, belonging to groupNode,
-        at the given dense path-point index."""
-        name = f"{groupNode.GetName()}_contour_{pathPointIndex}"
+        """Create a new contour markups node of the given style, belonging to the contour group
+        folder groupItemID, at the given dense path-point index."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        groupName = shNode.GetItemName(groupItemID)
+        name = f"{groupName}_contour_{pathPointIndex}"
         contourNode = slicer.mrmlScene.AddNewNodeByClass(_CONTOUR_NODE_CLASS[contourType], name)
         if contourType in _CONTOUR_CURVE_TYPE:
             contourNode.SetCurveType(_CONTOUR_CURVE_TYPE[contourType])
         contourNode.SetAttribute("SVContour", "1")
-        contourNode.SetAttribute("SVSegmentation.ContourGroupID", groupNode.GetID())
+        contourNode.SetAttribute("SVSegmentation.ContourGroupName", groupName)
         contourNode.SetAttribute("SVSegmentation.ContourType", contourType.value)
         contourNode.SetAttribute("SVSegmentation.PathPointIndex", str(pathPointIndex))
+        # Reduce default glyph size
+        contourNode.CreateDefaultDisplayNodes()
+        contourNode.GetDisplayNode().SetGlyphScale(1.0)
         return contourNode
 
-    def findContourAtPathPoint(self, groupNode, pathPointIndex: int) -> "slicer.vtkMRMLMarkupsNode | None":
-        """The contour markups node in groupNode placed at the given dense path-point index, or None."""
-        groupID = groupNode.GetID()
-        for node in slicer.util.getNodesByClass("vtkMRMLMarkupsNode"):
-            if node.GetAttribute("SVContour") != "1":
-                continue
-            if node.GetAttribute("SVSegmentation.ContourGroupID") != groupID:
-                continue
+    def findContourAtPathPoint(self, groupItemID: int, pathPointIndex: int) -> "slicer.vtkMRMLMarkupsNode | None":
+        """The contour markups node in a contour group placed at the given dense path-point index,
+        or None."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        for node in find_group_contour_nodes(shNode.GetItemName(groupItemID)):
             if int(node.GetAttribute("SVSegmentation.PathPointIndex")) == pathPointIndex:
                 return node
         return None
@@ -835,12 +841,12 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         return points
 
     def pasteContourPointsInPathFrame(
-        self, groupNode, pathNode, contourType: ContourType, points, pathPointIndex: int
+        self, groupItemID: int, pathNode, contourType: ContourType, points, pathPointIndex: int
     ) -> "slicer.vtkMRMLMarkupsNode":
         """Create a contour of the given style at pathPointIndex, with its control points at the given
         in-plane (u, v) coordinates of that path point's reslice plane (see getContourPointsInPathFrame)."""
         frame = slicer.util.getModuleLogic("SVPathPlanning").get_path_point(pathNode, pathPointIndex)
-        contourNode = self.createContourNode(groupNode, contourType, pathPointIndex)
+        contourNode = self.createContourNode(groupItemID, contourType, pathPointIndex)
         # SetControlPointPositionsWorld replaces the whole point list; SetNthControlPointPositionWorld
         # can't be used here because createContourNode returns a node with no control points yet.
         vtkPoints = vtk.vtkPoints()
