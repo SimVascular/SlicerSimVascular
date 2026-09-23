@@ -18,6 +18,7 @@ from slicer.parameterNodeWrapper import (
 
 from slicer import vtkMRMLScalarVolumeNode
 from SVHomeLib.custom_layouts import RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML
+from SVHomeLib.utils import get_curve_points
 
 
 #
@@ -208,15 +209,19 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.EndCloseEvent, self.onSceneEndClose)
 
         self.ui.contourGroupComboBox.currentIndexChanged.connect(self._onContourGroupComboBoxChanged)
-        self.ui.contourGroupSHTreeView.clicked.connect(self.onContourItemClicked)
         self.ui.newGroupPushButton.clicked.connect(self.onNewGroupButtonClicked)
         self.ui.inputVolumeSelector.currentIndexChanged.connect(self._onInputVolumeSelectorChanged)
+
+        self.ui.contourGroupSHTreeView.clicked.connect(self.onContourItemClicked)
+        self.ui.contourGroupSHTreeView.currentItemChanged.connect(self._checkCanSmooth)
+
         self.ui.resliceDoubleSlider.valueChanged.connect(self.onResliceSliderValueChanged)
         self.ui.sliceSizeDoubleSpinBox.valueChanged.connect(self.onResliceSizeChanged)
         self.ui.visibilityPathCheckBox.toggled.connect(self.onVisibilityPathCheckBoxToggled)
 
         self.ui.splinePolyRadioButton.checked = True
         self.ui.placeContourPushButton.clicked.connect(self.onPlaceContourButtonClicked)
+        self.ui.smoothPushButton.clicked.connect(self.onSmoothContourButtonClicked)
         self.ui.deletePushButton.clicked.connect(self.onDeleteContourButtonClicked)
         self.ui.copyPushButton.clicked.connect(self.onCopyContourButtonClicked)
         self.ui.pastePushButton.clicked.connect(self.onPasteContourButtonClicked)
@@ -485,6 +490,13 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         slider.blockSignals(wasBlocked)
         self._updateReslice(value)
 
+    def onSmoothContourButtonClicked(self) -> None:
+        contourNode = self._currentContourNode()
+        # SimVascular exposes the mode count as a spin box defaulting to 4; fixed here for now.
+        numModes = 4
+        self.logic.smoothContour(contourNode, numModes=numModes)
+        logging.info(f"Smoothed contour '{contourNode.GetName()}' with {numModes} Fourier mode(s).")
+
     def onCopyContourButtonClicked(self) -> None:
         """Snapshots the selected contour's shape as in-plane coordinates of the reslice plane it was
         placed on, so Paste can re-place it on another path point's plane."""
@@ -565,6 +577,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._updateResliceSliderRange()
         self._checkCanReslice()
         self._checkCanPlaceContour()
+        self._checkCanSmooth()
         self._updateContourGroupTreeRoot(segNode)
         self._updateContourVisibility(segNode)
         # Update view layout
@@ -618,6 +631,16 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         curveNode = self._currentPathNode
         numPoints = curveNode.GetCurve().GetNumberOfPoints() if curveNode else 0
         self.ui.placeContourPushButton.enabled = numPoints > 1
+
+    def _checkCanSmooth(self, itemID=None) -> None:
+        """Smoothing applies to the contour types drawn from a boundary. Circle/Ellipse are already
+        smooth."""
+        contourNode = self._currentContourNode()
+        contourType = contourNode.GetAttribute("SVSegmentation.ContourType") if contourNode else None
+        self.ui.smoothPushButton.enabled = contourType in (
+            ContourType.POLYGON.value,
+            ContourType.SPLINE_POLYGON.value,
+        )
 
     def onPlaceContourButtonClicked(self) -> None:
         interactionNode = slicer.app.applicationLogic().GetInteractionNode()
@@ -833,6 +856,49 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         contourNode.CreateDefaultDisplayNodes()
         contourNode.GetDisplayNode().SetPropertiesLabelVisibility(False)
         return contourNode
+
+    def smoothContour(self, contourNode: "slicer.vtkMRMLMarkupsNode", numModes: int = 4) -> None:
+        """Low-pass filters a contour by keeping only the first `numModes` Fourier modes of its
+        boundary, then moving its control points onto the filtered curve.
+
+        Mirrors SimVascular's cvMath::smoothCurve (via sv3::Contour::CreateSmoothedContour): the
+        contour's dense rendered boundary is parameterized by arc length, resampled onto a uniform
+        grid, cut down to `numModes` terms, and evaluated again.
+        """
+        fftSampleCount = 2048  # cvMath::smoothCurve's numInterpPts
+
+        # Returns a copy of the curve points
+        points = np.array(get_curve_points(contourNode), dtype=float)
+        if len(points) < 3:
+            return
+
+        # Arc length around the closed boundary. The wrap sample back onto points[0] is what makes
+        # the coordinates periodic; without it np.interp clamps the whole closing segment flat,
+        # and that step discontinuity rings the entire contour.
+        closed = np.vstack([points, points[:1]])
+        t = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(closed, axis=0), axis=1))])
+        totalLength = t[-1]
+
+        # Uniform resample over [0, totalLength) - the endpoint is excluded, or phase 0 is sampled
+        # twice and every harmonic comes out shifted.
+        sampleT = np.arange(fftSampleCount) * (totalLength / fftSampleCount)
+        samples = np.column_stack([np.interp(sampleT, t, closed[:, dim]) for dim in range(3)])
+
+        # Keep the first numModes terms, drop the rest.
+        # Scaled to SimVascular's convention: a0 = X0/N, and aj = 2*Re(Xj)/N, bj = -2*Im(Xj)/N.
+        coefficients = np.fft.rfft(samples, axis=0)[:numModes].copy()
+        coefficients[1:] *= 2.0
+        coefficients /= fftSampleCount
+
+        # Re-place the same number of control points, evenly spaced around the smoothed curve 
+        numControlPoints = contourNode.GetNumberOfControlPoints()
+        phase = np.outer(np.arange(numControlPoints) / numControlPoints, np.arange(len(coefficients)))
+        smoothed = np.real(np.exp(2j * np.pi * phase) @ coefficients)
+
+        wasModifying = contourNode.StartModify()
+        for i, position in enumerate(smoothed):
+            contourNode.SetNthControlPointPositionWorld(i, *position)
+        contourNode.EndModify(wasModifying)
 
 
 #
