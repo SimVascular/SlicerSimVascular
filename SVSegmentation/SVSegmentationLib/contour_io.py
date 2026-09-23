@@ -1,5 +1,4 @@
 import logging
-import math
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -15,6 +14,7 @@ from SVPathPlanningLib.reslice import (
 )
 from SVSegmentationLib.contours import (
     ContourType,
+    contour_boundary_points,
     create_contour_group,
     create_contour_node,
     find_group_contour_nodes,
@@ -405,7 +405,6 @@ def _writeContour(timestep_element, contourID: int, contourNode, pathNode, ras_t
             list(contourNode.GetNthControlPointPositionWorld(0)),
             list(contourNode.GetNthControlPointPositionWorld(1)),
         ]
-        boundaryPoints = _sampleCircleBoundary(contourNode, _BOUNDARY_SAMPLE_COUNT)
     elif contourType == "Ellipse":
         center = [0]*3
         contourNode.GetCenterWorld(center)
@@ -418,7 +417,6 @@ def _writeContour(timestep_element, contourID: int, contourNode, pathNode, ras_t
         # Legacy index 1 is a "scaling" drag-handle slot the reader ignores unconditionally
         # (see _loadContour) -- reuse center as a harmless placeholder.
         controlPoints = [center, center, list(axis1), list(axis2)]
-        boundaryPoints = _sampleEllipseBoundary(contourNode, _BOUNDARY_SAMPLE_COUNT)
     else:  # Polygon / SplinePolygon
         realVertices = [
             list(contourNode.GetNthControlPointPositionWorld(i))
@@ -429,7 +427,8 @@ def _writeContour(timestep_element, contourID: int, contourNode, pathNode, ras_t
         # placeholder for both slots.
         centroid = list(np.mean(realVertices, axis=0))
         controlPoints = [centroid, centroid, *realVertices]
-        boundaryPoints = _readCurveBoundaryPoints(contourNode)
+
+    boundaryPoints = contour_boundary_points(contourNode, _BOUNDARY_SAMPLE_COUNT)
 
     contour_attrs = {
         "id": str(contourID),
@@ -458,49 +457,6 @@ def _writeContour(timestep_element, contourID: int, contourNode, pathNode, ras_t
 
     contour_points_element = ET.SubElement(contour_element, "contour_points")
     _writePoints(contour_points_element, boundaryPoints, ras_to_lps)
-
-
-def _readCurveBoundaryPoints(contourNode) -> list[list[float]]:
-    """Dense boundary positions (world) for a Polygon/SplinePolygon contour's rendered curve."""
-    return [
-        get_curve_point(contourNode, i).pos
-        for i in range(contourNode.GetCurve().GetNumberOfPoints())
-    ]
-
-
-def _sampleCircleBoundary(circleNode, n: int) -> list[list[float]]:
-    """Parametrically samples n points around the circle's rendered boundary, phase-aligned to
-    the radius control point (matches real .ctgr files, where contour_points[0] is bit-identical
-    to the radius control point)."""
-    center = [0]*3
-    circleNode.GetCenterWorld(center)
-    u = np.array(circleNode.GetNthControlPointPositionWorld(1)) - center  # radius vector
-    normal = [0]*3
-    circleNode.GetNormalWorld(normal)
-    v = np.cross(normal, u)
-    v = v / np.linalg.norm(v) * np.linalg.norm(u)
-    return [
-        list(center + u * math.cos(2 * math.pi * i / n) + v * math.sin(2 * math.pi * i / n))
-        for i in range(n)
-    ]
-
-
-def _sampleEllipseBoundary(ellipseNode, n: int) -> list[list[float]]:
-    """Parametrically samples n points around the ellipse's rendered boundary -- mirrors
-    vtkSlicerEllipseRepresentation2D::BuildEllipseGeometry's P(t) = center + v1*cos(t) + v2*sin(t)."""
-    center = [0]*3
-    ellipseNode.GetCenterWorld(center)
-    center = np.array(center)
-    v1 = [0]*3
-    ellipseNode.GetAxis1VectorWorld(v1)
-    v1 = np.array(v1)
-    v2 = [0]*3
-    ellipseNode.GetAxis2VectorWorld(v2)
-    v2 = np.array(v2)
-    return [
-        list(center + v1 * math.cos(2 * math.pi * i / n) + v2 * math.sin(2 * math.pi * i / n))
-        for i in range(n)
-    ]
 
 
 def _writePoint(parent_element, tag: str, point_ras, ras_to_lps: vtk.vtkMatrix4x4) -> None:

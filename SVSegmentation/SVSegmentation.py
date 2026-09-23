@@ -3,6 +3,7 @@ from typing import Annotated
 
 import numpy as np
 import vtk
+from vtk.util.numpy_support import vtk_to_numpy
 import qt
 
 import slicer
@@ -20,6 +21,7 @@ from SVHomeLib.custom_layouts import RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML
 from SVPathPlanningLib.reslice import get_curve_points
 from SVSegmentationLib.contours import (
     ContourType,
+    get_contour_profile_polydata,
     create_contour_group,
     create_contour_node,
     find_group_contour_nodes,
@@ -160,6 +162,10 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # Copy/paste clipboard: the selected contour's shape as in-plane coordinates of its reslice
         # plane, so Paste can re-place it on another path point's plane. See onCopyContourButtonClicked.
         self._contourClipboard = None
+        # Lofting preview: the contour nodes currently observed for live re-lofting, and whether a
+        # contour is mid-drag (SimVascular's m_ContourChanging). See _setLoftObservers.
+        self._loftObservedNodes = []
+        self._contourChanging = False
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -201,6 +207,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.resliceDoubleSlider.valueChanged.connect(self.onResliceSliderValueChanged)
         self.ui.sliceSizeDoubleSpinBox.valueChanged.connect(self.onResliceSizeChanged)
         self.ui.visibilityPathCheckBox.toggled.connect(self.onVisibilityPathCheckBoxToggled)
+        self.ui.loftingPreviewCheckBox.toggled.connect(self.onLoftingPreviewToggled)
 
         self.ui.splinePolyRadioButton.checked = True
         self.ui.placeContourPushButton.clicked.connect(self.onPlaceContourButtonClicked)
@@ -568,6 +575,8 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # Update view layout
         self._setResliceLayoutActive(bool(groupItemID))
         self._updateReslice()
+        self._setLoftObservers()
+        self._updateLoftPreview()
 
     def _updateContourVisibility(self, groupItemID: int) -> None:
         """Shows the contour markups nodes belonging to the selected contour group, and hides
@@ -603,6 +612,94 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         displayNode = self._currentPathNode.GetDisplayNode() if self._currentPathNode else None
         if displayNode is not None:
             displayNode.SetVisibility(checked)
+
+    def onLoftingPreviewToggled(self, checked: bool) -> None:
+        self._setLoftObservers()
+        self._updateLoftPreview()
+
+    def _updateLoftPreview(self) -> None:
+        """Lofts the selected contour group's surface when Lofting preview is checked, and shows only
+        that group's preview.
+
+        Follows SimVascular's sv4guiSeg2DEdit::LoftContourGroup: unchecking hides the surface rather
+        than deleting it, so re-checking is immediate and its display settings survive. Does nothing
+        while a contour is being dragged, so a drag re-lofts once on release instead of on every
+        mouse move."""
+        if self._contourChanging:
+            return
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        groupItemID = self._currentContourGroup()
+        showPreview = self.ui.loftingPreviewCheckBox.checked
+        if groupItemID and showPreview:
+            self.logic.loftContourGroup(groupItemID)
+        selectedGroupName = shNode.GetItemName(groupItemID) if groupItemID else None
+        for loftNode in slicer.util.getNodesByClass("vtkMRMLModelNode"):
+            if loftNode.GetAttribute("SVLoftPreview") != "1":
+                continue
+            displayNode = loftNode.GetDisplayNode()
+            if displayNode is not None:
+                displayNode.SetVisibility(
+                    showPreview
+                    and loftNode.GetAttribute("SVSegmentation.ContourGroupName") == selectedGroupName
+                )
+
+    def _loftObserverEvents(self) -> tuple:
+        """(event, handler) pairs observed on each contour node while the lofting preview is on."""
+        return (
+            (slicer.vtkMRMLMarkupsNode.PointStartInteractionEvent, self._onContourChangingStart),
+            (slicer.vtkMRMLMarkupsNode.PointEndInteractionEvent, self._onContourChangingEnd),
+            (slicer.vtkMRMLMarkupsNode.PointModifiedEvent, self._onContourModified),
+        )
+
+    def _setLoftObservers(self) -> None:
+        """(Re)attaches the observers that keep the lofting preview live, or removes them all when the
+        preview is off: point edits on each of the selected group's contours, plus scene node
+        adds/removes so contours created or deleted later are picked up too."""
+        for contourNode in self._loftObservedNodes:
+            for event, handler in self._loftObserverEvents():
+                self.removeObserver(contourNode, event, handler)
+        self._loftObservedNodes = []
+        self.removeObserver(slicer.mrmlScene, slicer.mrmlScene.NodeAddedEvent, self._onSceneNodeAdded)
+        self.removeObserver(slicer.mrmlScene, slicer.mrmlScene.NodeRemovedEvent, self._onSceneNodeRemoved)
+
+        groupItemID = self._currentContourGroup()
+        if not self.ui.loftingPreviewCheckBox.checked or not groupItemID:
+            return
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        for contourNode in find_group_contour_nodes(shNode.GetItemName(groupItemID)):
+            self._observeContourForLoft(contourNode)
+        self.addObserver(slicer.mrmlScene, slicer.mrmlScene.NodeAddedEvent, self._onSceneNodeAdded)
+        self.addObserver(slicer.mrmlScene, slicer.mrmlScene.NodeRemovedEvent, self._onSceneNodeRemoved)
+
+    def _observeContourForLoft(self, contourNode) -> None:
+        for event, handler in self._loftObserverEvents():
+            self.addObserver(contourNode, event, handler)
+        self._loftObservedNodes.append(contourNode)
+
+    def _onSceneNodeAdded(self, caller, event, callData=None) -> None:
+        """Starts watching a newly added markups node, so the preview follows it as its points land.
+
+        The node is deliberately not filtered on its SVContour attributes here: this fires from inside
+        AddNewNodeByClass, before contours.create_contour_node has had the chance to set them. Whether
+        the node really belongs to the selected group is re-decided at loft time, which does read the
+        attributes."""
+        if isinstance(callData, slicer.vtkMRMLMarkupsNode) and callData not in self._loftObservedNodes:
+            self._observeContourForLoft(callData)
+
+    def _onSceneNodeRemoved(self, caller, event, callData=None) -> None:
+        if callData in self._loftObservedNodes:
+            self._loftObservedNodes.remove(callData)
+            self._updateLoftPreview()
+
+    def _onContourChangingStart(self, caller, event) -> None:
+        self._contourChanging = True
+
+    def _onContourChangingEnd(self, caller, event) -> None:
+        self._contourChanging = False
+        self._updateLoftPreview()
+
+    def _onContourModified(self, caller, event) -> None:
+        self._updateLoftPreview()
 
     def onNewGroupButtonClicked(self) -> None:
         dlg = CreateContourGroupDialog()
@@ -678,7 +775,12 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _onInteractionModeChanged(self, caller, event) -> None:
         interactionNode = slicer.app.applicationLogic().GetInteractionNode()
-        self.ui.placeContourPushButton.checked = interactionNode.GetCurrentInteractionMode() == interactionNode.Place
+        placing = interactionNode.GetCurrentInteractionMode() == interactionNode.Place
+        self.ui.placeContourPushButton.checked = placing
+        if not placing:
+            # A contour just finished being placed -- loft it in now, rather than re-lofting after
+            # every click while it is still being drawn.
+            self._updateLoftPreview()
 
     def onInputVolumeChanged(self, volumeNode) -> None:
         if volumeNode is not None:
@@ -883,6 +985,101 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         for i, position in enumerate(smoothed):
             contourNode.SetNthControlPointPositionWorld(i, *position)
         contourNode.EndModify(wasModifying)
+
+    def loftContourGroup(self, groupItemID: int) -> "slicer.vtkMRMLModelNode | None":
+        """Loft a contour group's contours into its preview surface model node, creating that node on
+        first use, and return it. Returns None, leaving any existing surface untouched, if the group
+        has fewer than two usable contours.
+        """
+        # Profile density. SimVascular resamples every profile to its lofting `sampling` parameter
+        # instead (60 by default), which is part of the preprocessing _loftProfiles does not do yet.
+        profileSampleCount = 36
+
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        groupName = shNode.GetItemName(groupItemID)
+
+        profiles = [
+            profile
+            for profile in (
+                get_contour_profile_polydata(contourNode, profileSampleCount)
+                for contourNode in find_group_contour_nodes(groupName)
+            )
+            if profile.GetNumberOfPoints() > 2
+        ]
+        surface = self._loftProfiles(profiles)
+        if surface is None:
+            return None
+
+        loftNode = next(
+            (
+                node for node in slicer.util.getNodesByClass("vtkMRMLModelNode")
+                if node.GetAttribute("SVLoftPreview") == "1"
+                and node.GetAttribute("SVSegmentation.ContourGroupName") == groupName
+            ),
+            None,
+        )
+        if loftNode is None:
+            loftNode = slicer.mrmlScene.AddNewNodeByClass(
+                "vtkMRMLModelNode", f"{groupName}_lofted"
+            )
+            loftNode.SetAttribute("SVLoftPreview", "1")
+            loftNode.SetAttribute("SVSegmentation.ContourGroupName", groupName)
+            shNode.SetItemParent(shNode.GetItemByDataNode(loftNode), groupItemID)
+            loftNode.CreateDefaultDisplayNodes()
+
+        loftNode.SetAndObservePolyData(surface)
+        loftNode.GetDisplayNode().SetVisibility(True)
+        return loftNode
+
+    def _loftProfiles(self, profiles: list, options=None) -> "vtk.vtkPolyData | None":
+        """Fit a surface through a list of closed profile curves, one per contour, and return it.
+        None if there are fewer than two profiles.
+
+        PLACEHOLDER. This stands in for SimVascular's sv.geometry.loft(polydata_list, loft_options),
+        which is not available for testing yet.
+
+        Two things have to be added along with the real call, because sv.geometry.loft does none of
+        them itself:
+        - Resample every profile to a common point count, via sv.geometry.interpolate_closed_curve:
+          first up to max(largest profile point count, sampling), then down to `sampling` (60).
+        - Rotate each profile's point order into correspondence with the previous one, via
+          sv.geometry.align_profile(reference, align, use_distance=True), applied in a cascade (profile
+          i against the already-aligned profile i-1, never against profile 0). Without this the lofted
+          surface twists between contours.
+        `options` will carry the group's SVSegmentation.Lofting.* item attributes as an sv.LoftOptions;
+        it is accepted and ignored until then.
+        """
+        if len(profiles) < 2:
+            return None
+
+        tubeSides = 20
+
+        centroids = vtk.vtkPoints()
+        radii = vtk.vtkDoubleArray()
+        radii.SetName("Radius")
+        for profile in profiles:
+            points = vtk_to_numpy(profile.GetPoints().GetData())
+            centroid = points.mean(axis=0)
+            centroids.InsertNextPoint(*centroid)
+            radii.InsertNextValue(float(np.linalg.norm(points - centroid, axis=1).mean()))
+
+        centerline = vtk.vtkPolyData()
+        centerline.SetPoints(centroids)
+        line = vtk.vtkCellArray()
+        line.InsertNextCell(centroids.GetNumberOfPoints())
+        for i in range(centroids.GetNumberOfPoints()):
+            line.InsertCellPoint(i)
+        centerline.SetLines(line)
+        centerline.GetPointData().SetScalars(radii)
+
+        tubeFilter = vtk.vtkTubeFilter()
+        tubeFilter.SetInputData(centerline)
+        tubeFilter.SetNumberOfSides(tubeSides)
+        tubeFilter.SetVaryRadiusToVaryRadiusByAbsoluteScalar()
+        # Open ends, matching the preview's addCaps=0.
+        tubeFilter.CappingOff()
+        tubeFilter.Update()
+        return tubeFilter.GetOutput()
 
 
 #

@@ -1,7 +1,11 @@
+import math
 from enum import Enum
 
+import numpy as np
 import vtk
 import slicer
+
+from SVPathPlanningLib.reslice import get_curve_points
 
 
 class ContourType(Enum):
@@ -61,6 +65,7 @@ def find_group_contour_nodes(groupName: str) -> list:
     contourNodes.sort(key=lambda node: int(node.GetAttribute("SVSegmentation.PathPointIndex")))
     return contourNodes
 
+
 def create_contour_group(name: str, pathNode, segmentationsFolderItemID: int) -> int:
     """Create a new contour-group folder associated with a path curve node, and return its item
     id. The caller is responsible for `name` being unique among the folder's contour groups."""
@@ -90,3 +95,78 @@ def create_contour_node(
     contourNode.CreateDefaultDisplayNodes()
     contourNode.GetDisplayNode().SetGlyphScale(1.0)
     return contourNode
+
+
+def contour_boundary_points(contourNode, sampleCount: int) -> list:
+    """Dense positions (world) around a contour's rendered boundary.
+
+    A Polygon/SplinePolygon is a curve node, so its boundary is the curve Slicer already renders.
+    Circle and Ellipse nodes expose no polydata at all - only a center, a radius or two conjugate
+    semi-diameter vectors, and an explicitly stored plane normal - so their boundary has to be
+    sampled parametrically, `sampleCount` points around it.
+    """
+    contourType = ContourType(contourNode.GetAttribute("SVSegmentation.ContourType"))
+    if contourType == ContourType.CIRCLE:
+        return sample_circle_boundary(contourNode, sampleCount)
+    if contourType == ContourType.ELLIPSE:
+        return sample_ellipse_boundary(contourNode, sampleCount)
+    return curve_boundary_points(contourNode)
+
+
+def curve_boundary_points(contourNode) -> np.ndarray:
+    """Dense boundary positions (world) for a Polygon/SplinePolygon contour's rendered curve, as an
+    (N, 3) array."""
+    return get_curve_points(contourNode)
+
+
+def sample_circle_boundary(circleNode, n: int) -> list[list[float]]:
+    """Parametrically samples n points around the circle's rendered boundary, phase-aligned to
+    the radius control point."""
+    center = [0]*3
+    circleNode.GetCenterWorld(center)
+    u = np.array(circleNode.GetNthControlPointPositionWorld(1)) - center  # radius vector
+    normal = [0]*3
+    circleNode.GetNormalWorld(normal)
+    v = np.cross(normal, u)
+    v = v / np.linalg.norm(v) * np.linalg.norm(u)
+    return [
+        list(center + u * math.cos(2 * math.pi * i / n) + v * math.sin(2 * math.pi * i / n))
+        for i in range(n)
+    ]
+
+
+def sample_ellipse_boundary(ellipseNode, n: int) -> list[list[float]]:
+    """Parametrically samples n points around the ellipse's rendered boundary -- mirrors
+    vtkSlicerEllipseRepresentation2D::BuildEllipseGeometry's P(t) = center + v1*cos(t) + v2*sin(t)."""
+    center = [0]*3
+    ellipseNode.GetCenterWorld(center)
+    center = np.array(center)
+    v1 = [0]*3
+    ellipseNode.GetAxis1VectorWorld(v1)
+    v1 = np.array(v1)
+    v2 = [0]*3
+    ellipseNode.GetAxis2VectorWorld(v2)
+    v2 = np.array(v2)
+    return [
+        list(center + v1 * math.cos(2 * math.pi * i / n) + v2 * math.sin(2 * math.pi * i / n))
+        for i in range(n)
+    ]
+
+
+def get_contour_profile_polydata(contourNode, sampleCount: int) -> vtk.vtkPolyData:
+    """A contour's boundary as a closed polyline: its points plus one 2-point line cell per edge,
+    including the closing cell back to point 0."""
+    boundaryPoints = contour_boundary_points(contourNode, sampleCount)
+    points = vtk.vtkPoints()
+    for point in boundaryPoints:
+        points.InsertNextPoint(*point)
+    lines = vtk.vtkCellArray()
+    numPoints = points.GetNumberOfPoints()
+    for i in range(numPoints):
+        lines.InsertNextCell(2)
+        lines.InsertCellPoint(i)
+        lines.InsertCellPoint((i + 1) % numPoints)
+    polyData = vtk.vtkPolyData()
+    polyData.SetPoints(points)
+    polyData.SetLines(lines)
+    return polyData
