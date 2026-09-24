@@ -769,6 +769,11 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             return
 
         pathPointIndex = int(round(self.ui.resliceDoubleSlider.value))
+        if self.logic.findContourAtPathPoint(groupItemID, pathPointIndex) is not None:
+            self.ui.placeContourPushButton.checked = False
+            logging.info(f"Place contour: a contour already exists at path point {pathPointIndex}.")
+            return
+
         contourNode = self.logic.createContourNode(groupItemID, contourType, pathPointIndex)
 
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
