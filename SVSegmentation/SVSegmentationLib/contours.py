@@ -66,6 +66,21 @@ def find_group_contour_nodes(groupName: str) -> list:
     return contourNodes
 
 
+def find_group_loft_node(groupName: str) -> "slicer.vtkMRMLModelNode | None":
+    """A contour group's lofted preview surface, or None if the group has never been lofted.
+
+    Found by attribute rather than by looking under the group's folder, and tied to the group by name,
+    for the same reason contours are (see find_group_contour_nodes)."""
+    return next(
+        (
+            node for node in slicer.util.getNodesByClass("vtkMRMLModelNode")
+            if node.GetAttribute("SVLoftPreview") == "1"
+            and node.GetAttribute("SVSegmentation.ContourGroupName") == groupName
+        ),
+        None,
+    )
+
+
 def create_contour_group(name: str, pathNode, segmentationsFolderItemID: int) -> int:
     """Create a new contour-group folder associated with a path curve node, and return its item
     id. The caller is responsible for `name` being unique among the folder's contour groups."""

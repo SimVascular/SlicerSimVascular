@@ -25,6 +25,7 @@ from SVSegmentationLib.contours import (
     create_contour_group,
     create_contour_node,
     find_group_contour_nodes,
+    find_group_loft_node,
     get_or_create_segmentations_folder,
     list_contour_group_items,
 )
@@ -575,6 +576,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # Update view layout
         self._setResliceLayoutActive(bool(groupItemID))
         self._updateReslice()
+        self._syncLoftingPreviewCheckBox(groupItemID)
         self._setLoftObservers()
         self._updateLoftPreview()
 
@@ -617,20 +619,27 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._setLoftObservers()
         self._updateLoftPreview()
 
-    def _updateLoftPreview(self) -> None:
-        """Lofts the selected contour group's surface when Lofting preview is checked, and shows only
-        that group's preview.
+    def _syncLoftingPreviewCheckBox(self, groupItemID: int) -> None:
+        """If the selected contour group has not already been lofted, the preview
+        checkbox should be toggled off by default (if currently checked when the group is selected)."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        groupName = shNode.GetItemName(groupItemID) if groupItemID else None
+        alreadyLofted = groupName is not None and find_group_loft_node(groupName) is not None
+        wasBlocked = self.ui.loftingPreviewCheckBox.blockSignals(True)
+        self.ui.loftingPreviewCheckBox.checked = alreadyLofted and self.ui.loftingPreviewCheckBox.checked
+        self.ui.loftingPreviewCheckBox.blockSignals(wasBlocked)
 
-        Follows SimVascular's sv4guiSeg2DEdit::LoftContourGroup: unchecking hides the surface rather
-        than deleting it, so re-checking is immediate and its display settings survive. Does nothing
-        while a contour is being dragged, so a drag re-lofts once on release instead of on every
-        mouse move."""
-        if self._contourChanging:
-            return
+    def _updateLoftPreview(self) -> None:
+        """Lofts the selected contour group's surface when Lofting preview is checked, and leaves only
+        that group's preview visible. unchecking hides every lofted surface in the scene.
+
+        Only the re-loft is skipped while a contour is being dragged (so a drag re-lofts once on
+        release rather than on every mouse move); visibility is always applied, or unchecking the box
+        mid-drag would leave a stale surface on screen."""
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         groupItemID = self._currentContourGroup()
         showPreview = self.ui.loftingPreviewCheckBox.checked
-        if groupItemID and showPreview:
+        if groupItemID and showPreview and not self._contourChanging:
             self.logic.loftContourGroup(groupItemID)
         selectedGroupName = shNode.GetItemName(groupItemID) if groupItemID else None
         for loftNode in slicer.util.getNodesByClass("vtkMRMLModelNode"):
@@ -1010,14 +1019,7 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         if surface is None:
             return None
 
-        loftNode = next(
-            (
-                node for node in slicer.util.getNodesByClass("vtkMRMLModelNode")
-                if node.GetAttribute("SVLoftPreview") == "1"
-                and node.GetAttribute("SVSegmentation.ContourGroupName") == groupName
-            ),
-            None,
-        )
+        loftNode = find_group_loft_node(groupName)
         if loftNode is None:
             loftNode = slicer.mrmlScene.AddNewNodeByClass(
                 "vtkMRMLModelNode", f"{groupName}_lofted"

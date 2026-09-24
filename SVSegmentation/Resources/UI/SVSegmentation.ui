@@ -7,7 +7,7 @@
     <x>0</x>
     <y>0</y>
     <width>416</width>
-    <height>1231</height>
+    <height>623</height>
    </rect>
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
@@ -255,32 +255,36 @@
         </property>
         <layout class="QVBoxLayout" name="verticalLayout_7">
          <item>
-          <widget class="QRadioButton" name="ellipseRadioButton">
-           <property name="text">
-            <string>Ellipse</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QRadioButton" name="polygonRadioButton">
-           <property name="text">
-            <string>Polygon</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QRadioButton" name="circleRadioButton">
-           <property name="text">
-            <string>Circle</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QRadioButton" name="splinePolyRadioButton">
-           <property name="text">
-            <string>SpinePoly</string>
-           </property>
-          </widget>
+          <layout class="QHBoxLayout" name="manualContourOptions">
+           <item>
+            <widget class="QRadioButton" name="polygonRadioButton">
+             <property name="text">
+              <string>Polygon</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QRadioButton" name="splinePolyRadioButton">
+             <property name="text">
+              <string>SpinePoly</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QRadioButton" name="circleRadioButton">
+             <property name="text">
+              <string>Circle</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QRadioButton" name="ellipseRadioButton">
+             <property name="text">
+              <string>Ellipse</string>
+             </property>
+            </widget>
+           </item>
+          </layout>
          </item>
          <item>
           <widget class="ctkPushButton" name="placeContourPushButton">
