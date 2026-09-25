@@ -32,7 +32,7 @@ class SVModeling(ScriptedLoadableModule):
         self.parent.title = _("SVModeling")  # TODO: make this more human readable by adding spaces
         # TODO: set categories (folders where the module shows up in the module selector)
         self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular-Kitware")]
-        self.parent.dependencies = []  # TODO: add here list of module names that this module requires
+        self.parent.dependencies = ["SVHome"]
         self.parent.contributors = ["John Doe (AnyWare Corp.)"]  # TODO: replace with "Firstname Lastname (Organization)"
         # TODO: update with short description of the module and a link to online module documentation
         # _() function marks text as translatable to other languages
@@ -140,6 +140,22 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         self.setParameterNode(self.logic.getParameterNode())
 
+        # Observe SVHome's parameter node to detect changes to the active project.
+        svHomeParameterNode = slicer.util.getModuleLogic("SVHome").getParameterNode()
+        self.removeObservers(self.onSVHomeParameterNodeModified)
+        self.addObserver(svHomeParameterNode, vtk.vtkCommand.ModifiedEvent, self.onSVHomeParameterNodeModified)
+        self.onSVHomeParameterNodeModified()
+
+    def onSVHomeParameterNodeModified(self, caller=None, event=None) -> None:
+        """Called when the active SimVascular project changes. Limits inputModelSelector to model nodes
+        whose SVModeling attribute is the active project's SVProjectID (see
+        SVModelingLogic.tagProjectModel). Models created from the selector get the same attribute."""
+        svHomeLogic = slicer.util.getModuleLogic("SVHome")
+        projectItemID = svHomeLogic.get_active_project_item_id()
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        projectID = shNode.GetItemAttribute(projectItemID, "SVProjectID") if projectItemID else ""
+        self.ui.inputModelSelector.addAttribute("vtkMRMLModelNode", "SVModeling", projectID)
+
     def setParameterNode(self, inputParameterNode: SVModelingParameterNode | None) -> None:
         """
         Set and observe parameter node.
@@ -175,6 +191,12 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
 
     def getParameterNode(self):
         return SVModelingParameterNode(super().getParameterNode())
+
+    def tagProjectModel(self, modelNode, projectItemID: int) -> None:
+        """Marks modelNode as a Models-folder model of the project at projectItemID. The SVModeling
+        attribute holds the project folder's SVProjectID, which stays valid across project renames."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        modelNode.SetAttribute("SVModeling", shNode.GetItemAttribute(projectItemID, "SVProjectID"))
 
 
 #

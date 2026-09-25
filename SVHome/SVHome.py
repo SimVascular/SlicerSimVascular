@@ -1,4 +1,5 @@
 import logging
+import uuid
 
 import vtk
 import qt
@@ -585,6 +586,8 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         projectItemID = shNode.CreateSubjectItem(shNode.GetSceneItemID(), name)
         # Set node attribute to later identify simvascular related nodes
         shNode.SetItemAttribute(projectItemID, "SimVascularProject", "1")
+        # Stable project identity for tagging project nodes, since the project name is user-editable
+        shNode.SetItemAttribute(projectItemID, "SVProjectID", str(uuid.uuid4()))
         for folder in SV_PROJECT_FOLDERS:
             shNode.CreateFolderItem(projectItemID, folder)
 
@@ -599,6 +602,8 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         projectItemID = shNode.CreateSubjectItem(shNode.GetSceneItemID(), project_dir_name)
         # Set node attribute to later identify simvascular related nodes
         shNode.SetItemAttribute(projectItemID, "SimVascularProject", "1")
+        # Stable project identity for tagging project nodes, since the project name is user-editable
+        shNode.SetItemAttribute(projectItemID, "SVProjectID", str(uuid.uuid4()))
         for folder in SV_PROJECT_FOLDERS:
 
             folderItemID = shNode.CreateFolderItem(projectItemID, folder)
@@ -610,7 +615,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
             if folder == "Meshes":
                 self._load_mesh_folder(folder_dir, shNode, folderItemID)
             elif folder == "Models":
-                self._load_model_folder(folder_dir, shNode, folderItemID)
+                self._load_model_folder(folder_dir, shNode, folderItemID, projectItemID)
             elif folder == "Images":
                 volume_node = self._load_image_folder(folder_dir, shNode, folderItemID)
 
@@ -713,11 +718,13 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                 except Exception as e:
                     raise RuntimeError(f"Failed to load {f}: {e}")
 
-    def _load_model_folder(self, folder_dir: Path, shNode, modelsFolderItemID) -> None:
-        """Groups model files by filename stem and loads each group into its own 
+    def _load_model_folder(self, folder_dir: Path, shNode, modelsFolderItemID, projectItemID) -> None:
+        """Groups model files by filename stem and loads each group into its own
         subfolder under modelsFolderItemID. .vtp files are loaded as model nodes via
-        slicer.util.loadModel (source file name stored as a node attribute).
+        slicer.util.loadModel (source file name stored as a node attribute) and tagged
+        as projectItemID's models (see SVModelingLogic.tagProjectModel).
         .mdl files are loaded into a vtkMRMLTextNode."""
+        modelingLogic = slicer.util.getModuleLogic("SVModeling")
 
         model_extensions = {".vtp", ".mdl"}
 
@@ -736,6 +743,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                     if ext == ".vtp":
                         node = slicer.util.loadModel(f)
                         node.SetAttribute("filename", f.name)
+                        modelingLogic.tagProjectModel(node, projectItemID)
                     elif ext == ".mdl":
                         node = self.read_text_file(f)
                     else:
