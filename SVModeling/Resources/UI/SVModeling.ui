@@ -378,6 +378,12 @@
       </item>
       <item>
        <widget class="ctkPushButton" name="createModelPushButton">
+        <property name="enabled">
+         <bool>false</bool>
+        </property>
+        <property name="toolTip">
+         <string>Generate a model from the selected segmentation contour groups. Select at least one contour group to enable.</string>
+        </property>
         <property name="text">
          <string>Generate Model</string>
         </property>

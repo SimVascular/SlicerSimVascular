@@ -96,6 +96,9 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic = SVModelingLogic()
 
         # Connections
+        # List only contour group folders, not the contours inside them.
+        self.ui.selectSegmentationsSHTreeView.addItemAttributeFilter("SVContourGroup", "1")
+        self.ui.selectSegmentationsSHTreeView.currentItemsChanged.connect(self._updateCreateModelButtonState)
 
         # These connections ensure that we update parameter node when scene is closed
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartCloseEvent, self.onSceneStartClose)
@@ -149,12 +152,24 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def onSVHomeParameterNodeModified(self, caller=None, event=None) -> None:
         """Called when the active SimVascular project changes. Limits inputModelSelector to model nodes
         whose SVModeling attribute is the active project's SVProjectID (see
-        SVModelingLogic.tagProjectModel). Models created from the selector get the same attribute."""
+        SVModelingLogic.tagProjectModel). Models created from the selector get the same attribute.
+        Roots selectSegmentationsSHTreeView at the active project's Segmentations folder; empty if
+        there is none."""
         svHomeLogic = slicer.util.getModuleLogic("SVHome")
         projectItemID = svHomeLogic.get_active_project_item_id()
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         projectID = shNode.GetItemAttribute(projectItemID, "SVProjectID") if projectItemID else ""
         self.ui.inputModelSelector.addAttribute("vtkMRMLModelNode", "SVModeling", projectID)
+
+        segmentationsFolderItemID = shNode.GetItemChildWithName(projectItemID, "Segmentations") if projectItemID else 0
+        self.ui.selectSegmentationsSHTreeView.setRootItem(segmentationsFolderItemID or shNode.GetInvalidItemID())
+        self._updateCreateModelButtonState()
+
+    def _updateCreateModelButtonState(self, *args) -> None:
+        """Enables createModelPushButton only while at least one contour group is selected."""
+        itemIDs = vtk.vtkIdList()
+        self.ui.selectSegmentationsSHTreeView.currentItems(itemIDs)
+        self.ui.createModelPushButton.enabled = itemIDs.GetNumberOfIds() > 0
 
     def setParameterNode(self, inputParameterNode: SVModelingParameterNode | None) -> None:
         """
