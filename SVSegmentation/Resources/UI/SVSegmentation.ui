@@ -243,6 +243,24 @@
              </property>
             </widget>
            </item>
+           <item>
+            <layout class="QHBoxLayout" name="undoRedoLayout">
+             <item>
+              <widget class="QToolButton" name="undoToolButton">
+               <property name="toolTip">
+                <string>Undo the last contour edit for this group.</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QToolButton" name="redoToolButton">
+               <property name="toolTip">
+                <string>Redo the last undone contour edit for this group.</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </item>
           </layout>
          </widget>
         </item>

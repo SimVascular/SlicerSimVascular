@@ -1,4 +1,5 @@
 import logging
+from dataclasses import dataclass
 from typing import Annotated
 
 import numpy as np
@@ -31,6 +32,17 @@ from SVSegmentationLib.contours import (
     list_contour_group_items,
 )
 from SVSegmentationLib.contour_io import read_legacy_ctgr_file, write_legacy_ctgr_file
+
+
+# Undo/redo contour group history
+# Maximum number of undoable contour edits kept per contour group.
+SV_SEGMENTATION_UNDO_HISTORY_DEPTH = 6
+@dataclass(frozen=True)
+class ContourSnapshot:
+    """A contour's type and world control point positions. A contour group's state is a dict of these
+    keyed by path point index, which is unique within a group."""
+    contourType: str
+    positions: tuple[tuple[float, float, float], ...]
 
 
 #
@@ -279,6 +291,9 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # contour is mid-drag (SimVascular's m_ContourChanging). See _setLoftObservers.
         self._loftObservedNodes = []
         self._contourChanging = False
+        # Set while undo/redo rewrites the group's contours, so the point events that fires are not
+        # recorded as new edits.
+        self._restoringContours = False
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -329,6 +344,10 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.deletePushButton.clicked.connect(self.onDeleteContourButtonClicked)
         self.ui.copyPushButton.clicked.connect(self.onCopyContourButtonClicked)
         self.ui.pastePushButton.clicked.connect(self.onPasteContourButtonClicked)
+        self.ui.undoToolButton.setIcon(qt.QIcon(self.resourcePath("Icons/SlicerUndo.png")))
+        self.ui.redoToolButton.setIcon(qt.QIcon(self.resourcePath("Icons/SlicerRedo.png")))
+        self.ui.undoToolButton.clicked.connect(self.onUndoButtonClicked)
+        self.ui.redoToolButton.clicked.connect(self.onRedoButtonClicked)
 
         # Keep the (checkable) Place Contour button pressed only while actually in
         # place mode, so it un-presses itself when Circle/Ellipse self-terminate
@@ -474,6 +493,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         """Called just before the scene is closed."""
         # Parameter node will be reset, do not use it anymore
         self.setParameterNode(None)
+        self.logic.clearUndoHistory()
 
     def onSceneEndClose(self, caller, event) -> None:
         """Called just after the scene is closed."""
@@ -600,6 +620,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # Matches the default of SimVascular's Fourier Number spin box.
         numModes = 4
         self.logic.smoothContour(contourNode, numModes=numModes)
+        self._recordContourEdit() # To support undo/redo of the smoothing operation.
         logging.info(f"Smoothed contour '{contourNode.GetName()}' with {numModes} Fourier mode(s).")
 
     def onCopyContourButtonClicked(self) -> None:
@@ -639,6 +660,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         )
         shNode.SetItemParent(shNode.GetItemByDataNode(contourNode), groupItemID)
         self.ui.contourGroupSHTreeView.setCurrentNode(contourNode)
+        self._recordContourEdit() # To support undo/redo of the paste operation.
 
     def onDeleteContourButtonClicked(self) -> None:
         contourNode = self._currentContourNode()
@@ -646,6 +668,62 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             slicer.util.warningDisplay("Please select a contour to delete.")
             return
         slicer.mrmlScene.RemoveNode(contourNode)
+        self._recordContourEdit()
+
+    def _recordContourEdit(self, caller=None, event=None) -> None:
+        """Records the selected group's current contours as a new undo step, if they changed. Also
+        observes the point events of any newly created contours. A contour still being placed is
+        recorded once placement ends."""
+        groupItemID = self._currentContourGroup()
+        interactionNode = slicer.app.applicationLogic().GetInteractionNode()
+        if (
+            not groupItemID
+            or self._restoringContours
+            or interactionNode.GetCurrentInteractionMode() == interactionNode.Place
+        ):
+            return
+        self.logic.recordContourGroupEdit(groupItemID)
+        self._setUndoObservers()
+        self._updateUndoRedoButtonStates()
+
+    def _setUndoObservers(self) -> None:
+        """Observes the selected group's contours for edits made in the views: dragging a control
+        point, and inserting or deleting one."""
+        self.removeObservers(self._recordContourEdit)
+        groupItemID = self._currentContourGroup()
+        if not groupItemID:
+            return
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        for contourNode in find_group_contour_nodes(shNode.GetItemName(groupItemID)):
+            for event in (
+                slicer.vtkMRMLMarkupsNode.PointEndInteractionEvent,
+                slicer.vtkMRMLMarkupsNode.PointAddedEvent,
+                slicer.vtkMRMLMarkupsNode.PointRemovedEvent,
+            ):
+                self.addObserver(contourNode, event, self._recordContourEdit)
+
+    def _updateUndoRedoButtonStates(self) -> None:
+        groupItemID = self._currentContourGroup()
+        self.ui.undoToolButton.enabled = self.logic.canUndo(groupItemID)
+        self.ui.redoToolButton.enabled = self.logic.canRedo(groupItemID)
+
+    def onUndoButtonClicked(self) -> None:
+        self._restoreContours(self.logic.undo)
+
+    def onRedoButtonClicked(self) -> None:
+        self._restoreContours(self.logic.redo)
+
+    def _restoreContours(self, restore) -> None:
+        """Runs the logic's undo or redo on the selected group."""
+        groupItemID = self._currentContourGroup()
+        self._restoringContours = True
+        try:
+            restore(groupItemID)
+        finally:
+            self._restoringContours = False
+        self._setUndoObservers()
+        self._checkCanSmooth()
+        self._updateUndoRedoButtonStates()
 
     def setParameterNode(self, inputParameterNode: SVSegmentationParameterNode | None) -> None:
         """
@@ -693,6 +771,10 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._syncLoftingPreviewCheckBox(groupItemID)
         self._setLoftObservers()
         self._updateLoftPreview()
+        if groupItemID:
+            self.logic.resetUndoBaseline(groupItemID)
+        self._setUndoObservers()
+        self._updateUndoRedoButtonStates()
 
     def _updateContourVisibility(self, groupItemID: int) -> None:
         """Shows the contour markups nodes belonging to the selected contour group, and hides
@@ -919,6 +1001,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             # A contour just finished being placed -- loft it in now, rather than re-lofting after
             # every click while it is still being drawn.
             self._updateLoftPreview()
+            self._recordContourEdit()
 
     def onInputVolumeChanged(self, volumeNode) -> None:
         if volumeNode is not None:
@@ -1004,6 +1087,11 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
     def __init__(self) -> None:
         """Called when the logic class is instantiated. Can be used for initializing member variables."""
         ScriptedLoadableModuleLogic.__init__(self)
+        # Per-group undo/redo history, keyed by contour group item ID. The committed snapshot is the
+        # group's state as of its last recorded edit.
+        self._undoStacks: dict[int, list[dict[int, ContourSnapshot]]] = {}
+        self._redoStacks: dict[int, list[dict[int, ContourSnapshot]]] = {}
+        self._committedSnapshots: dict[int, dict[int, ContourSnapshot]] = {}
 
     def getParameterNode(self):
         return SVSegmentationParameterNode(super().getParameterNode())
@@ -1075,22 +1163,121 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         """Create a contour of the given style at pathPointIndex, with its control points at the given
         in-plane (u, v) coordinates of that path point's reslice plane (see getContourPointsInPathFrame)."""
         frame = slicer.util.getModuleLogic("SVPathPlanning").get_path_point(pathNode, pathPointIndex)
+        worldPoints = [frame.pos + u * frame.rotation + v * frame.binormal for u, v in points]
+        return self._createContourWithPoints(groupItemID, pathNode, contourType, worldPoints, pathPointIndex)
+
+    def _createContourWithPoints(
+        self, groupItemID: int, pathNode, contourType: ContourType, worldPoints, pathPointIndex: int
+    ) -> "slicer.vtkMRMLMarkupsNode":
+        """Create a contour of the given style at pathPointIndex with control points at worldPoints,
+        for contours that are not drawn with the placement widget (pasted or restored by undo/redo)."""
         contourNode = self.createContourNode(groupItemID, contourType, pathPointIndex)
         # SetControlPointPositionsWorld replaces the whole point list; SetNthControlPointPositionWorld
         # can't be used here because createContourNode returns a node with no control points yet.
         vtkPoints = vtk.vtkPoints()
-        for u, v in points:
-            vtkPoints.InsertNextPoint(*(frame.pos + u * frame.rotation + v * frame.binormal))
+        for position in worldPoints:
+            vtkPoints.InsertNextPoint(*position)
         contourNode.SetControlPointPositionsWorld(vtkPoints)
         # A circle's 2 control points don't determine a plane on their own, and an ellipse stores its
         # orientation explicitly -- same fix-up contour_io._loadContour applies when reading a .ctgr.
         if contourType in (ContourType.CIRCLE, ContourType.ELLIPSE):
+            frame = slicer.util.getModuleLogic("SVPathPlanning").get_path_point(pathNode, pathPointIndex)
             contourNode.SetNormalWorld(list(frame.tangent))
-        # createContourNode leaves display nodes to the placement widget, which a pasted contour
-        # never goes through.
+        # createContourNode leaves display nodes to the placement widget, which these contours never
+        # go through.
         contourNode.CreateDefaultDisplayNodes()
         contourNode.GetDisplayNode().SetPropertiesLabelVisibility(False)
         return contourNode
+
+    def snapshotContourGroup(self, groupItemID: int) -> dict[int, ContourSnapshot]:
+        """The group's contours as ContourSnapshots keyed by path point index."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        return {
+            int(node.GetAttribute("SVSegmentation.PathPointIndex")): ContourSnapshot(
+                contourType=node.GetAttribute("SVSegmentation.ContourType"),
+                positions=tuple(
+                    tuple(node.GetNthControlPointPositionWorld(i))
+                    for i in range(node.GetNumberOfControlPoints())
+                ),
+            )
+            for node in find_group_contour_nodes(shNode.GetItemName(groupItemID))
+        }
+
+    def restoreContourGroup(self, groupItemID: int, snapshot: dict[int, ContourSnapshot]) -> None:
+        """Makes the group's contours match snapshot, touching only the contours that differ. A
+        contour's type never changes at a path point, since it only holds one contour at a time."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        pathNode = slicer.mrmlScene.GetNodeByID(shNode.GetItemAttribute(groupItemID, "SVSegmentation.PathNodeID"))
+        current = self.snapshotContourGroup(groupItemID)
+        for node in find_group_contour_nodes(shNode.GetItemName(groupItemID)):
+            pathPointIndex = int(node.GetAttribute("SVSegmentation.PathPointIndex"))
+            if pathPointIndex not in snapshot:
+                slicer.mrmlScene.RemoveNode(node)
+            elif snapshot[pathPointIndex] != current[pathPointIndex]:
+                vtkPoints = vtk.vtkPoints()
+                for position in snapshot[pathPointIndex].positions:
+                    vtkPoints.InsertNextPoint(*position)
+                node.SetControlPointPositionsWorld(vtkPoints)
+        for pathPointIndex, contour in snapshot.items():
+            if pathPointIndex in current:
+                continue
+            contourNode = self._createContourWithPoints(
+                groupItemID, pathNode, ContourType(contour.contourType), contour.positions, pathPointIndex
+            )
+            shNode.SetItemParent(shNode.GetItemByDataNode(contourNode), groupItemID)
+
+    def resetUndoBaseline(self, groupItemID: int) -> None:
+        """Takes the group's current contours as the state the next recorded edit is compared to."""
+        self._committedSnapshots[groupItemID] = self.snapshotContourGroup(groupItemID)
+
+    def recordContourGroupEdit(self, groupItemID: int) -> None:
+        """Records an undo step for the group, to be called after any change to its contours. Does
+        nothing if the contours are unchanged since the last recorded step. Invalidates the redo
+        history for this group."""
+        snapshot = self.snapshotContourGroup(groupItemID)
+        committed = self._committedSnapshots.get(groupItemID)
+        if committed is None or snapshot == committed:
+            self._committedSnapshots[groupItemID] = snapshot
+            return
+        undoStack = self._undoStacks.setdefault(groupItemID, [])
+        undoStack.append(committed)
+        if len(undoStack) > SV_SEGMENTATION_UNDO_HISTORY_DEPTH:
+            undoStack.pop(0)
+        self._redoStacks[groupItemID] = []
+        self._committedSnapshots[groupItemID] = snapshot
+
+    def canUndo(self, groupItemID: int) -> bool:
+        return bool(self._undoStacks.get(groupItemID))
+
+    def canRedo(self, groupItemID: int) -> bool:
+        return bool(self._redoStacks.get(groupItemID))
+
+    def undo(self, groupItemID: int) -> None:
+        """Reverts the group's contours to the state before the last recorded edit."""
+        self._stepHistory(groupItemID, self._undoStacks, self._redoStacks)
+
+    def redo(self, groupItemID: int) -> None:
+        """Re-applies the most recently undone edit to the group's contours."""
+        self._stepHistory(groupItemID, self._redoStacks, self._undoStacks)
+
+    def _stepHistory(self, groupItemID: int, fromStacks: dict, toStacks: dict) -> None:
+        """Restores the group to the top of fromStacks' history, moving the current state onto
+        toStacks' history."""
+        fromStack = fromStacks.get(groupItemID)
+        if not fromStack:
+            return
+        snapshot = fromStack.pop()
+        toStack = toStacks.setdefault(groupItemID, [])
+        toStack.append(self._committedSnapshots[groupItemID])
+        if len(toStack) > SV_SEGMENTATION_UNDO_HISTORY_DEPTH:
+            toStack.pop(0)
+        self.restoreContourGroup(groupItemID, snapshot)
+        self._committedSnapshots[groupItemID] = snapshot
+
+    def clearUndoHistory(self) -> None:
+        self._undoStacks.clear()
+        self._redoStacks.clear()
+        self._committedSnapshots.clear()
 
     def smoothContour(self, contourNode: "slicer.vtkMRMLMarkupsNode", numModes: int = 4) -> None:
         """Low-pass filters a contour by keeping only the first `numModes` Fourier modes of its
