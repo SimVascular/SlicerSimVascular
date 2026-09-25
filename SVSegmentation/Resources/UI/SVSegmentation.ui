@@ -12,115 +12,156 @@
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
    <item>
-    <widget class="ctkCollapsibleButton" name="inputsCollapsibleButton">
-     <property name="text">
-      <string>Inputs</string>
+    <widget class="qMRMLSubjectHierarchyTreeView" name="segmentationSHTreeViewSelector">
+     <property name="minimumSize">
+      <size>
+       <width>0</width>
+       <height>200</height>
+      </size>
      </property>
-     <layout class="QGridLayout" name="gridLayout_10">
-      <item row="1" column="4">
-       <widget class="ctkPushButton" name="newGroupPushButton">
-        <property name="text">
-         <string>New Group</string>
-        </property>
-       </widget>
-      </item>
-      <item row="2" column="0">
-       <widget class="QLabel" name="inputPathLabel">
-        <property name="text">
-         <string>Path:</string>
-        </property>
-       </widget>
-      </item>
-      <item row="4" column="4">
-       <widget class="ctkPushButton" name="loftingParametersPushButton">
-        <property name="sizePolicy">
-         <sizepolicy hsizetype="Minimum" vsizetype="Fixed">
-          <horstretch>0</horstretch>
-          <verstretch>1</verstretch>
-         </sizepolicy>
-        </property>
-        <property name="text">
-         <string>Lofting Parameters</string>
-        </property>
-       </widget>
-      </item>
-      <item row="0" column="0">
-       <widget class="QLabel" name="inputVolumeLabel">
-        <property name="text">
-         <string>Background volume:</string>
-        </property>
-       </widget>
-      </item>
-      <item row="4" column="0">
-       <widget class="QCheckBox" name="loftingPreviewCheckBox">
-        <property name="layoutDirection">
-         <enum>Qt::LeftToRight</enum>
-        </property>
-        <property name="text">
-         <string>Lofting preview</string>
-        </property>
-       </widget>
-      </item>
-      <item row="0" column="2">
-       <widget class="QComboBox" name="inputVolumeSelector">
-        <property name="sizePolicy">
-         <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
-          <horstretch>0</horstretch>
-          <verstretch>1</verstretch>
-         </sizepolicy>
-        </property>
-        <property name="toolTip">
-         <string>Pick the volume to reslice.</string>
-        </property>
-       </widget>
-      </item>
-      <item row="2" column="4">
-       <widget class="QCheckBox" name="visibilityPathCheckBox">
-        <property name="layoutDirection">
-         <enum>Qt::LeftToRight</enum>
-        </property>
-        <property name="text">
-         <string>Show Path</string>
-        </property>
-       </widget>
-      </item>
-      <item row="1" column="2">
-       <widget class="QComboBox" name="contourGroupComboBox">
-        <property name="sizePolicy">
-         <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
-          <horstretch>0</horstretch>
-          <verstretch>1</verstretch>
-         </sizepolicy>
-        </property>
-        <property name="toolTip">
-         <string>Pick the contour group (segmentation) to edit.</string>
-        </property>
-       </widget>
-      </item>
-      <item row="2" column="2">
-       <widget class="QLabel" name="pathNameLabel">
-        <property name="toolTip">
-         <string>Path associated with the selected contour group.</string>
-        </property>
-        <property name="text">
-         <string/>
-        </property>
-       </widget>
-      </item>
-      <item row="1" column="0">
-       <widget class="QLabel" name="contourGroupLabel">
-        <property name="text">
-         <string>Contour group:</string>
-        </property>
-       </widget>
-      </item>
-     </layout>
+     <property name="levelFilter">
+      <stringlist notr="true"/>
+     </property>
+     <property name="nodeTypes">
+      <stringlist notr="true"/>
+     </property>
+     <property name="hideChildNodeTypes">
+      <stringlist notr="true"/>
+     </property>
+     <property name="idColumnVisible">
+      <bool>false</bool>
+     </property>
+     <property name="colorColumnVisible">
+      <bool>false</bool>
+     </property>
+     <property name="transformColumnVisible">
+      <bool>false</bool>
+     </property>
+     <property name="descriptionColumnVisible">
+      <bool>false</bool>
+     </property>
+     <property name="pluginAllowList">
+      <stringlist notr="true"/>
+     </property>
+     <property name="pluginBlockList">
+      <stringlist notr="true"/>
+     </property>
+     <property name="includeItemAttributeNamesFilter">
+      <stringlist notr="true"/>
+     </property>
+     <property name="includeNodeAttributeNamesFilter">
+      <stringlist notr="true"/>
+     </property>
+     <property name="excludeItemAttributeNamesFilter">
+      <stringlist notr="true"/>
+     </property>
+     <property name="excludeNodeAttributeNamesFilter">
+      <stringlist notr="true"/>
+     </property>
     </widget>
+   </item>
+   <item>
+    <layout class="QGridLayout" name="gridLayout_6">
+     <item row="2" column="2">
+      <widget class="ctkPushButton" name="newGroupPushButton">
+       <property name="text">
+        <string>New Group</string>
+       </property>
+      </widget>
+     </item>
+     <item row="3" column="1">
+      <widget class="QLabel" name="pathNameLabel">
+       <property name="toolTip">
+        <string>Path associated with the selected contour group.</string>
+       </property>
+       <property name="text">
+        <string/>
+       </property>
+      </widget>
+     </item>
+     <item row="3" column="0">
+      <widget class="QLabel" name="inputPathLabel">
+       <property name="text">
+        <string>Path:</string>
+       </property>
+      </widget>
+     </item>
+     <item row="2" column="0">
+      <widget class="QLabel" name="contourGroupLabel">
+       <property name="toolTip">
+        <string>Select a contour group folder under Segmentations in the tree above to edit it, or create one with New Group.</string>
+       </property>
+       <property name="text">
+        <string>Contour group:</string>
+       </property>
+      </widget>
+     </item>
+     <item row="3" column="2">
+      <widget class="QCheckBox" name="visibilityPathCheckBox">
+       <property name="layoutDirection">
+        <enum>Qt::LeftToRight</enum>
+       </property>
+       <property name="text">
+        <string>Show Path</string>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="1">
+      <widget class="QComboBox" name="inputVolumeSelector">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
+         <horstretch>0</horstretch>
+         <verstretch>1</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="toolTip">
+        <string>Pick the volume to reslice.</string>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="0">
+      <widget class="QLabel" name="inputVolumeLabel">
+       <property name="text">
+        <string>Background volume:</string>
+       </property>
+      </widget>
+     </item>
+     <item row="4" column="0">
+      <widget class="QCheckBox" name="loftingPreviewCheckBox">
+       <property name="layoutDirection">
+        <enum>Qt::LeftToRight</enum>
+       </property>
+       <property name="text">
+        <string>Lofting preview</string>
+       </property>
+      </widget>
+     </item>
+     <item row="4" column="2">
+      <widget class="ctkPushButton" name="loftingParametersPushButton">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Minimum" vsizetype="Fixed">
+         <horstretch>0</horstretch>
+         <verstretch>1</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="text">
+        <string>Lofting Parameters</string>
+       </property>
+      </widget>
+     </item>
+     <item row="2" column="1">
+      <widget class="QLabel" name="selectedContourGroupNameLabel">
+       <property name="text">
+        <string/>
+       </property>
+      </widget>
+     </item>
+    </layout>
    </item>
    <item>
     <widget class="ctkCollapsibleButton" name="contoursCollapsibleButton">
      <property name="text">
-      <string>Contours</string>
+      <string>Edit Contour Group</string>
      </property>
      <property name="contentsFrameShape">
       <enum>QFrame::StyledPanel</enum>
@@ -701,6 +742,22 @@
     <hint type="destinationlabel">
      <x>146</x>
      <y>378</y>
+    </hint>
+   </hints>
+  </connection>
+  <connection>
+   <sender>SVSegmentation</sender>
+   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
+   <receiver>segmentationSHTreeViewSelector</receiver>
+   <slot>setMRMLScene(vtkMRMLScene*)</slot>
+   <hints>
+    <hint type="sourcelabel">
+     <x>207</x>
+     <y>615</y>
+    </hint>
+    <hint type="destinationlabel">
+     <x>146</x>
+     <y>80</y>
     </hint>
    </hints>
   </connection>

@@ -284,6 +284,8 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._previousLayout = None
         self._previousSliceVisibility = None
         self._currentPathNode = None
+        # Subject hierarchy folder item of the contour group being edited, or 0.
+        self._currentContourGroupItemID = 0
         # Copy/paste clipboard: the selected contour's shape as in-plane coordinates of its reslice
         # plane, so Paste can re-place it on another path point's plane. See onCopyContourButtonClicked.
         self._contourClipboard = None
@@ -325,7 +327,12 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartCloseEvent, self.onSceneStartClose)
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.EndCloseEvent, self.onSceneEndClose)
 
-        self.ui.contourGroupComboBox.currentIndexChanged.connect(self._onContourGroupComboBoxChanged)
+        # Same filter as SVPathPlanning's path tree: only path curves are listed, so the Segmentations
+        # folder shows its contour group folders but not the contours inside them.
+        segmentationTree = self.ui.segmentationSHTreeViewSelector
+        segmentationTree.nodeTypes = ["vtkMRMLMarkupsCurveNode"]
+        segmentationTree.addNodeAttributeFilter("SVPath", "1", True, "vtkMRMLMarkupsCurveNode")
+        segmentationTree.currentItemChanged.connect(self._onSegmentationTreeSelectionChanged)
         self.ui.newGroupPushButton.clicked.connect(self.onNewGroupButtonClicked)
         self.ui.inputVolumeSelector.currentIndexChanged.connect(self._onInputVolumeSelectorChanged)
 
@@ -494,6 +501,8 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # Parameter node will be reset, do not use it anymore
         self.setParameterNode(None)
         self.logic.clearUndoHistory()
+        # Item IDs do not survive a scene close.
+        self._currentContourGroupItemID = 0
 
     def onSceneEndClose(self, caller, event) -> None:
         """Called just after the scene is closed."""
@@ -520,7 +529,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         currentVolume = self._currentInputVolume()
         currentGroup = self._currentContourGroup()
         self._populateInputVolumeSelector(selectNodeID=currentVolume.GetID() if currentVolume else None)
-        self._populateContourGroupComboBox(selectItemID=currentGroup)
+        self._updateSegmentationTree(selectItemID=currentGroup)
 
     def _populateInputVolumeSelector(self, selectNodeID: str | None = None) -> None:
         """Repopulates inputVolumeSelector with the active project's volumes, found by walking its
@@ -552,34 +561,47 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         nodeID = combo.itemData(combo.currentIndex)
         return slicer.mrmlScene.GetNodeByID(nodeID) if nodeID else None
 
-    def _populateContourGroupComboBox(self, selectItemID: int = 0) -> None:
-        """Repopulates contourGroupComboBox with a "None" option followed by the active project's
-        contour groups -- the folders under its Segmentations subject-hierarchy folder. Defaults to
-        "None" unless selectItemID names one of the listed groups."""
+    def _updateSegmentationTree(self, selectItemID: int = 0) -> None:
+        """Roots segmentationSHTreeViewSelector at the active project (or the whole scene if none is
+        active), with Paths collapsed and Segmentations expanded. Makes selectItemID the edited contour
+        group if it is one of the project's groups, otherwise clears the group."""
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         svHomeLogic = slicer.util.getModuleLogic("SVHome")
         projectItemID = svHomeLogic.get_active_project_item_id()
-        folderItemID = shNode.GetItemChildWithName(projectItemID, "Segmentations") if projectItemID else 0
-        combo = self.ui.contourGroupComboBox
-        wasBlocked = combo.blockSignals(True)
-        combo.clear()
-        combo.addItem("None", None)
-        selectIndex = 0
-        for i, groupItemID in enumerate(list_contour_group_items(folderItemID), start=1):
-            combo.addItem(shNode.GetItemName(groupItemID), groupItemID)
-            if groupItemID == selectItemID:
-                selectIndex = i
-        combo.blockSignals(wasBlocked)
-        combo.setCurrentIndex(selectIndex)
-        self.onContourGroupChanged(self._currentContourGroup())
+        tree = self.ui.segmentationSHTreeViewSelector
+        tree.setRootItem(projectItemID or shNode.GetSceneItemID())
+        folderItemID = 0
+        if projectItemID:
+            pathsFolderItemID = shNode.GetItemChildWithName(projectItemID, "Paths")
+            if pathsFolderItemID:
+                tree.collapseItem(pathsFolderItemID)
+            folderItemID = shNode.GetItemChildWithName(projectItemID, "Segmentations")
+            if folderItemID:
+                tree.expandItem(folderItemID)
+        groupItemID = selectItemID if selectItemID in list_contour_group_items(folderItemID) else 0
+        if groupItemID:
+            wasBlocked = tree.blockSignals(True)
+            tree.setCurrentItem(groupItemID)
+            tree.blockSignals(wasBlocked)
+        self._setContourGroup(groupItemID)
 
-    def _onContourGroupComboBoxChanged(self, index: int) -> None:
-        self.onContourGroupChanged(self._currentContourGroup())
+    def _onSegmentationTreeSelectionChanged(self, itemID: int) -> None:
+        """Makes a contour group selected in segmentationSHTreeViewSelector the edited group. Selecting
+        anything else (e.g. a path, to toggle its visibility) keeps the current group."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        if shNode.GetItemAttribute(itemID, "SVContourGroup") != "1" or itemID == self._currentContourGroupItemID:
+            return
+        self._setContourGroup(itemID)
+
+    def _setContourGroup(self, groupItemID: int) -> None:
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        self._currentContourGroupItemID = groupItemID
+        self.ui.selectedContourGroupNameLabel.text = shNode.GetItemName(groupItemID) if groupItemID else ""
+        self.onContourGroupChanged(groupItemID)
 
     def _currentContourGroup(self) -> int:
-        """The subject hierarchy folder item of the contour group selected in the combo box, or 0."""
-        combo = self.ui.contourGroupComboBox
-        return combo.itemData(combo.currentIndex) or 0
+        """The subject hierarchy folder item of the contour group being edited, or 0."""
+        return self._currentContourGroupItemID
 
     def _currentContourNode(self) -> "slicer.vtkMRMLMarkupsNode | None":
         """The contour markups node currently selected in contourGroupSHTreeView, or None if the
@@ -782,6 +804,12 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 )
         self._currentPathNode = pathNode
         self.ui.pathNameLabel.text = pathNode.GetName() if pathNode else ""
+        # Keep Show Path in sync when the path's visibility is toggled elsewhere, e.g. its eye icon in
+        # segmentationSHTreeViewSelector.
+        self.removeObservers(self._syncVisibilityPathCheckBox)
+        pathDisplayNode = pathNode.GetDisplayNode() if pathNode else None
+        if pathDisplayNode is not None:
+            self.addObserver(pathDisplayNode, vtk.vtkCommand.ModifiedEvent, self._syncVisibilityPathCheckBox)
         self._syncVisibilityPathCheckBox()
         if pathNode is not None:
             resliceSizeAttr = pathNode.GetAttribute("reslice_size")
@@ -825,7 +853,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         self.ui.contourGroupSHTreeView.setRootItem(groupItemID or shNode.GetInvalidItemID())
 
-    def _syncVisibilityPathCheckBox(self) -> None:
+    def _syncVisibilityPathCheckBox(self, caller=None, event=None) -> None:
         """Reflects the current path node's display visibility in visibilityPathCheckBox,
         without re-triggering onVisibilityPathCheckBoxToggled."""
         checkBox = self.ui.visibilityPathCheckBox
@@ -839,6 +867,21 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         displayNode = self._currentPathNode.GetDisplayNode() if self._currentPathNode else None
         if displayNode is not None:
             displayNode.SetVisibility(checked)
+        if not checked or self._currentPathNode is None:
+            return
+        # A hidden parent folder (e.g. Paths) keeps the path hidden whatever its own visibility, so
+        # tell the user which folder to show again.
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        itemID = shNode.GetItemParent(shNode.GetItemByDataNode(self._currentPathNode))
+        while itemID and itemID != shNode.GetSceneItemID():
+            folderDisplayNode = shNode.GetItemDataNode(itemID)
+            if isinstance(folderDisplayNode, slicer.vtkMRMLFolderDisplayNode) and not folderDisplayNode.GetVisibility():
+                slicer.util.warningDisplay(
+                    f"The '{shNode.GetItemName(itemID)}' folder is hidden, so the path won't be shown. "
+                    "Turn the folder's visibility back on in the tree above."
+                )
+                return
+            itemID = shNode.GetItemParent(itemID)
 
     def onLoftingPreviewToggled(self, checked: bool) -> None:
         self._setLoftObservers()
@@ -882,10 +925,9 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 continue
             displayNode = loftNode.GetDisplayNode()
             if displayNode is not None:
-                displayNode.SetVisibility(
-                    showPreview
-                    and loftNode.GetAttribute("SVSegmentation.ContourGroupName") == selectedGroupName
-                )
+                node_visible = showPreview and loftNode.GetAttribute("SVSegmentation.ContourGroupName") == selectedGroupName
+                displayNode.SetVisibility(node_visible)
+                displayNode.SetVisibility2D(node_visible)                
 
     def _loftObserverEvents(self) -> tuple:
         """(event, handler) pairs observed on each contour node while the lofting preview is on."""
@@ -961,7 +1003,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             slicer.util.warningDisplay(f"A contour group named '{groupName}' already exists.")
             return
         groupItemID = self.logic.createContourGroup(groupName, pathNode, folderItemID)
-        self._populateContourGroupComboBox(selectItemID=groupItemID)
+        self._updateSegmentationTree(selectItemID=groupItemID)
 
     def _checkCanPlaceContour(self) -> None:
         curveNode = self._currentPathNode
@@ -1389,10 +1431,10 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
             loftNode.SetAttribute("SVSegmentation.ContourGroupName", groupName)
             shNode.SetItemParent(shNode.GetItemByDataNode(loftNode), groupItemID)
             loftNode.CreateDefaultDisplayNodes()
-            loftNode.SetSliceIntersectionVisibility(True)
 
         loftNode.SetAndObservePolyData(surface)
         loftNode.GetDisplayNode().SetVisibility(True)
+        loftNode.GetDisplayNode().SetVisibility2D(True)
         return loftNode
 
     def _loftProfiles(self, profiles: list, options=None) -> "vtk.vtkPolyData | None":
