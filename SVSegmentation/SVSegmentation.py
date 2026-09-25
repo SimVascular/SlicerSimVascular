@@ -608,12 +608,30 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 f"Contour '{node.GetName()}' is at path point {value}, outside its path's reslice "
                 f"range [{slider.minimum}, {slider.maximum}]."
             )
-        # Set the slider without emitting valueChanged, which would deselect the contour we just
-        # clicked, then reslice by hand.
-        wasBlocked = slider.blockSignals(True)
-        slider.value = value
-        slider.blockSignals(wasBlocked)
-        self._updateReslice(value)
+        self._showPathPoint(int(value), node)
+
+    def _showPathPoint(self, pathPointIndex: int, contourNode=None) -> None:
+        """Reslices the views onto the given path point and makes contourNode the selected contour,
+        or clears the selection if there is no contour to select."""
+        slider = self.ui.resliceDoubleSlider
+        if slider.value != pathPointIndex:
+            # Set the slider without emitting valueChanged, which would clear the contour selection,
+            # then reslice by hand.
+            wasBlocked = slider.blockSignals(True)
+            slider.value = pathPointIndex
+            slider.blockSignals(wasBlocked)
+            self._updateReslice(pathPointIndex)
+        if contourNode is None:
+            self._clearContourSelection()
+        else:
+            self.ui.contourGroupSHTreeView.setCurrentNode(contourNode)
+
+    def _showEditedContour(self, caller, event) -> None:
+        """Brings the slice views to a contour whose control points are being edited in any view,
+        e.g. in the 3D view while the slices show a different path point."""
+        if self._restoringContours:
+            return
+        self._showPathPoint(int(caller.GetAttribute("SVSegmentation.PathPointIndex")), caller)
 
     def onSmoothContourButtonClicked(self) -> None:
         contourNode = self._currentContourNode()
@@ -688,8 +706,10 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _setUndoObservers(self) -> None:
         """Observes the selected group's contours for edits made in the views: dragging a control
-        point, and inserting or deleting one."""
+        point, and inserting or deleting one. Each edit is recorded for undo, and brings the slice
+        views to the edited contour."""
         self.removeObservers(self._recordContourEdit)
+        self.removeObservers(self._showEditedContour)
         groupItemID = self._currentContourGroup()
         if not groupItemID:
             return
@@ -701,6 +721,12 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 slicer.vtkMRMLMarkupsNode.PointRemovedEvent,
             ):
                 self.addObserver(contourNode, event, self._recordContourEdit)
+            for event in (
+                slicer.vtkMRMLMarkupsNode.PointStartInteractionEvent,
+                slicer.vtkMRMLMarkupsNode.PointAddedEvent,
+                slicer.vtkMRMLMarkupsNode.PointRemovedEvent,
+            ):
+                self.addObserver(contourNode, event, self._showEditedContour)
 
     def _updateUndoRedoButtonStates(self) -> None:
         groupItemID = self._currentContourGroup()
@@ -714,14 +740,17 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._restoreContours(self.logic.redo)
 
     def _restoreContours(self, restore) -> None:
-        """Runs the logic's undo or redo on the selected group."""
+        """Runs the logic's undo or redo on the selected group, then brings the slice views to the
+        contour it changed."""
         groupItemID = self._currentContourGroup()
         self._restoringContours = True
         try:
-            restore(groupItemID)
+            pathPointIndex = restore(groupItemID)
         finally:
             self._restoringContours = False
         self._setUndoObservers()
+        if pathPointIndex is not None:
+            self._showPathPoint(pathPointIndex, self.logic.findContourAtPathPoint(groupItemID, pathPointIndex))
         self._checkCanSmooth()
         self._updateUndoRedoButtonStates()
 
@@ -1203,12 +1232,13 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
             for node in find_group_contour_nodes(shNode.GetItemName(groupItemID))
         }
 
-    def restoreContourGroup(self, groupItemID: int, snapshot: dict[int, ContourSnapshot]) -> None:
-        """Makes the group's contours match snapshot, touching only the contours that differ. A
-        contour's type never changes at a path point, since it only holds one contour at a time."""
+    def restoreContourGroup(self, groupItemID: int, snapshot: dict[int, ContourSnapshot]) -> int | None:
+        """Makes the group's contours match snapshot, touching only the contours that differ.
+        Returns the lowest path point index whose contour changed, or None if none did."""
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         pathNode = slicer.mrmlScene.GetNodeByID(shNode.GetItemAttribute(groupItemID, "SVSegmentation.PathNodeID"))
         current = self.snapshotContourGroup(groupItemID)
+        changed = [i for i in sorted(current.keys() | snapshot.keys()) if current.get(i) != snapshot.get(i)]
         for node in find_group_contour_nodes(shNode.GetItemName(groupItemID)):
             pathPointIndex = int(node.GetAttribute("SVSegmentation.PathPointIndex"))
             if pathPointIndex not in snapshot:
@@ -1225,6 +1255,7 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
                 groupItemID, pathNode, ContourType(contour.contourType), contour.positions, pathPointIndex
             )
             shNode.SetItemParent(shNode.GetItemByDataNode(contourNode), groupItemID)
+        return changed[0] if changed else None
 
     def resetUndoBaseline(self, groupItemID: int) -> None:
         """Takes the group's current contours as the state the next recorded edit is compared to."""
@@ -1252,27 +1283,30 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
     def canRedo(self, groupItemID: int) -> bool:
         return bool(self._redoStacks.get(groupItemID))
 
-    def undo(self, groupItemID: int) -> None:
-        """Reverts the group's contours to the state before the last recorded edit."""
-        self._stepHistory(groupItemID, self._undoStacks, self._redoStacks)
+    def undo(self, groupItemID: int) -> int | None:
+        """Reverts the group's contours to the state before the last recorded edit. Returns the path
+        point index of the contour that changed."""
+        return self._stepHistory(groupItemID, self._undoStacks, self._redoStacks)
 
-    def redo(self, groupItemID: int) -> None:
-        """Re-applies the most recently undone edit to the group's contours."""
-        self._stepHistory(groupItemID, self._redoStacks, self._undoStacks)
+    def redo(self, groupItemID: int) -> int | None:
+        """Re-applies the most recently undone edit to the group's contours. Returns the path point
+        index of the contour that changed."""
+        return self._stepHistory(groupItemID, self._redoStacks, self._undoStacks)
 
-    def _stepHistory(self, groupItemID: int, fromStacks: dict, toStacks: dict) -> None:
+    def _stepHistory(self, groupItemID: int, fromStacks: dict, toStacks: dict) -> int | None:
         """Restores the group to the top of fromStacks' history, moving the current state onto
-        toStacks' history."""
+        toStacks' history. Returns the path point index of the contour that changed."""
         fromStack = fromStacks.get(groupItemID)
         if not fromStack:
-            return
+            return None
         snapshot = fromStack.pop()
         toStack = toStacks.setdefault(groupItemID, [])
         toStack.append(self._committedSnapshots[groupItemID])
         if len(toStack) > SV_SEGMENTATION_UNDO_HISTORY_DEPTH:
             toStack.pop(0)
-        self.restoreContourGroup(groupItemID, snapshot)
+        pathPointIndex = self.restoreContourGroup(groupItemID, snapshot)
         self._committedSnapshots[groupItemID] = snapshot
+        return pathPointIndex
 
     def clearUndoHistory(self) -> None:
         self._undoStacks.clear()
