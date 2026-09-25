@@ -129,6 +129,9 @@ def create_contour_node(
     # Reduce default glyph size
     contourNode.CreateDefaultDisplayNodes()
     contourNode.GetDisplayNode().SetGlyphScale(1.0)
+    if contourType == ContourType.ELLIPSE:
+        # Hide the radius-1/radius-2 measurement labels.
+        contourNode.GetDisplayNode().SetPropertiesLabelVisibility(False)
     return contourNode
 
 

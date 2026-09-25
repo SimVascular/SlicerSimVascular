@@ -71,8 +71,8 @@ class vtkTransformPolyDataFilter;
  * is built once in the constructor and its point positions recomputed every update.
  * Also draws 2 axis lines (center to each conjugate point) and repositions the
  * inherited TextActor to show the "radius-1"/"radius-2" measurements (registered on
- * the node), in addition to the generic control point glyphs already rendered by
- * the base representation.
+ * the node) when the display node's properties label is visible, in addition to the
+ * generic control point glyphs already rendered by the base representation.
  */
 class VTK_SLICER_ELLIPSE_MODULE_VTKWIDGETS_EXPORT vtkSlicerEllipseRepresentation2D : public vtkSlicerMarkupsWidgetRepresentation2D
 {

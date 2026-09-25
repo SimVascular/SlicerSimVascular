@@ -266,7 +266,7 @@ void vtkSlicerEllipseRepresentation2D::UpdateFromMRML(vtkMRMLNode* caller, unsig
   double axis1PointDisplayPosition[3] = { 0.0 };
   this->GetNthControlPointDisplayPosition(1, axis1PointDisplayPosition);
   this->TextActor->SetDisplayPosition(static_cast<int>(axis1PointDisplayPosition[0]), static_cast<int>(axis1PointDisplayPosition[1]));
-  this->TextActor->SetVisibility(true);
+  this->TextActor->SetVisibility(this->MarkupsDisplayNode->GetPropertiesLabelVisibility());
 }
 
 //------------------------------------------------------------------------------
