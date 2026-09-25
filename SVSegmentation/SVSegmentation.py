@@ -26,6 +26,7 @@ from SVSegmentationLib.contours import (
     create_contour_node,
     find_group_contour_nodes,
     find_group_loft_node,
+    get_lofting_parameters,
     get_or_create_segmentations_folder,
     list_contour_group_items,
 )
@@ -91,6 +92,117 @@ class CreateContourGroupDialog(qt.QDialog):
         nodeID = self.pathNodeCombo.itemData(self.pathNodeCombo.currentIndex)
         pathNode = slicer.mrmlScene.GetNodeByID(nodeID) if nodeID else None
         return (returncode, name, pathNode)
+
+
+#
+# LoftingParametersDialog
+#
+
+
+class LoftingParametersDialog(qt.QDialog):
+    """Dialog for editing a contour group's lofting parameters.
+    Parameters go in and come out as the strings stored on
+    the group, keyed by LOFTING_PARAMETER_DEFAULTS name."""
+
+    def __init__(self, parameters: dict[str, str], parent="mainWindow"):
+        super().__init__(slicer.util.mainWindow() if parent == "mainWindow" else parent)
+        self.setWindowTitle("Lofting Parameters")
+        self.setWindowModality(qt.Qt.WindowModal)
+        # Input widget for each parameter, keyed by parameter name.
+        self._widgets = {}
+        self.setup()
+        self._setParameters(parameters)
+
+    def setup(self) -> None:
+        methodLayout = qt.QFormLayout()
+        methodCombo = qt.QComboBox()
+        methodCombo.addItems(["nurbs", "spline"])
+        methodLayout.addRow("Lofting method:", methodCombo)
+        self._widgets["method"] = methodCombo
+
+        nurbsPage = qt.QWidget()
+        nurbsLayout = qt.QVBoxLayout(nurbsPage)
+        for prefix, title in (("u", "Longitudinal Direction"), ("v", "Circumferential Direction")):
+            groupBox = qt.QGroupBox(title)
+            formLayout = qt.QFormLayout(groupBox)
+            degreeSpinBox = qt.QSpinBox()
+            degreeSpinBox.setRange(1, 99)
+            formLayout.addRow("Degree:", degreeSpinBox)
+            knotCombo = qt.QComboBox()
+            knotCombo.addItems(["equal", "average", "derivative"])
+            formLayout.addRow("Knot span type:", knotCombo)
+            parametricCombo = qt.QComboBox()
+            parametricCombo.addItems(["equal", "chord", "centripetal"])
+            formLayout.addRow("Parametric span type:", parametricCombo)
+            nurbsLayout.addWidget(groupBox)
+            self._widgets[f"{prefix}_degree"] = degreeSpinBox
+            self._widgets[f"{prefix}_knot_type"] = knotCombo
+            self._widgets[f"{prefix}_parametric_type"] = parametricCombo
+
+        splinePage = qt.QWidget()
+        splineLayout = qt.QFormLayout(splinePage)
+        samplingSpinBox = qt.QSpinBox()
+        samplingSpinBox.setRange(0, 199)
+        splineLayout.addRow("Sampling:", samplingSpinBox)
+        samplePerSegSpinBox = qt.QSpinBox()
+        splineLayout.addRow("Number of points per segment:", samplePerSegSpinBox)
+        useLinearSampleCheckBox = qt.QCheckBox("Linear sample along length, factor:")
+        linearMultiplierSpinBox = qt.QSpinBox()
+        splineLayout.addRow(useLinearSampleCheckBox, linearMultiplierSpinBox)
+        useFFTCheckBox = qt.QCheckBox("Use FFT, number of modes:")
+        numModesSpinBox = qt.QSpinBox()
+        splineLayout.addRow(useFFTCheckBox, numModesSpinBox)
+        self._widgets.update({
+            "sampling": samplingSpinBox,
+            "sample_per_seg": samplePerSegSpinBox,
+            "use_linear_sample": useLinearSampleCheckBox,
+            "linear_multiplier": linearMultiplierSpinBox,
+            "use_fft": useFFTCheckBox,
+            "num_modes": numModesSpinBox,
+        })
+
+        # Page order matches methodCombo's item order, so the combo index selects the page.
+        stackedWidget = qt.QStackedWidget()
+        stackedWidget.addWidget(nurbsPage)
+        stackedWidget.addWidget(splinePage)
+        methodCombo.currentIndexChanged.connect(stackedWidget.setCurrentIndex)
+
+        buttonBox = qt.QDialogButtonBox()
+        buttonBox.setStandardButtons(qt.QDialogButtonBox.Ok | qt.QDialogButtonBox.Cancel)
+        buttonBox.accepted.connect(self.accept)
+        buttonBox.rejected.connect(self.reject)
+
+        mainLayout = qt.QVBoxLayout()
+        mainLayout.addLayout(methodLayout)
+        mainLayout.addWidget(stackedWidget)
+        mainLayout.addWidget(buttonBox)
+        self.setLayout(mainLayout)
+
+    def _setParameters(self, parameters: dict[str, str]) -> None:
+        for name, widget in self._widgets.items():
+            value = parameters[name]
+            if isinstance(widget, qt.QComboBox):
+                widget.setCurrentText(value)
+            elif isinstance(widget, qt.QCheckBox):
+                widget.checked = value == "1"
+            else:
+                widget.value = int(value)
+
+    def _parameters(self) -> dict[str, str]:
+        parameters = {}
+        for name, widget in self._widgets.items():
+            if isinstance(widget, qt.QComboBox):
+                parameters[name] = widget.currentText
+            elif isinstance(widget, qt.QCheckBox):
+                parameters[name] = "1" if widget.checked else "0"
+            else:
+                parameters[name] = str(widget.value)
+        return parameters
+
+    def customexec_(self) -> tuple:
+        """Returns (returncode, parameters)."""
+        returncode = self.exec_()
+        return (returncode, self._parameters())
 
 
 #
@@ -209,6 +321,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.sliceSizeDoubleSpinBox.valueChanged.connect(self.onResliceSizeChanged)
         self.ui.visibilityPathCheckBox.toggled.connect(self.onVisibilityPathCheckBoxToggled)
         self.ui.loftingPreviewCheckBox.toggled.connect(self.onLoftingPreviewToggled)
+        self.ui.loftingParametersPushButton.clicked.connect(self.onLoftingParametersButtonClicked)
 
         self.ui.splinePolyRadioButton.checked = True
         self.ui.placeContourPushButton.clicked.connect(self.onPlaceContourButtonClicked)
@@ -576,6 +689,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # Update view layout
         self._setResliceLayoutActive(bool(groupItemID))
         self._updateReslice()
+        self.ui.loftingParametersPushButton.enabled = bool(groupItemID)
         self._syncLoftingPreviewCheckBox(groupItemID)
         self._setLoftObservers()
         self._updateLoftPreview()
@@ -617,6 +731,16 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onLoftingPreviewToggled(self, checked: bool) -> None:
         self._setLoftObservers()
+        self._updateLoftPreview()
+
+    def onLoftingParametersButtonClicked(self) -> None:
+        """Edits the selected contour group's lofting parameters, then re-lofts the preview with them."""
+        groupItemID = self._currentContourGroup()
+        dlg = LoftingParametersDialog(self.logic.getLoftingParameters(groupItemID))
+        returncode, parameters = dlg.customexec_()
+        if not returncode:
+            return
+        self.logic.setLoftingParameters(groupItemID, parameters)
         self._updateLoftPreview()
 
     def _syncLoftingPreviewCheckBox(self, groupItemID: int) -> None:
@@ -913,6 +1037,17 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         legacy project."""
         write_legacy_ctgr_file(groupItemID, filePath)
 
+    def getLoftingParameters(self, groupItemID: int) -> dict[str, str]:
+        """A contour group's lofting parameters, with defaults for any it does not set."""
+        return get_lofting_parameters(groupItemID)
+
+    def setLoftingParameters(self, groupItemID: int, parameters: dict[str, str]) -> None:
+        """Store lofting parameters on a contour group as its SVSegmentation.Lofting.<name> item
+        attributes."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        for name, value in parameters.items():
+            shNode.SetItemAttribute(groupItemID, f"SVSegmentation.Lofting.{name}", value)
+
     def findContourAtPathPoint(self, groupItemID: int, pathPointIndex: int) -> "slicer.vtkMRMLMarkupsNode | None":
         """The contour markups node in a contour group placed at the given dense path-point index,
         or None."""
@@ -1020,7 +1155,7 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
             )
             if profile.GetNumberOfPoints() > 2
         ]
-        surface = self._loftProfiles(profiles)
+        surface = self._loftProfiles(profiles, get_lofting_parameters(groupItemID))
         if surface is None:
             return None
 
@@ -1033,6 +1168,7 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
             loftNode.SetAttribute("SVSegmentation.ContourGroupName", groupName)
             shNode.SetItemParent(shNode.GetItemByDataNode(loftNode), groupItemID)
             loftNode.CreateDefaultDisplayNodes()
+            loftNode.SetSliceIntersectionVisibility(True)
 
         loftNode.SetAndObservePolyData(surface)
         loftNode.GetDisplayNode().SetVisibility(True)
@@ -1053,8 +1189,8 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
           sv.geometry.align_profile(reference, align, use_distance=True), applied in a cascade (profile
           i against the already-aligned profile i-1, never against profile 0). Without this the lofted
           surface twists between contours.
-        `options` will carry the group's SVSegmentation.Lofting.* item attributes as an sv.LoftOptions;
-        it is accepted and ignored until then.
+        `options` is the group's lofting parameters (see get_lofting_parameters), to be converted to an
+        sv.LoftOptions for the real call; this placeholder ignores them.
         """
         if len(profiles) < 2:
             return None

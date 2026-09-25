@@ -13,24 +13,14 @@ from SVPathPlanningLib.reslice import (
     get_curve_points,
 )
 from SVSegmentationLib.contours import (
+    LOFTING_PARAMETER_DEFAULTS,
     ContourType,
     contour_boundary_points,
     create_contour_group,
     create_contour_node,
     find_group_contour_nodes,
+    get_lofting_parameters,
 )
-
-# Fallback <lofting_parameters> values for a contour group that was never loaded from a legacy
-# .ctgr file TODO: Move this to contour group creation? Revisit when implementing lofting
-# Its keys also double as the set of attributes carried forward as SVSegmentation.Lofting.<name>
-# node attributes on the group segmentation node -- TODO: These can be used later for generating
-# the lofting preview
-_LOFTING_PARAMETER_DEFAULTS = {
-    "method": "nurbs", "sampling": "60", "sample_per_seg": "12", "use_linear_sample": "1",
-    "linear_multiplier": "10", "use_fft": "0", "num_modes": "20", "u_degree": "2", "v_degree": "2",
-    "u_knot_type": "average", "v_knot_type": "average", "u_parametric_type": "chord",
-    "v_parametric_type": "chord",
-}
 
 # Per contour-type <contour> attribute defaults
 _CONTOUR_ATTR_DEFAULTS = {
@@ -115,7 +105,7 @@ def read_legacy_ctgr_file(
 
     lofting_element = group_element.find(".//lofting_parameters")
     if lofting_element is not None:
-        for attr_name in _LOFTING_PARAMETER_DEFAULTS:
+        for attr_name in LOFTING_PARAMETER_DEFAULTS:
             attr_value = lofting_element.get(attr_name)
             if attr_value is not None:
                 shNode.SetItemAttribute(
@@ -375,12 +365,7 @@ def write_legacy_ctgr_file(groupItemID: int, file_path: str | Path) -> None:
     group_element = ET.Element("contourgroup", group_attrs)
     timestep_element = ET.SubElement(group_element, "timestep", {"id": "0"})
 
-    lofting_attrs = {
-        name: shNode.GetItemAttribute(groupItemID, f"SVSegmentation.Lofting.{name}")
-        or _LOFTING_PARAMETER_DEFAULTS[name]
-        for name in _LOFTING_PARAMETER_DEFAULTS
-    }
-    ET.SubElement(timestep_element, "lofting_parameters", lofting_attrs)
+    ET.SubElement(timestep_element, "lofting_parameters", get_lofting_parameters(groupItemID))
 
     ras_to_lps = ras_to_lps_matrix()
     for contourID, contourNode in enumerate(find_group_contour_nodes(groupName)):

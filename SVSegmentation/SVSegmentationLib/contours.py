@@ -27,6 +27,16 @@ _CONTOUR_NODE_CLASS = {
     ContourType.ELLIPSE: "vtkMRMLMarkupsEllipseNode",
 }
 
+# A contour group's lofting parameters, named as in a .ctgr file's <lofting_parameters> element and
+# stored as SVSegmentation.Lofting.<name> item attributes on the group folder. These are the values a
+# group uses until it is given its own.
+LOFTING_PARAMETER_DEFAULTS = {
+    "method": "nurbs", "sampling": "60", "sample_per_seg": "12", "use_linear_sample": "1",
+    "linear_multiplier": "10", "use_fft": "0", "num_modes": "20", "u_degree": "2", "v_degree": "2",
+    "u_knot_type": "average", "v_knot_type": "average", "u_parametric_type": "chord",
+    "v_parametric_type": "chord",
+}
+
 
 def get_or_create_segmentations_folder(projectItemID: int) -> int:
     """The project's "Segmentations" folder item, creating it if it doesn't exist."""
@@ -89,6 +99,16 @@ def create_contour_group(name: str, pathNode, segmentationsFolderItemID: int) ->
     shNode.SetItemAttribute(groupItemID, "SVContourGroup", "1")
     shNode.SetItemAttribute(groupItemID, "SVSegmentation.PathNodeID", pathNode.GetID())
     return groupItemID
+
+
+def get_lofting_parameters(groupItemID: int) -> dict[str, str]:
+    """A contour group's lofting parameters as strings keyed by LOFTING_PARAMETER_DEFAULTS name, with
+    the default filled in for any the group does not set."""
+    shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+    return {
+        name: shNode.GetItemAttribute(groupItemID, f"SVSegmentation.Lofting.{name}") or default
+        for name, default in LOFTING_PARAMETER_DEFAULTS.items()
+    }
 
 
 def create_contour_node(
