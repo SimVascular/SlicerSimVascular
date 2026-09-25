@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.20.6...3.22.6 FATAL_ERROR)
 
 project(SlicerSimVascular)
+set(EXTENSION_NAME ${PROJECT_NAME})
 
 #-----------------------------------------------------------------------------
 # Extension meta-information
@@ -14,7 +15,33 @@ set(EXTENSION_DEPENDS "NA") # Specified as a list or "NA" if no dependencies
 #-----------------------------------------------------------------------------
 # Extension dependencies
 find_package(Slicer REQUIRED)
+
+#-----------------------------------------------------------------------------
+# Superbuild
+#
+# ON by default: builds SimVascular (SimVascular/SimVascularWIP) and the
+# external libraries it needs that Slicer doesn't already provide (VTK/ITK
+# are reused from Slicer's own build), then re-configures/builds this
+# extension itself as an inner, non-superbuild step. See SuperBuild.cmake and
+# SuperBuild/External_SimVascular.cmake.
+option(${EXTENSION_NAME}_SUPERBUILD "Build ${EXTENSION_NAME} and its SimVascular dependency via CMake superbuild." ON)
+mark_as_advanced(${EXTENSION_NAME}_SUPERBUILD)
+
+if(${EXTENSION_NAME}_SUPERBUILD)
+  include(${CMAKE_CURRENT_SOURCE_DIR}/SuperBuild.cmake)
+  return()
+endif()
+
+#-----------------------------------------------------------------------------
+# The following only runs for the inner, non-superbuild configure (either
+# driven by the superbuild above, or directly with
+# -D${EXTENSION_NAME}_SUPERBUILD=OFF if SimVascular is already built and
+# SimVascular_PYTHON_PACKAGE_DIR is supplied by hand).
 include(${Slicer_USE_FILE})
+
+set(SimVascular_PYTHON_PACKAGE_DIR "" CACHE PATH
+  "Directory containing the superbuild-built SimVascular `sv` Python package. Set automatically by the superbuild; leave empty to build this extension without it.")
+mark_as_advanced(SimVascular_PYTHON_PACKAGE_DIR)
 
 #-----------------------------------------------------------------------------
 # Extension modules
