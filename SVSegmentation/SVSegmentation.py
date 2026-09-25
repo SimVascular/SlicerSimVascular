@@ -22,10 +22,13 @@ from SVHomeLib.custom_layouts import RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML
 from SVPathPlanningLib.reslice import get_curve_points
 from SVSegmentationLib.contours import (
     ContourType,
+    contour_boundary_points,
     get_contour_profile_polydata,
     create_contour_group,
     create_contour_node,
     find_group_contour_nodes,
+    fit_contour_points,
+    resample_closed_boundary,
     find_group_loft_node,
     get_lofting_parameters,
     get_or_create_segmentations_folder,
@@ -346,6 +349,11 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.loftingParametersPushButton.clicked.connect(self.onLoftingParametersButtonClicked)
 
         self.ui.splinePolyRadioButton.checked = True
+        self.ui.splinePolyRadioButton.clicked.connect(
+            lambda: self.onContourTypeRadioButtonClicked(ContourType.SPLINE_POLYGON)
+        )
+        self.ui.circleRadioButton.clicked.connect(lambda: self.onContourTypeRadioButtonClicked(ContourType.CIRCLE))
+        self.ui.ellipseRadioButton.clicked.connect(lambda: self.onContourTypeRadioButtonClicked(ContourType.ELLIPSE))
         self.ui.placeContourPushButton.clicked.connect(self.onPlaceContourButtonClicked)
         self.ui.smoothPushButton.clicked.connect(self.onSmoothContourButtonClicked)
         self.ui.deletePushButton.clicked.connect(self.onDeleteContourButtonClicked)
@@ -1020,6 +1028,25 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             ContourType.SPLINE_POLYGON.value,
         )
 
+    def onContourTypeRadioButtonClicked(self, contourType: ContourType) -> None:
+        """Converts the selected contour to the clicked type, fitted to its current shape. With no
+        contour selected, the radio button only chooses the type of the next placed contour."""
+        contourNode = self._currentContourNode()
+        interactionNode = slicer.app.applicationLogic().GetInteractionNode()
+        if (
+            contourNode is None
+            or contourNode.GetAttribute("SVSegmentation.ContourType") == contourType.value
+            or interactionNode.GetCurrentInteractionMode() == interactionNode.Place
+        ):
+            return
+        newContourNode = self.logic.convertContour(
+            self._currentContourGroup(), contourNode, self._currentPathNode, contourType
+        )
+        self.ui.contourGroupSHTreeView.setCurrentNode(newContourNode)
+        self._recordContourEdit()  # To support undo/redo of the conversion.
+        self._checkCanSmooth()
+        self._updateLoftPreview()
+
     def onPlaceContourButtonClicked(self) -> None:
         interactionNode = slicer.app.applicationLogic().GetInteractionNode()
 
@@ -1237,6 +1264,24 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         worldPoints = [frame.pos + u * frame.rotation + v * frame.binormal for u, v in points]
         return self._createContourWithPoints(groupItemID, pathNode, contourType, worldPoints, pathPointIndex)
 
+    def convertContour(
+        self, groupItemID: int, contourNode, pathNode, contourType: ContourType
+    ) -> "slicer.vtkMRMLMarkupsNode":
+        """Replaces a contour with one of another type fitted to its shape on the same reslice plane
+        (see fit_contour_points), and returns the new contour node."""
+        boundarySampleCount = 100
+        pathPointIndex = int(contourNode.GetAttribute("SVSegmentation.PathPointIndex"))
+        frame = slicer.util.getModuleLogic("SVPathPlanning").get_path_point(pathNode, pathPointIndex)
+        offsets = np.asarray(contour_boundary_points(contourNode, boundarySampleCount), dtype=float) - frame.pos
+        boundaryUV = np.column_stack([offsets @ frame.rotation, offsets @ frame.binormal])
+        newContourNode = self.pasteContourPointsInPathFrame(
+            groupItemID, pathNode, contourType, fit_contour_points(boundaryUV, contourType), pathPointIndex
+        )
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        shNode.SetItemParent(shNode.GetItemByDataNode(newContourNode), groupItemID)
+        slicer.mrmlScene.RemoveNode(contourNode)
+        return newContourNode
+
     def _createContourWithPoints(
         self, groupItemID: int, pathNode, contourType: ContourType, worldPoints, pathPointIndex: int
     ) -> "slicer.vtkMRMLMarkupsNode":
@@ -1281,17 +1326,20 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         pathNode = slicer.mrmlScene.GetNodeByID(shNode.GetItemAttribute(groupItemID, "SVSegmentation.PathNodeID"))
         current = self.snapshotContourGroup(groupItemID)
         changed = [i for i in sorted(current.keys() | snapshot.keys()) if current.get(i) != snapshot.get(i)]
+        # A contour whose type changed is a different markups node class, so it is recreated rather
+        # than having its points overwritten.
         for node in find_group_contour_nodes(shNode.GetItemName(groupItemID)):
             pathPointIndex = int(node.GetAttribute("SVSegmentation.PathPointIndex"))
-            if pathPointIndex not in snapshot:
+            target = snapshot.get(pathPointIndex)
+            if target is None or target.contourType != current[pathPointIndex].contourType:
                 slicer.mrmlScene.RemoveNode(node)
-            elif snapshot[pathPointIndex] != current[pathPointIndex]:
+            elif target != current[pathPointIndex]:
                 vtkPoints = vtk.vtkPoints()
-                for position in snapshot[pathPointIndex].positions:
+                for position in target.positions:
                     vtkPoints.InsertNextPoint(*position)
                 node.SetControlPointPositionsWorld(vtkPoints)
         for pathPointIndex, contour in snapshot.items():
-            if pathPointIndex in current:
+            if pathPointIndex in current and current[pathPointIndex].contourType == contour.contourType:
                 continue
             contourNode = self._createContourWithPoints(
                 groupItemID, pathNode, ContourType(contour.contourType), contour.positions, pathPointIndex
@@ -1370,17 +1418,9 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         if len(points) < 3:
             return
 
-        # Arc length around the closed boundary. The wrap sample back onto points[0] is what makes
-        # the coordinates periodic; without it np.interp clamps the whole closing segment flat,
-        # and that step discontinuity rings the entire contour.
-        closed = np.vstack([points, points[:1]])
-        t = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(closed, axis=0), axis=1))])
-        totalLength = t[-1]
-
-        # Uniform resample over [0, totalLength) - the endpoint is excluded, or phase 0 is sampled
-        # twice and every harmonic comes out shifted.
-        sampleT = np.arange(fftSampleCount) * (totalLength / fftSampleCount)
-        samples = np.column_stack([np.interp(sampleT, t, closed[:, dim]) for dim in range(3)])
+        # Uniform arc length resample. It must be periodic with phase 0 sampled once, or the closing
+        # step rings the entire contour and every harmonic comes out shifted.
+        samples = resample_closed_boundary(points, fftSampleCount)
 
         # Keep the first numModes terms, drop the rest.
         # Scaled to SimVascular's convention: a0 = X0/N, and aj = 2*Re(Xj)/N, bj = -2*Im(Xj)/N.

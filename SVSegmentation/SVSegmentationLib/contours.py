@@ -188,6 +188,44 @@ def sample_ellipse_boundary(ellipseNode, n: int) -> list[list[float]]:
     ]
 
 
+def resample_closed_boundary(points, n: int) -> np.ndarray:
+    """n points spaced evenly by arc length around a closed boundary, starting at points[0].
+
+    The wrap sample back onto points[0] makes the boundary periodic; without it np.interp clamps the
+    closing segment flat. The end of the arc length range is excluded so points[0] is not sampled twice."""
+    points = np.asarray(points, dtype=float)
+    closed = np.vstack([points, points[:1]])
+    t = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(closed, axis=0), axis=1))])
+    sampleT = np.arange(n) * (t[-1] / n)
+    return np.column_stack([np.interp(sampleT, t, closed[:, dim]) for dim in range(points.shape[1])])
+
+
+def fit_contour_points(boundaryUV, contourType: ContourType) -> list[tuple[float, float]]:
+    """Control points, as in-plane (u, v) coordinates, of a contour of the given type fitted to a closed
+    (u, v) boundary. Mirrors SimVascular's sv4guiContour*::CreateByFitting: a Circle or Ellipse keeps the
+    boundary's center (mean of its points) and area, with an Ellipse's first axis pointing at the farthest
+    boundary point; a SplinePolygon places points evenly by arc length along the boundary."""
+    points = np.asarray(boundaryUV, dtype=float)
+    if contourType == ContourType.SPLINE_POLYGON:
+        # Default of SimVascular's spline control point number spin box.
+        splineControlPointCount = 10
+        return [(float(u), float(v)) for u, v in resample_closed_boundary(points, splineControlPointCount)]
+    center = points.mean(axis=0)
+    u, v = points[:, 0], points[:, 1]
+    area = 0.5 * abs(np.dot(u, np.roll(v, -1)) - np.dot(v, np.roll(u, -1)))
+    if contourType == ContourType.CIRCLE:
+        radius = math.sqrt(area / math.pi)
+        return [tuple(center), (center[0] + radius, center[1])]
+    if contourType == ContourType.ELLIPSE:
+        distances = np.linalg.norm(points - center, axis=1)
+        a = distances.max()
+        axis1Point = points[np.argmax(distances)]
+        axis1 = (axis1Point - center) / a
+        axis2Point = center + np.array([-axis1[1], axis1[0]]) * area / (math.pi * a)
+        return [tuple(center), tuple(axis1Point), tuple(axis2Point)]
+    raise ValueError(f"Fitting a {contourType.value} contour is not supported.")
+
+
 def get_contour_profile_polydata(contourNode, sampleCount: int) -> vtk.vtkPolyData:
     """A contour's boundary as a closed polyline: its points plus one 2-point line cell per edge,
     including the closing cell back to point 0."""
