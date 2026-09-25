@@ -112,259 +112,17 @@
          </widget>
         </item>
         <item row="2" column="0">
-         <widget class="QLabel" name="loftingMethodLabel">
-          <property name="text">
-           <string>Lofting Method:</string>
-          </property>
-         </widget>
-        </item>
-        <item row="2" column="1">
-         <widget class="ctkComboBox" name="loftingMethodComboBox">
-          <item>
-           <property name="text">
-            <string>nurbs</string>
-           </property>
-          </item>
-          <item>
-           <property name="text">
-            <string>spline</string>
-           </property>
-          </item>
-         </widget>
-        </item>
-        <item row="3" column="0">
          <widget class="ctkCheckBox" name="useUniformLoftingParamCheckBox">
           <property name="text">
            <string>Use uniform lofting parameters</string>
           </property>
          </widget>
         </item>
-        <item row="3" column="1">
-         <widget class="ctkCollapsibleGroupBox" name="CollapsibleGroupBox">
-          <property name="title">
-           <string>Uniform Lofting Parameters</string>
+        <item row="2" column="1">
+         <widget class="ctkPushButton" name="setUniformLoftingParametersPushButton">
+          <property name="text">
+           <string>Set Uniform Lofting Parameters</string>
           </property>
-          <layout class="QVBoxLayout" name="verticalLayout_7">
-           <item>
-            <widget class="QTabWidget" name="nurbsSplineTabWidget">
-             <property name="currentIndex">
-              <number>1</number>
-             </property>
-             <widget class="QWidget" name="nurbsTab">
-              <attribute name="title">
-               <string>Nurbs</string>
-              </attribute>
-              <layout class="QGridLayout" name="gridLayout">
-               <item row="0" column="0">
-                <widget class="QGroupBox" name="longDirectionGroupBox">
-                 <property name="title">
-                  <string>Longitudinal direction:</string>
-                 </property>
-                 <layout class="QFormLayout" name="formLayout_5">
-                  <item row="0" column="0">
-                   <widget class="QLabel" name="degreeLongDirLabel">
-                    <property name="text">
-                     <string>Degree:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="0" column="1">
-                   <widget class="ctkDoubleSpinBox" name="degreeLongDirDoubleSpinBox"/>
-                  </item>
-                  <item row="1" column="0">
-                   <widget class="QLabel" name="knotSpanTypeLongDirLabel">
-                    <property name="text">
-                     <string>Knot Span Type:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="2" column="0">
-                   <widget class="QLabel" name="paramSpanTypeLongDirLabel">
-                    <property name="text">
-                     <string>Parametric Span Type:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="1" column="1">
-                   <widget class="ctkComboBox" name="knotSpanTypeLongDirComboBox">
-                    <item>
-                     <property name="text">
-                      <string>average</string>
-                     </property>
-                    </item>
-                    <item>
-                     <property name="text">
-                      <string>derivative</string>
-                     </property>
-                    </item>
-                    <item>
-                     <property name="text">
-                      <string>equal</string>
-                     </property>
-                    </item>
-                   </widget>
-                  </item>
-                  <item row="2" column="1">
-                   <widget class="ctkComboBox" name="paramSpanTypeLongDirComboBox">
-                    <item>
-                     <property name="text">
-                      <string>centripetal</string>
-                     </property>
-                    </item>
-                    <item>
-                     <property name="text">
-                      <string>chord</string>
-                     </property>
-                    </item>
-                    <item>
-                     <property name="text">
-                      <string>equal</string>
-                     </property>
-                    </item>
-                   </widget>
-                  </item>
-                 </layout>
-                </widget>
-               </item>
-               <item row="1" column="0">
-                <widget class="QGroupBox" name="circDirectionGroupBox">
-                 <property name="title">
-                  <string>Circumferential direction:</string>
-                 </property>
-                 <layout class="QFormLayout" name="formLayout_6">
-                  <item row="0" column="0">
-                   <widget class="QLabel" name="degreeLabel">
-                    <property name="text">
-                     <string>Degree:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="0" column="1">
-                   <widget class="ctkDoubleSpinBox" name="degreeDoubleSpinBox"/>
-                  </item>
-                  <item row="1" column="0">
-                   <widget class="QLabel" name="knotSpanTypeLabel">
-                    <property name="text">
-                     <string>Knot Span Type:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="2" column="0">
-                   <widget class="QLabel" name="paramSpanTypeLabel">
-                    <property name="text">
-                     <string>Parametric Span Type:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="1" column="1">
-                   <widget class="ctkComboBox" name="knotSpanTypeComboBox">
-                    <item>
-                     <property name="text">
-                      <string>average</string>
-                     </property>
-                    </item>
-                    <item>
-                     <property name="text">
-                      <string>derivative</string>
-                     </property>
-                    </item>
-                    <item>
-                     <property name="text">
-                      <string>equal</string>
-                     </property>
-                    </item>
-                   </widget>
-                  </item>
-                  <item row="2" column="1">
-                   <widget class="ctkComboBox" name="paramSpanTypeComboBox">
-                    <item>
-                     <property name="text">
-                      <string>centripetal</string>
-                     </property>
-                    </item>
-                    <item>
-                     <property name="text">
-                      <string>chord</string>
-                     </property>
-                    </item>
-                    <item>
-                     <property name="text">
-                      <string>equal</string>
-                     </property>
-                    </item>
-                   </widget>
-                  </item>
-                 </layout>
-                </widget>
-               </item>
-              </layout>
-             </widget>
-             <widget class="QWidget" name="splineTab">
-              <attribute name="title">
-               <string>Spline</string>
-              </attribute>
-              <layout class="QFormLayout" name="formLayout_7">
-               <item row="0" column="0" colspan="2">
-                <widget class="QGroupBox" name="splineLoftingOptionsGroupBox">
-                 <property name="title">
-                  <string>Spline Lofting Options:</string>
-                 </property>
-                 <layout class="QFormLayout" name="formLayout_8">
-                  <item row="1" column="0">
-                   <widget class="QLabel" name="samplingLabel">
-                    <property name="text">
-                     <string>Sampling:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="1" column="1">
-                   <widget class="ctkDoubleSpinBox" name="samplingDoubleSpinBox"/>
-                  </item>
-                  <item row="3" column="0">
-                   <widget class="QLabel" name="numPointsPerSegmentLabel">
-                    <property name="text">
-                     <string>Number of points per segment:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="3" column="1">
-                   <widget class="ctkDoubleSpinBox" name="pointsPerSegmentDoubleSpinBox"/>
-                  </item>
-                  <item row="4" column="0">
-                   <widget class="QLabel" name="linearSamplePerLengthLabel">
-                    <property name="text">
-                     <string>Linear sample along length factor:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="4" column="1">
-                   <widget class="ctkDoubleSpinBox" name="linearSamplePerLengthDoubleSpinBox"/>
-                  </item>
-                  <item row="6" column="0">
-                   <widget class="QLabel" name="numModesLabel">
-                    <property name="text">
-                     <string>Num modes:</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="6" column="1">
-                   <widget class="ctkDoubleSpinBox" name="numModesDoubleSpinBox"/>
-                  </item>
-                  <item row="5" column="0">
-                   <widget class="ctkCheckBox" name="useFFTCheckBox">
-                    <property name="text">
-                     <string>Use FFT</string>
-                    </property>
-                   </widget>
-                  </item>
-                 </layout>
-                </widget>
-               </item>
-              </layout>
-             </widget>
-            </widget>
-           </item>
-          </layout>
          </widget>
         </item>
         <item row="1" column="1">
@@ -382,7 +140,7 @@
          <bool>false</bool>
         </property>
         <property name="toolTip">
-         <string>Generate a model from the selected segmentation contour groups. Select at least one contour group to enable.</string>
+         <string>Generate a model from the selected segmentation contour groups. Select a model and at least one contour group to enable.</string>
         </property>
         <property name="text">
          <string>Generate Model</string>
@@ -1128,12 +886,6 @@
    <class>ctkCollapsibleButton</class>
    <extends>QWidget</extends>
    <header>ctkCollapsibleButton.h</header>
-   <container>1</container>
-  </customwidget>
-  <customwidget>
-   <class>ctkCollapsibleGroupBox</class>
-   <extends>QGroupBox</extends>
-   <header>ctkCollapsibleGroupBox.h</header>
    <container>1</container>
   </customwidget>
   <customwidget>

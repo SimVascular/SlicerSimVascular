@@ -26,6 +26,7 @@ class CreateSVProjectDialog(qt.QDialog):
         super().__init__(slicer.util.mainWindow() if parent == "mainWindow" else parent)
         self.setWindowTitle("Create New SimVascular Project")
         self.setWindowModality(qt.Qt.WindowModal)
+        self.setWindowFlags(self.windowFlags() & ~qt.Qt.WindowContextHelpButtonHint)
         self.setup()
 
     def setup(self) -> None:

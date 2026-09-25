@@ -62,6 +62,7 @@ class EnterPointCoordinatesDialog(qt.QDialog):
 
         self.setWindowTitle("Enter Point Coordinates")
         self.setWindowModality(qt.Qt.WindowModal)
+        self.setWindowFlags(self.windowFlags() & ~qt.Qt.WindowContextHelpButtonHint)
         self.setup()
 
     def setup(self) -> None:
@@ -110,6 +111,7 @@ class ChangeTypeDialog(qt.QDialog):
         self._curveNode = curveNode
         self.setWindowTitle("Create New Path" if curveNode is None else "Change Path Type")
         self.setWindowModality(qt.Qt.WindowModal)
+        self.setWindowFlags(self.windowFlags() & ~qt.Qt.WindowContextHelpButtonHint)
         self.setup()
 
     def setup(self) -> None:

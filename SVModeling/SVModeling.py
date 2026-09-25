@@ -15,6 +15,8 @@ from slicer.parameterNodeWrapper import (
 )
 
 from slicer import vtkMRMLScalarVolumeNode
+from SVSegmentationLib.contours import LOFTING_PARAMETER_DEFAULTS
+from SVSegmentationLib.lofting_parameters_dialog import LoftingParametersDialog
 
 
 #
@@ -32,7 +34,7 @@ class SVModeling(ScriptedLoadableModule):
         self.parent.title = _("SVModeling")  # TODO: make this more human readable by adding spaces
         # TODO: set categories (folders where the module shows up in the module selector)
         self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular-Kitware")]
-        self.parent.dependencies = ["SVHome"]
+        self.parent.dependencies = ["SVHome", "SVSegmentation"]
         self.parent.contributors = ["John Doe (AnyWare Corp.)"]  # TODO: replace with "Firstname Lastname (Organization)"
         # TODO: update with short description of the module and a link to online module documentation
         # _() function marks text as translatable to other languages
@@ -99,12 +101,14 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # List only contour group folders, not the contours inside them.
         self.ui.selectSegmentationsSHTreeView.addItemAttributeFilter("SVContourGroup", "1")
         self.ui.selectSegmentationsSHTreeView.currentItemsChanged.connect(self._updateCreateModelButtonState)
+        self.ui.inputModelSelector.currentNodeChanged.connect(self._updateCreateModelButtonState)
 
         # These connections ensure that we update parameter node when scene is closed
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartCloseEvent, self.onSceneStartClose)
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.EndCloseEvent, self.onSceneEndClose)
 
         # Buttons
+        self.ui.setUniformLoftingParametersPushButton.clicked.connect(self.onSetUniformLoftingParametersButtonClicked)
 
         # Make sure parameter node is initialized (needed for module reload)
         self.initializeParameterNode()
@@ -166,10 +170,21 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._updateCreateModelButtonState()
 
     def _updateCreateModelButtonState(self, *args) -> None:
-        """Enables createModelPushButton only while at least one contour group is selected."""
+        """Enables createModelPushButton only while a model and at least one contour group are selected."""
         itemIDs = vtk.vtkIdList()
         self.ui.selectSegmentationsSHTreeView.currentItems(itemIDs)
-        self.ui.createModelPushButton.enabled = itemIDs.GetNumberOfIds() > 0
+        self.ui.createModelPushButton.enabled = (
+            self.ui.inputModelSelector.currentNode() is not None and itemIDs.GetNumberOfIds() > 0
+        )
+
+    def onSetUniformLoftingParametersButtonClicked(self) -> None:
+        """Edits the uniform lofting parameters applied to every contour group when
+        "Use uniform lofting parameters" is checked."""
+        dlg = LoftingParametersDialog(dict(LOFTING_PARAMETER_DEFAULTS))
+        returncode, parameters = dlg.customexec_()
+        if not returncode:
+            return
+        # TODO: store the uniform lofting parameters and pass them to model generation.
 
     def setParameterNode(self, inputParameterNode: SVModelingParameterNode | None) -> None:
         """
