@@ -50,9 +50,15 @@ get_filename_component(_simvascular_python_root_dir "${_simvascular_python_bin_d
 # SimVascular's own superbuild never installs itself either (see its
 # SuperBuild/CMakeLists.txt: INSTALL_COMMAND ""): the built `sv` Python
 # package is consumed straight out of the build tree, under
-# lib/python3.12/site-packages/sv (matching Slicer's pinned Python 3.12).
+# lib/python3.12/site-packages/sv (matching Slicer's pinned Python 3.12), or
+# lib/site-packages/sv on Windows, following VTK's
+# vtk_module_python_default_destination() layout.
 set(SimVascular_BUILD_DIR ${CMAKE_CURRENT_BINARY_DIR}/SimVascular-build)
-set(SimVascular_PYTHON_PACKAGE_DIR ${SimVascular_BUILD_DIR}/lib/python3.12/site-packages)
+if(WIN32)
+  set(SimVascular_PYTHON_PACKAGE_DIR ${SimVascular_BUILD_DIR}/lib/site-packages)
+else()
+  set(SimVascular_PYTHON_PACKAGE_DIR ${SimVascular_BUILD_DIR}/lib/python3.12/site-packages)
+endif()
 
 ExternalProject_Add(SimVascular
   ${SimVascular_ep_source_args}
