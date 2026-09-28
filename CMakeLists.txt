@@ -56,5 +56,16 @@ add_subdirectory(Ellipse)
 ## NEXT_MODULE
 
 #-----------------------------------------------------------------------------
+# External projects whose install trees are packaged with the extension.
+# Empty for now: the `sv` package is consumed straight out of the SimVascular
+# build tree (see SimVascular_PYTHON_PACKAGE_DIR). Packaging SimVascular and
+# its dependencies means adding them here, e.g.
+# "${SimVascular_DIR};SimVascular;RuntimeLibraries;/".
+set(EXTENSION_CPACK_INSTALL_CMAKE_PROJECTS)
+set(${EXTENSION_NAME}_CPACK_INSTALL_CMAKE_PROJECTS "${EXTENSION_CPACK_INSTALL_CMAKE_PROJECTS}" CACHE STRING "List of external projects to install" FORCE)
+
+#-----------------------------------------------------------------------------
+list(APPEND CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};${EXTENSION_NAME};ALL;/")
+list(APPEND CPACK_INSTALL_CMAKE_PROJECTS "${${EXTENSION_NAME}_CPACK_INSTALL_CMAKE_PROJECTS}")
 include(${Slicer_EXTENSION_GENERATE_CONFIG})
 include(${Slicer_EXTENSION_CPACK})
