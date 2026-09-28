@@ -73,6 +73,7 @@ ExternalProject_Add(${proj}
     -DBUILD_MODULE_Visualization:BOOL=ON
     -DBUILD_MODULE_ApplicationFramework:BOOL=ON
     -DBUILD_TESTING:BOOL=OFF
+    -DBUILD_DOC_Overview:BOOL=OFF
     -DUSE_VTK:BOOL=ON
     -D3RDPARTY_VTK_DIR:PATH=${VTK_DIR}
     -D3RDPARTY_VTK_INCLUDE_DIR:PATH=${_opencascade_vtk_include_dir}

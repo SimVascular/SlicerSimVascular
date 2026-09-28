@@ -24,6 +24,15 @@ if(Qt6_DIR)
   set(VMTK_Qt_ARGS -DQt6_DIR:PATH=${Qt6_DIR})
 endif()
 
+# On Linux and macOS, install VMTK's shared libraries where an installed Slicer
+# extension's loader looks for them, as SlicerExtension-VMTK does.
+set(VMTK_INSTALL_LIBRARY_ARGS)
+if(NOT WIN32)
+  set(VMTK_INSTALL_LIBRARY_ARGS
+    -DVTK_VMTK_INSTALL_LIB_DIR:PATH=${Slicer_THIRDPARTY_LIB_DIR}
+    )
+endif()
+
 ExternalProject_Add(${proj}
   ${${proj}_EP_ARGS}
   GIT_REPOSITORY "https://github.com/vmtk/vmtk.git"
@@ -49,6 +58,7 @@ ExternalProject_Add(${proj}
     -DVTK_VMTK_WRAP_PYTHON:BOOL=OFF
     -DVMTK_WRAP_PYTHON:BOOL=OFF
     -DVMTK_SCRIPTS_ENABLED:BOOL=ON
+    ${VMTK_INSTALL_LIBRARY_ARGS}
   INSTALL_DIR ${VMTK_INSTALL_DIR}
   DEPENDS ${${proj}_DEPENDS}
   USES_TERMINAL_DOWNLOAD 1
@@ -59,6 +69,9 @@ ExternalProject_Add(${proj}
 #-----------------------------------------------------------------------------
 # Launcher setting specific to build tree
 set(${proj}_LIBRARY_PATHS_LAUNCHER_BUILD ${VMTK_INSTALL_DIR}/bin ${VMTK_INSTALL_DIR}/lib)
+if(NOT WIN32)
+  list(APPEND ${proj}_LIBRARY_PATHS_LAUNCHER_BUILD ${VMTK_INSTALL_DIR}/${Slicer_THIRDPARTY_LIB_DIR})
+endif()
 mark_as_superbuild(
   VARS ${proj}_LIBRARY_PATHS_LAUNCHER_BUILD
   LABELS "LIBRARY_PATHS_LAUNCHER_BUILD"
@@ -68,4 +81,4 @@ mark_as_superbuild(
 # Packaged by the inner build (see EXTENSION_CPACK_INSTALL_CMAKE_PROJECTS in
 # the top-level CMakeLists.txt)
 set(VMTK_BUILD_DIR ${CMAKE_CURRENT_BINARY_DIR}/VMTK-build)
-mark_as_superbuild(VARS VMTK_BUILD_DIR:PATH)
+mark_as_superbuild(VARS VMTK_BUILD_DIR:PATH VMTK_INSTALL_DIR:PATH)

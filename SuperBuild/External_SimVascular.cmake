@@ -31,7 +31,7 @@ ExternalProject_Include_Dependencies(${proj} PROJECT_VAR proj DEPENDS_VAR ${proj
 # letting this clone its own copy.
 set(SimVascular_GIT_REPOSITORY "https://github.com/SimVascular/SimVascularWIP.git" CACHE STRING
   "SimVascular git repository to clone when SimVascular_SOURCE_DIR is not set.")
-set(SimVascular_GIT_TAG "8d672e801829b9b88263928a336c59d7804b4d18" CACHE STRING
+set(SimVascular_GIT_TAG "c823149d03bed350a4d51ae797d9023a1985c063" CACHE STRING
   "SimVascular commit/tag/branch to clone when SimVascular_SOURCE_DIR is not set.")
 set(SimVascular_SOURCE_DIR "" CACHE PATH
   "Path to an existing SimVascular checkout to build from (skips the git clone) -- for local co-development.")
@@ -72,6 +72,16 @@ else()
   set(SimVascular_PYTHON_PACKAGE_DIR ${SimVascular_BUILD_DIR}/lib/python3.12/site-packages)
 endif()
 
+# On Linux and macOS, put SimVascular's shared libraries where an installed
+# Slicer extension's loader looks for them (lib/Slicer-X.Y). On Windows they
+# are DLLs in bin/, which is already on PATH.
+set(SimVascular_INSTALL_LIBRARY_ARGS)
+if(NOT WIN32)
+  set(SimVascular_INSTALL_LIBRARY_ARGS
+    -DSV_INSTALL_LIBRARY_DIR:STRING=${Slicer_THIRDPARTY_LIB_DIR}
+    )
+endif()
+
 ExternalProject_Add(${proj}
   ${${proj}_EP_ARGS}
   ${SimVascular_ep_source_args}
@@ -79,6 +89,7 @@ ExternalProject_Add(${proj}
   CMAKE_ARGS
     ${ep_common_cmake_args}
     -DSimVascular_SUPERBUILD:BOOL=OFF
+    ${SimVascular_INSTALL_LIBRARY_ARGS}
     -DSV_WRAP_PYTHON:BOOL=ON
     -DSV_BUILD_QT:BOOL=OFF
     -DBUILD_SHARED_LIBS:BOOL=ON
@@ -111,11 +122,16 @@ ExternalProject_Add(${proj}
 # Launcher setting specific to build tree
 
 # library paths: vtkSV*/SV* libraries land in bin/<config> on Windows
-# (multi-config) and lib/ elsewhere.
-set(${proj}_LIBRARY_PATHS_LAUNCHER_BUILD
-  ${SimVascular_BUILD_DIR}/bin/<CMAKE_CFG_INTDIR>
-  ${SimVascular_BUILD_DIR}/lib
-  )
+# (multi-config) and in SV_INSTALL_LIBRARY_DIR elsewhere.
+if(WIN32)
+  set(${proj}_LIBRARY_PATHS_LAUNCHER_BUILD
+    ${SimVascular_BUILD_DIR}/bin/<CMAKE_CFG_INTDIR>
+    )
+else()
+  set(${proj}_LIBRARY_PATHS_LAUNCHER_BUILD
+    ${SimVascular_BUILD_DIR}/${Slicer_THIRDPARTY_LIB_DIR}
+    )
+endif()
 mark_as_superbuild(
   VARS ${proj}_LIBRARY_PATHS_LAUNCHER_BUILD
   LABELS "LIBRARY_PATHS_LAUNCHER_BUILD"

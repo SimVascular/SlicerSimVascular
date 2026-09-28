@@ -61,37 +61,89 @@ add_subdirectory(Ellipse)
 #-----------------------------------------------------------------------------
 # Packaging of SimVascular and the runtime libraries it loads
 #
-# Installed extensions get <extension>/bin on PATH and
-# <extension>/${PYTHON_SITE_PACKAGES_SUBDIR} on sys.path, which is where
-# the entries below put SimVascular's DLLs and its `sv` package. Only what
-# `sv` actually loads is packaged: SimVascular, VMTK, tinyxml2, OpenCASCADE
-# and (on Windows) FreeType; GDCM, HDF5, MMG and TetGen are build-time only.
-#
-# Only implemented for Windows so far: elsewhere these projects install their
-# libraries to lib/ rather than ${Slicer_THIRDPARTY_LIB_DIR}.
+# The `sv` package goes in <extension>/${PYTHON_SITE_PACKAGES_SUBDIR}, which
+# installed extensions get on sys.path. The libraries it loads go where the
+# loader looks for an installed extension's libraries: <extension>/bin (on
+# PATH) for Windows DLLs, <extension>/${Slicer_THIRDPARTY_LIB_DIR} (on
+# LD_LIBRARY_PATH/DYLD_LIBRARY_PATH) for Linux/macOS shared libraries, where
+# SimVascular and VMTK are configured to install them (see their
+# SuperBuild/External_*.cmake). Only what `sv` actually loads is packaged:
+# SimVascular, VMTK, tinyxml2, OpenCASCADE and (on Windows) FreeType; GDCM,
+# HDF5, MMG and TetGen are build-time only.
 set(EXTENSION_CPACK_INSTALL_CMAKE_PROJECTS)
-if(SimVascular_BUILD_DIR AND WIN32)
+if(SimVascular_BUILD_DIR)
+  # Where in the package the projects below install: the extension's own
+  # folder inside the application bundle on macOS, the top level elsewhere.
+  set(_sv_package_subdir "/")
+  if(APPLE)
+    set(_sv_package_subdir "${Slicer_INSTALL_ROOT}${Slicer_BUNDLE_EXTENSIONS_LOCATION}")
+  endif()
+
   # Projects with a runtime-only install component are installed by CPack
   # straight from their build trees.
   list(APPEND EXTENSION_CPACK_INSTALL_CMAKE_PROJECTS
-    "${SimVascular_BUILD_DIR};SimVascular;runtime;/"
-    "${SimVascular_BUILD_DIR};SimVascular;python;/"
+    "${SimVascular_BUILD_DIR};SimVascular;runtime;${_sv_package_subdir}"
+    "${SimVascular_BUILD_DIR};SimVascular;python;${_sv_package_subdir}"
     # sv/__init__.py
-    "${SimVascular_BUILD_DIR};SimVascular;Unspecified;/"
-    "${VMTK_BUILD_DIR};VMTK;RuntimeExecutables;/"
-    "${tinyxml2_BUILD_DIR};tinyxml2;tinyxml2_runtime;/"
+    "${SimVascular_BUILD_DIR};SimVascular;Unspecified;${_sv_package_subdir}"
     )
-  # OpenCASCADE and FreeType install everything (headers included) in a
-  # single component, so only their DLLs are copied here instead.
-  foreach(dir IN ITEMS "${OpenCASCADE_INSTALL_DIR}/bin" "${FreeType_INSTALL_DIR}/bin")
-    install(DIRECTORY "${dir}/"
-      DESTINATION ${Slicer_INSTALL_THIRDPARTY_BIN_DIR}
-      COMPONENT RuntimeLibraries
-      FILES_MATCHING PATTERN "*.dll"
+  if(WIN32)
+    list(APPEND EXTENSION_CPACK_INSTALL_CMAKE_PROJECTS
+      "${VMTK_BUILD_DIR};VMTK;RuntimeExecutables;/"
+      "${tinyxml2_BUILD_DIR};tinyxml2;tinyxml2_runtime;/"
       )
-  endforeach()
-elseif(SimVascular_BUILD_DIR)
-  message(STATUS "Packaging SimVascular runtime libraries is not implemented on this platform yet")
+  else()
+    list(APPEND EXTENSION_CPACK_INSTALL_CMAKE_PROJECTS
+      "${VMTK_BUILD_DIR};VMTK;RuntimeLibraries;${_sv_package_subdir}"
+      )
+  endif()
+
+  # The rest install everything (headers included) in a single component,
+  # or into lib/ rather than ${Slicer_THIRDPARTY_LIB_DIR}, so only their
+  # shared libraries are copied here instead.
+  if(WIN32)
+    foreach(dir IN ITEMS "${OpenCASCADE_INSTALL_DIR}/bin" "${FreeType_INSTALL_DIR}/bin")
+      install(DIRECTORY "${dir}/"
+        DESTINATION ${Slicer_INSTALL_THIRDPARTY_BIN_DIR}
+        COMPONENT RuntimeLibraries
+        FILES_MATCHING PATTERN "*.dll"
+        )
+    endforeach()
+  else()
+    foreach(dir IN ITEMS "${OpenCASCADE_INSTALL_DIR}/lib" "${tinyxml2_INSTALL_DIR}/lib")
+      install(DIRECTORY "${dir}/"
+        DESTINATION ${Slicer_INSTALL_THIRDPARTY_LIB_DIR}
+        COMPONENT RuntimeLibraries
+        FILES_MATCHING PATTERN "*.so*" PATTERN "*.dylib"
+        PATTERN "cmake" EXCLUDE
+        PATTERN "pkgconfig" EXCLUDE
+        )
+    endforeach()
+  endif()
+
+  if(APPLE)
+    # Slicer's macOS packaging "fixup" rewrites library references to @rpath
+    # and copies in any it resolves from outside the package. Let it process
+    # the `sv` Python modules, find our libraries, and keep both where they
+    # were installed rather than in Slicer's own lib folder.
+    set(${EXTENSION_NAME}_FIXUP_BUNDLE_CANDIDATES_PATTERNS
+      "\${ext_dir}/Contents/${Slicer_BUNDLE_EXTENSIONS_LOCATION}${PYTHON_SITE_PACKAGES_SUBDIR}/sv/*.so"
+      CACHE STRING "Additional files for the macOS packaging fixup to process" FORCE)
+    set(${EXTENSION_NAME}_FIXUP_BUNDLE_LIBRARY_DIRECTORIES
+      "${SimVascular_BUILD_DIR}/${Slicer_THIRDPARTY_LIB_DIR}"
+      "${VMTK_INSTALL_DIR}/${Slicer_THIRDPARTY_LIB_DIR}"
+      "${OpenCASCADE_INSTALL_DIR}/lib"
+      "${tinyxml2_INSTALL_DIR}/lib"
+      CACHE STRING "Directories the macOS packaging fixup looks up libraries in" FORCE)
+    set(${EXTENSION_NAME}_FIXUP_BUNDLE_EMBEDDED_PATH_OVERRIDES
+      "site-packages/sv/[^/]+\\.so$|${PYTHON_SITE_PACKAGES_SUBDIR}/sv"
+      "SimVascular-build/.+\\.dylib$|${Slicer_THIRDPARTY_LIB_DIR}"
+      "VMTK-build/.+\\.dylib$|${Slicer_THIRDPARTY_LIB_DIR}"
+      "VMTK-install/.+\\.dylib$|${Slicer_THIRDPARTY_LIB_DIR}"
+      "OpenCASCADE-install/.+\\.dylib$|${Slicer_THIRDPARTY_LIB_DIR}"
+      "tinyxml2-install/.+\\.dylib$|${Slicer_THIRDPARTY_LIB_DIR}"
+      CACHE STRING "Where the macOS packaging fixup embeds libraries" FORCE)
+  endif()
 endif()
 set(${EXTENSION_NAME}_CPACK_INSTALL_CMAKE_PROJECTS "${EXTENSION_CPACK_INSTALL_CMAKE_PROJECTS}" CACHE STRING "List of external projects to install" FORCE)
 

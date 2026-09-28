@@ -44,4 +44,4 @@ mark_as_superbuild(
 # Packaged by the inner build (see EXTENSION_CPACK_INSTALL_CMAKE_PROJECTS in
 # the top-level CMakeLists.txt)
 set(tinyxml2_BUILD_DIR ${CMAKE_CURRENT_BINARY_DIR}/tinyxml2-build)
-mark_as_superbuild(VARS tinyxml2_BUILD_DIR:PATH)
+mark_as_superbuild(VARS tinyxml2_BUILD_DIR:PATH tinyxml2_INSTALL_DIR:PATH)
