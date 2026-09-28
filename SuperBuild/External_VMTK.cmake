@@ -63,3 +63,9 @@ mark_as_superbuild(
   VARS ${proj}_LIBRARY_PATHS_LAUNCHER_BUILD
   LABELS "LIBRARY_PATHS_LAUNCHER_BUILD"
   )
+
+#-----------------------------------------------------------------------------
+# Packaged by the inner build (see EXTENSION_CPACK_INSTALL_CMAKE_PROJECTS in
+# the top-level CMakeLists.txt)
+set(VMTK_BUILD_DIR ${CMAKE_CURRENT_BINARY_DIR}/VMTK-build)
+mark_as_superbuild(VARS VMTK_BUILD_DIR:PATH)

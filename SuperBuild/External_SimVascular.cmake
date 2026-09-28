@@ -130,3 +130,8 @@ mark_as_superbuild(
   VARS ${proj}_PYTHONPATH_LAUNCHER_BUILD
   LABELS "PYTHONPATH_LAUNCHER_BUILD"
   )
+
+#-----------------------------------------------------------------------------
+# Packaged by the inner build (see EXTENSION_CPACK_INSTALL_CMAKE_PROJECTS in
+# the top-level CMakeLists.txt)
+mark_as_superbuild(VARS SimVascular_BUILD_DIR:PATH)

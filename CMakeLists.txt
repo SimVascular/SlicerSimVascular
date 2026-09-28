@@ -59,12 +59,40 @@ add_subdirectory(Ellipse)
 ## NEXT_MODULE
 
 #-----------------------------------------------------------------------------
-# External projects whose install trees are packaged with the extension.
-# Empty for now: the `sv` package is consumed straight out of the SimVascular
-# build tree (see SimVascular_PYTHON_PACKAGE_DIR). Packaging SimVascular and
-# its dependencies means adding them here, e.g.
-# "${SimVascular_DIR};SimVascular;RuntimeLibraries;/".
+# Packaging of SimVascular and the runtime libraries it loads
+#
+# Installed extensions get <extension>/bin on PATH and
+# <extension>/${PYTHON_SITE_PACKAGES_SUBDIR} on sys.path, which is where
+# the entries below put SimVascular's DLLs and its `sv` package. Only what
+# `sv` actually loads is packaged: SimVascular, VMTK, tinyxml2, OpenCASCADE
+# and (on Windows) FreeType; GDCM, HDF5, MMG and TetGen are build-time only.
+#
+# Only implemented for Windows so far: elsewhere these projects install their
+# libraries to lib/ rather than ${Slicer_THIRDPARTY_LIB_DIR}.
 set(EXTENSION_CPACK_INSTALL_CMAKE_PROJECTS)
+if(SimVascular_BUILD_DIR AND WIN32)
+  # Projects with a runtime-only install component are installed by CPack
+  # straight from their build trees.
+  list(APPEND EXTENSION_CPACK_INSTALL_CMAKE_PROJECTS
+    "${SimVascular_BUILD_DIR};SimVascular;runtime;/"
+    "${SimVascular_BUILD_DIR};SimVascular;python;/"
+    # sv/__init__.py
+    "${SimVascular_BUILD_DIR};SimVascular;Unspecified;/"
+    "${VMTK_BUILD_DIR};VMTK;RuntimeExecutables;/"
+    "${tinyxml2_BUILD_DIR};tinyxml2;tinyxml2_runtime;/"
+    )
+  # OpenCASCADE and FreeType install everything (headers included) in a
+  # single component, so only their DLLs are copied here instead.
+  foreach(dir IN ITEMS "${OpenCASCADE_INSTALL_DIR}/bin" "${FreeType_INSTALL_DIR}/bin")
+    install(DIRECTORY "${dir}/"
+      DESTINATION ${Slicer_INSTALL_THIRDPARTY_BIN_DIR}
+      COMPONENT RuntimeLibraries
+      FILES_MATCHING PATTERN "*.dll"
+      )
+  endforeach()
+elseif(SimVascular_BUILD_DIR)
+  message(STATUS "Packaging SimVascular runtime libraries is not implemented on this platform yet")
+endif()
 set(${EXTENSION_NAME}_CPACK_INSTALL_CMAKE_PROJECTS "${EXTENSION_CPACK_INSTALL_CMAKE_PROJECTS}" CACHE STRING "List of external projects to install" FORCE)
 
 #-----------------------------------------------------------------------------

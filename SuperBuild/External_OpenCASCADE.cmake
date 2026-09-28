@@ -96,3 +96,8 @@ mark_as_superbuild(
   VARS ${proj}_LIBRARY_PATHS_LAUNCHER_BUILD
   LABELS "LIBRARY_PATHS_LAUNCHER_BUILD"
   )
+
+#-----------------------------------------------------------------------------
+# Packaged by the inner build (see EXTENSION_CPACK_INSTALL_CMAKE_PROJECTS in
+# the top-level CMakeLists.txt)
+mark_as_superbuild(VARS OpenCASCADE_INSTALL_DIR:PATH)
