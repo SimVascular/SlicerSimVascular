@@ -10,6 +10,12 @@
 # unlike SimVascular's own CMakeLists.txt, upstream VMTK's doesn't
 # unconditionally require Qt6, so this is just a defensive passthrough in
 # case VMTK_USE_RENDERING turns out to need it on some platform/version.
+set(proj VMTK)
+
+set(${proj}_DEPENDS "")
+
+ExternalProject_Include_Dependencies(${proj} PROJECT_VAR proj DEPENDS_VAR ${proj}_DEPENDS)
+
 set(VMTK_INSTALL_DIR ${CMAKE_BINARY_DIR}/VMTK-install)
 set(VMTK_DIR ${VMTK_INSTALL_DIR}/lib)
 
@@ -18,7 +24,8 @@ if(Qt6_DIR)
   set(VMTK_Qt_ARGS -DQt6_DIR:PATH=${Qt6_DIR})
 endif()
 
-ExternalProject_Add(VMTK
+ExternalProject_Add(${proj}
+  ${${proj}_EP_ARGS}
   GIT_REPOSITORY "https://github.com/vmtk/vmtk.git"
   GIT_TAG        "ba7cf0f61bd826a18600234c37c49be878eb932e"
   GIT_SHALLOW    FALSE
@@ -43,7 +50,16 @@ ExternalProject_Add(VMTK
     -DVMTK_WRAP_PYTHON:BOOL=OFF
     -DVMTK_SCRIPTS_ENABLED:BOOL=ON
   INSTALL_DIR ${VMTK_INSTALL_DIR}
+  DEPENDS ${${proj}_DEPENDS}
   USES_TERMINAL_DOWNLOAD 1
   USES_TERMINAL_UPDATE   1
   USES_TERMINAL_BUILD    1
 )
+
+#-----------------------------------------------------------------------------
+# Launcher setting specific to build tree
+set(${proj}_LIBRARY_PATHS_LAUNCHER_BUILD ${VMTK_INSTALL_DIR}/bin ${VMTK_INSTALL_DIR}/lib)
+mark_as_superbuild(
+  VARS ${proj}_LIBRARY_PATHS_LAUNCHER_BUILD
+  LABELS "LIBRARY_PATHS_LAUNCHER_BUILD"
+  )

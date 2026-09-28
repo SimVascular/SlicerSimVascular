@@ -9,6 +9,16 @@
 # the 3RDPARTY_VTK_* paths are derived from Slicer's VTK build tree layout
 # (a raw, uninstalled CMake build tree, not a `make install` prefix) rather
 # than a versioned "vtk-9.3" install layout.
+set(proj OpenCASCADE)
+
+set(${proj}_DEPENDS "")
+if(WIN32)
+  # See External_FreeType.cmake: vendored on Windows only.
+  list(APPEND ${proj}_DEPENDS FreeType)
+endif()
+
+ExternalProject_Include_Dependencies(${proj} PROJECT_VAR proj DEPENDS_VAR ${proj}_DEPENDS)
+
 set(OpenCASCADE_VERSION "7.6.0")
 set(OpenCASCADE_INSTALL_DIR ${CMAKE_BINARY_DIR}/OpenCASCADE-install)
 set(OpenCASCADE_DIR ${OpenCASCADE_INSTALL_DIR}/lib/cmake/opencascade)
@@ -17,7 +27,6 @@ set(OpenCASCADE_DIR ${OpenCASCADE_INSTALL_DIR}/lib/cmake/opencascade)
 # system install via find_package(Freetype); Windows has none, so a vendored
 # FreeType (see External_FreeType.cmake) is pointed to explicitly instead.
 set(OpenCASCADE_FreeType_ARGS "")
-set(OpenCASCADE_FreeType_DEPENDS "")
 if(WIN32)
   set(OpenCASCADE_FreeType_ARGS
     -D3RDPARTY_FREETYPE_DIR:PATH=${FreeType_INSTALL_DIR}
@@ -28,7 +37,6 @@ if(WIN32)
     -D3RDPARTY_FREETYPE_DLL:FILEPATH=${FreeType_INSTALL_DIR}/bin/freetype.dll
     -D3RDPARTY_FREETYPE_DLL_DIR:PATH=${FreeType_INSTALL_DIR}/bin
   )
-  set(OpenCASCADE_FreeType_DEPENDS FreeType)
 endif()
 
 # Slicer's VTK build tree is a raw (uninstalled) multi- or single-config
@@ -42,7 +50,8 @@ else()
   set(_opencascade_vtk_library_dir "${VTK_DIR}/lib")
 endif()
 
-ExternalProject_Add(OpenCASCADE
+ExternalProject_Add(${proj}
+  ${${proj}_EP_ARGS}
   GIT_REPOSITORY "https://github.com/Open-Cascade-SAS/OCCT.git"
   GIT_TAG        "V7_6_0"
   GIT_SHALLOW    TRUE
@@ -74,8 +83,16 @@ ExternalProject_Add(OpenCASCADE
     -DINSTALL_DIR_BIN:STRING=bin
     ${OpenCASCADE_FreeType_ARGS}
   INSTALL_DIR ${OpenCASCADE_INSTALL_DIR}
-  DEPENDS ${OpenCASCADE_FreeType_DEPENDS}
+  DEPENDS ${${proj}_DEPENDS}
   USES_TERMINAL_DOWNLOAD 1
   USES_TERMINAL_UPDATE   1
   USES_TERMINAL_BUILD    1
 )
+
+#-----------------------------------------------------------------------------
+# Launcher setting specific to build tree
+set(${proj}_LIBRARY_PATHS_LAUNCHER_BUILD ${OpenCASCADE_INSTALL_DIR}/bin ${OpenCASCADE_INSTALL_DIR}/lib)
+mark_as_superbuild(
+  VARS ${proj}_LIBRARY_PATHS_LAUNCHER_BUILD
+  LABELS "LIBRARY_PATHS_LAUNCHER_BUILD"
+  )

@@ -2,12 +2,19 @@
 # (SimVascular/SimVascularWIP). ExternalProject_Add fetches SimVascular itself
 # as a build-time step, so its own External_*.cmake files can't be include()'d
 # at our outer configure time -- keep this file in sync with upstream by hand.
+set(proj MMG)
+
+set(${proj}_DEPENDS "")
+
+ExternalProject_Include_Dependencies(${proj} PROJECT_VAR proj DEPENDS_VAR ${proj}_DEPENDS)
+
 set(MMG_VERSION "5.3.9")
 set(MMG_INSTALL_DIR ${CMAKE_BINARY_DIR}/MMG-install)
 set(MMG_DIR ${MMG_INSTALL_DIR}/lib/cmake/mmg)
 set(MMG_INCLUDE_DIR ${MMG_INSTALL_DIR}/include)
 
-ExternalProject_Add(MMG
+ExternalProject_Add(${proj}
+  ${${proj}_EP_ARGS}
   GIT_REPOSITORY "https://github.com/MmgTools/mmg.git"
   GIT_TAG        "v${MMG_VERSION}"
   GIT_SHALLOW    TRUE
@@ -25,7 +32,16 @@ ExternalProject_Add(MMG
     -DBUILD_TESTING:BOOL=OFF
     -DCMAKE_C_FLAGS:STRING=-fcommon
   INSTALL_DIR ${MMG_INSTALL_DIR}
+  DEPENDS ${${proj}_DEPENDS}
   USES_TERMINAL_DOWNLOAD 1
   USES_TERMINAL_UPDATE   1
   USES_TERMINAL_BUILD    1
 )
+
+#-----------------------------------------------------------------------------
+# Launcher setting specific to build tree
+set(${proj}_LIBRARY_PATHS_LAUNCHER_BUILD ${MMG_INSTALL_DIR}/bin ${MMG_INSTALL_DIR}/lib)
+mark_as_superbuild(
+  VARS ${proj}_LIBRARY_PATHS_LAUNCHER_BUILD
+  LABELS "LIBRARY_PATHS_LAUNCHER_BUILD"
+  )

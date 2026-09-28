@@ -13,6 +13,19 @@
 # -- see the qt-optional-python-build branch -- so the default git-clone
 # path here needs SimVascular_GIT_TAG bumped once it's merged; in the
 # meantime, use -DSimVascular_SOURCE_DIR to point at a checkout that has it).
+set(proj SimVascular)
+
+set(${proj}_DEPENDS
+  GDCM
+  HDF5
+  OpenCASCADE
+  MMG
+  TetGen
+  tinyxml2
+  VMTK
+  )
+
+ExternalProject_Include_Dependencies(${proj} PROJECT_VAR proj DEPENDS_VAR ${proj}_DEPENDS)
 
 # For active co-development against a local SimVascular checkout, point
 # -DSimVascular_SOURCE_DIR=/path/to/checkout at configure time instead of
@@ -60,7 +73,8 @@ else()
   set(SimVascular_PYTHON_PACKAGE_DIR ${SimVascular_BUILD_DIR}/lib/python3.12/site-packages)
 endif()
 
-ExternalProject_Add(SimVascular
+ExternalProject_Add(${proj}
+  ${${proj}_EP_ARGS}
   ${SimVascular_ep_source_args}
   BINARY_DIR ${SimVascular_BUILD_DIR}
   CMAKE_ARGS
@@ -88,8 +102,31 @@ ExternalProject_Add(SimVascular
     -Dtinyxml2_DIR:PATH=${tinyxml2_DIR}
     -DVMTK_DIR:PATH=${VMTK_DIR}
   INSTALL_COMMAND ""
-  DEPENDS ${SimVascular_DEPENDENCIES}
+  DEPENDS ${${proj}_DEPENDS}
   USES_TERMINAL_DOWNLOAD 1
   USES_TERMINAL_UPDATE   1
   USES_TERMINAL_BUILD    1
 )
+
+#-----------------------------------------------------------------------------
+# Launcher setting specific to build tree
+
+# library paths: vtkSV*/SV* libraries land in bin/<config> on Windows
+# (multi-config) and lib/ elsewhere.
+set(${proj}_LIBRARY_PATHS_LAUNCHER_BUILD
+  ${SimVascular_BUILD_DIR}/bin/<CMAKE_CFG_INTDIR>
+  ${SimVascular_BUILD_DIR}/lib
+  )
+mark_as_superbuild(
+  VARS ${proj}_LIBRARY_PATHS_LAUNCHER_BUILD
+  LABELS "LIBRARY_PATHS_LAUNCHER_BUILD"
+  )
+
+# pythonpath: the `sv` package
+set(${proj}_PYTHONPATH_LAUNCHER_BUILD
+  ${SimVascular_PYTHON_PACKAGE_DIR}
+  )
+mark_as_superbuild(
+  VARS ${proj}_PYTHONPATH_LAUNCHER_BUILD
+  LABELS "PYTHONPATH_LAUNCHER_BUILD"
+  )

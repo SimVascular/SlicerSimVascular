@@ -11,10 +11,15 @@ set(EXTENSION_DESCRIPTION "Open-source platform for patient-specific cardiovascu
 set(EXTENSION_ICONURL "https://www.example.com/Slicer/Extensions/SlicerSimVascular.png")
 set(EXTENSION_SCREENSHOTURLS "https://www.example.com/Slicer/Extensions/SlicerSimVascular/Screenshots/1.png")
 set(EXTENSION_DEPENDS "NA") # Specified as a list or "NA" if no dependencies
+set(EXTENSION_BUILD_SUBDIRECTORY inner-build)
+
+set(SUPERBUILD_TOPLEVEL_PROJECT inner)
 
 #-----------------------------------------------------------------------------
 # Extension dependencies
 find_package(Slicer REQUIRED)
+include(${Slicer_USE_FILE})
+mark_as_superbuild(Slicer_DIR)
 
 #-----------------------------------------------------------------------------
 # Superbuild
@@ -37,8 +42,6 @@ endif()
 # driven by the superbuild above, or directly with
 # -D${EXTENSION_NAME}_SUPERBUILD=OFF if SimVascular is already built and
 # SimVascular_PYTHON_PACKAGE_DIR is supplied by hand).
-include(${Slicer_USE_FILE})
-
 set(SimVascular_PYTHON_PACKAGE_DIR "" CACHE PATH
   "Directory containing the superbuild-built SimVascular `sv` Python package. Set automatically by the superbuild; leave empty to build this extension without it.")
 mark_as_advanced(SimVascular_PYTHON_PACKAGE_DIR)

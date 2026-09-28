@@ -2,6 +2,12 @@
 # (SimVascular/SimVascularWIP). ExternalProject_Add fetches SimVascular itself
 # as a build-time step, so its own External_*.cmake files can't be include()'d
 # at our outer configure time -- keep this file in sync with upstream by hand.
+set(proj FreeType)
+
+set(${proj}_DEPENDS "")
+
+ExternalProject_Include_Dependencies(${proj} PROJECT_VAR proj DEPENDS_VAR ${proj}_DEPENDS)
+
 set(FreeType_VERSION "2.13.3")
 set(FreeType_INSTALL_DIR ${CMAKE_BINARY_DIR}/FreeType-install)
 
@@ -10,7 +16,8 @@ set(FreeType_INSTALL_DIR ${CMAKE_BINARY_DIR}/FreeType-install)
 # dev package, but Windows has no equivalent, so FreeType is vendored here
 # (Windows-only, see External_OpenCASCADE.cmake) rather than relying on
 # find_package(Freetype) finding nothing.
-ExternalProject_Add(FreeType
+ExternalProject_Add(${proj}
+  ${${proj}_EP_ARGS}
   GIT_REPOSITORY "https://github.com/freetype/freetype.git"
   GIT_TAG        "VER-2-13-3"
   GIT_SHALLOW    TRUE
@@ -27,7 +34,16 @@ ExternalProject_Add(FreeType
     -DFT_DISABLE_HARFBUZZ:BOOL=ON
     -DFT_DISABLE_BROTLI:BOOL=ON
   INSTALL_DIR ${FreeType_INSTALL_DIR}
+  DEPENDS ${${proj}_DEPENDS}
   USES_TERMINAL_DOWNLOAD 1
   USES_TERMINAL_UPDATE   1
   USES_TERMINAL_BUILD    1
 )
+
+#-----------------------------------------------------------------------------
+# Launcher setting specific to build tree
+set(${proj}_LIBRARY_PATHS_LAUNCHER_BUILD ${FreeType_INSTALL_DIR}/bin ${FreeType_INSTALL_DIR}/lib)
+mark_as_superbuild(
+  VARS ${proj}_LIBRARY_PATHS_LAUNCHER_BUILD
+  LABELS "LIBRARY_PATHS_LAUNCHER_BUILD"
+  )

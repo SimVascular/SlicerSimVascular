@@ -37,53 +37,46 @@ set(ep_common_cmake_args
 )
 
 #-----------------------------------------------------------------------------
-# External dependencies
+# Project dependencies
 #-----------------------------------------------------------------------------
-# VTK_DIR / ITK_DIR / PYTHON_EXECUTABLE come from find_package(Slicer
-# REQUIRED) in CMakeLists.txt (before this file is include()'d): Slicer's own
-# VTK and ITK builds are reused rather than building a second copy of either.
-set(SimVascular_DEPENDENCIES "")
+# Each SuperBuild/External_<proj>.cmake declares its own dependencies and is
+# included on demand by ExternalProject_Include_Dependencies() (Slicer's
+# ExternalProjectDependency), starting from SimVascular. VTK_DIR / ITK_DIR /
+# PYTHON_EXECUTABLE come from find_package(Slicer REQUIRED) in
+# CMakeLists.txt: Slicer's own VTK and ITK builds are reused rather than
+# building a second copy of either.
+#
+# Each dependency also publishes the directories holding its runtime
+# libraries with mark_as_superbuild(... LABELS "LIBRARY_PATHS_LAUNCHER_BUILD"),
+# and SimVascular its `sv` package with "PYTHONPATH_LAUNCHER_BUILD". The inner
+# build below receives those as ${SUPERBUILD_TOPLEVEL_PROJECT}_EP_LABEL_*, and
+# Slicer's SlicerBlockAdditionalLauncherSettings writes them into the
+# extension's AdditionalLauncherSettings.ini, so launching Slicer with it
+# (e.g. via ctest or --launcher-additional-settings) can load them.
 
-include(${CMAKE_CURRENT_SOURCE_DIR}/SuperBuild/External_GDCM.cmake)
-list(APPEND SimVascular_DEPENDENCIES GDCM)
+set(proj ${SUPERBUILD_TOPLEVEL_PROJECT})
+set(${proj}_DEPENDS SimVascular)
 
-include(${CMAKE_CURRENT_SOURCE_DIR}/SuperBuild/External_HDF5.cmake)
-list(APPEND SimVascular_DEPENDENCIES HDF5)
-
-if(WIN32)
-  include(${CMAKE_CURRENT_SOURCE_DIR}/SuperBuild/External_FreeType.cmake)
-  list(APPEND SimVascular_DEPENDENCIES FreeType)
-endif()
-
-include(${CMAKE_CURRENT_SOURCE_DIR}/SuperBuild/External_OpenCASCADE.cmake)
-list(APPEND SimVascular_DEPENDENCIES OpenCASCADE)
-
-include(${CMAKE_CURRENT_SOURCE_DIR}/SuperBuild/External_MMG.cmake)
-list(APPEND SimVascular_DEPENDENCIES MMG)
-
-include(${CMAKE_CURRENT_SOURCE_DIR}/SuperBuild/External_TetGen.cmake)
-list(APPEND SimVascular_DEPENDENCIES TetGen)
-
-include(${CMAKE_CURRENT_SOURCE_DIR}/SuperBuild/External_tinyxml2.cmake)
-list(APPEND SimVascular_DEPENDENCIES tinyxml2)
-
-include(${CMAKE_CURRENT_SOURCE_DIR}/SuperBuild/External_VMTK.cmake)
-list(APPEND SimVascular_DEPENDENCIES VMTK)
-
-include(${CMAKE_CURRENT_SOURCE_DIR}/SuperBuild/External_SimVascular.cmake)
+ExternalProject_Include_Dependencies(${proj}
+  PROJECT_VAR proj
+  SUPERBUILD_VAR ${EXTENSION_NAME}_SUPERBUILD
+  )
 
 #-----------------------------------------------------------------------------
 # Inner (non-superbuild) configure/build of this extension itself
 #-----------------------------------------------------------------------------
-ExternalProject_Add(${EXTENSION_NAME}
-  SOURCE_DIR ${CMAKE_SOURCE_DIR}
-  BINARY_DIR ${CMAKE_BINARY_DIR}/${EXTENSION_NAME}-build
-  CMAKE_ARGS
+ExternalProject_Add(${proj}
+  ${${proj}_EP_ARGS}
+  DOWNLOAD_COMMAND ""
+  INSTALL_COMMAND ""
+  SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}
+  BINARY_DIR ${EXTENSION_BUILD_SUBDIRECTORY}
+  CMAKE_CACHE_ARGS
     ${ep_common_cmake_args}
     -D${EXTENSION_NAME}_SUPERBUILD:BOOL=OFF
-    -DSlicer_DIR:PATH=${Slicer_DIR}
+    -DEXTENSION_SUPERBUILD_BINARY_DIR:PATH=${${EXTENSION_NAME}_BINARY_DIR}
     -DSimVascular_PYTHON_PACKAGE_DIR:PATH=${SimVascular_PYTHON_PACKAGE_DIR}
-  INSTALL_COMMAND ""
-  DEPENDS SimVascular
+  DEPENDS
+    ${${proj}_DEPENDS}
   USES_TERMINAL_BUILD 1
-)
+  )
