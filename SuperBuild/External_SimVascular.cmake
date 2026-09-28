@@ -52,13 +52,6 @@ else()
   )
 endif()
 
-# Slicer exposes its own Python via the old-style PYTHON_EXECUTABLE variable;
-# SimVascular's CMakeLists uses the modern FindPython module (Python_* /
-# Python3_*), which needs an explicit root dir hint to reliably find the
-# matching headers/libs next to a wrapper executable like PythonSlicer.
-get_filename_component(_simvascular_python_bin_dir "${PYTHON_EXECUTABLE}" DIRECTORY)
-get_filename_component(_simvascular_python_root_dir "${_simvascular_python_bin_dir}" DIRECTORY)
-
 # SimVascular's own superbuild never installs itself either (see its
 # SuperBuild/CMakeLists.txt: INSTALL_COMMAND ""): the built `sv` Python
 # package is consumed straight out of the build tree, under
@@ -93,10 +86,12 @@ ExternalProject_Add(${proj}
     -DSV_WRAP_PYTHON:BOOL=ON
     -DSV_BUILD_QT:BOOL=OFF
     -DBUILD_SHARED_LIBS:BOOL=ON
+    # SimVascular's CMakeLists uses both FindPython and FindPython3; point
+    # both at Slicer's Python (see ep_slicer_python_args in SuperBuild.cmake).
     -DPython_EXECUTABLE:FILEPATH=${PYTHON_EXECUTABLE}
-    -DPython_ROOT_DIR:PATH=${_simvascular_python_root_dir}
+    -DPython_ROOT_DIR:PATH=${Slicer_PYTHON_ROOT_DIR}
     -DPython3_EXECUTABLE:FILEPATH=${PYTHON_EXECUTABLE}
-    -DPython3_ROOT_DIR:PATH=${_simvascular_python_root_dir}
+    -DPython3_ROOT_DIR:PATH=${Slicer_PYTHON_ROOT_DIR}
     # Reuse Slicer's own VTK and ITK instead of building a second copy of
     # either (set alongside find_package(Slicer REQUIRED) in SuperBuild.cmake).
     -DVTK_DIR:PATH=${VTK_DIR}

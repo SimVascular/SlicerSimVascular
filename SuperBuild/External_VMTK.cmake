@@ -43,6 +43,8 @@ ExternalProject_Add(${proj}
   BINARY_DIR     ${CMAKE_CURRENT_BINARY_DIR}/VMTK-build
   CMAKE_ARGS
     ${ep_common_cmake_args}
+    # Loads Slicer's ITK and VTK, which look for Python themselves.
+    ${ep_slicer_python_args}
     -DCMAKE_INSTALL_PREFIX:PATH=${VMTK_INSTALL_DIR}
     -DBUILD_SHARED_LIBS:BOOL=ON
     -DVMTK_USE_SUPERBUILD:BOOL=OFF

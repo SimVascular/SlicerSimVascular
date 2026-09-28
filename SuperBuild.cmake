@@ -37,6 +37,23 @@ set(ep_common_cmake_args
 )
 
 #-----------------------------------------------------------------------------
+# Slicer's Python, for projects that load Slicer's VTK or ITK
+#-----------------------------------------------------------------------------
+# Loading Slicer's VTK runs its own find_package(Python3 3.12 ...), which
+# otherwise searches the machine and can pick up another installation first
+# (e.g. python.org's 3.10 on macOS). Slicer provides its Python through the
+# old-style PYTHON_* variables; the root dir hint also helps FindPython find
+# the headers/libraries next to a wrapper executable like PythonSlicer.
+get_filename_component(_slicer_python_bin_dir "${PYTHON_EXECUTABLE}" DIRECTORY)
+get_filename_component(Slicer_PYTHON_ROOT_DIR "${_slicer_python_bin_dir}" DIRECTORY)
+set(ep_slicer_python_args
+  -DPython3_EXECUTABLE:FILEPATH=${PYTHON_EXECUTABLE}
+  -DPython3_ROOT_DIR:PATH=${Slicer_PYTHON_ROOT_DIR}
+  -DPython3_INCLUDE_DIR:PATH=${PYTHON_INCLUDE_DIR}
+  -DPython3_LIBRARY:FILEPATH=${PYTHON_LIBRARY}
+)
+
+#-----------------------------------------------------------------------------
 # Project dependencies
 #-----------------------------------------------------------------------------
 # Each SuperBuild/External_<proj>.cmake declares its own dependencies and is
