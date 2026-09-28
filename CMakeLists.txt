@@ -68,7 +68,7 @@ add_subdirectory(Ellipse)
 # LD_LIBRARY_PATH/DYLD_LIBRARY_PATH) for Linux/macOS shared libraries, where
 # SimVascular and VMTK are configured to install them (see their
 # SuperBuild/External_*.cmake). Only what `sv` actually loads is packaged:
-# SimVascular, VMTK, tinyxml2, OpenCASCADE and (on Windows) FreeType; GDCM,
+# SimVascular, VMTK, tinyxml2, OpenCASCADE and (on Windows and macOS) FreeType; GDCM,
 # HDF5, MMG and TetGen are build-time only.
 set(EXTENSION_CPACK_INSTALL_CMAKE_PROJECTS)
 if(SimVascular_BUILD_DIR)
@@ -110,7 +110,12 @@ if(SimVascular_BUILD_DIR)
         )
     endforeach()
   else()
-    foreach(dir IN ITEMS "${OpenCASCADE_INSTALL_DIR}/lib" "${tinyxml2_INSTALL_DIR}/lib")
+    set(_sv_library_dirs "${OpenCASCADE_INSTALL_DIR}/lib" "${tinyxml2_INSTALL_DIR}/lib")
+    if(APPLE)
+      # Vendored on macOS only; Linux uses the system FreeType.
+      list(APPEND _sv_library_dirs "${FreeType_INSTALL_DIR}/lib")
+    endif()
+    foreach(dir IN LISTS _sv_library_dirs)
       install(DIRECTORY "${dir}/"
         DESTINATION ${Slicer_INSTALL_THIRDPARTY_LIB_DIR}
         COMPONENT RuntimeLibraries
@@ -134,6 +139,7 @@ if(SimVascular_BUILD_DIR)
       "${VMTK_INSTALL_DIR}/${Slicer_THIRDPARTY_LIB_DIR}"
       "${OpenCASCADE_INSTALL_DIR}/lib"
       "${tinyxml2_INSTALL_DIR}/lib"
+      "${FreeType_INSTALL_DIR}/lib"
       CACHE STRING "Directories the macOS packaging fixup looks up libraries in" FORCE)
     set(${EXTENSION_NAME}_FIXUP_BUNDLE_EMBEDDED_PATH_OVERRIDES
       "site-packages/sv/[^/]+\\.so$|${PYTHON_SITE_PACKAGES_SUBDIR}/sv"
@@ -142,6 +148,7 @@ if(SimVascular_BUILD_DIR)
       "VMTK-install/.+\\.dylib$|${Slicer_THIRDPARTY_LIB_DIR}"
       "OpenCASCADE-install/.+\\.dylib$|${Slicer_THIRDPARTY_LIB_DIR}"
       "tinyxml2-install/.+\\.dylib$|${Slicer_THIRDPARTY_LIB_DIR}"
+      "FreeType-install/.+\\.dylib$|${Slicer_THIRDPARTY_LIB_DIR}"
       CACHE STRING "Where the macOS packaging fixup embeds libraries" FORCE)
   endif()
 endif()

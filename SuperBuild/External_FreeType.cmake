@@ -12,10 +12,10 @@ set(FreeType_VERSION "2.13.3")
 set(FreeType_INSTALL_DIR ${CMAKE_BINARY_DIR}/FreeType-install)
 
 # OpenCASCADE's Visualization module (font/text rendering) hard-requires
-# FreeType. On Linux/macOS this is normally satisfied by a system FreeType
-# dev package, but Windows has no equivalent, so FreeType is vendored here
-# (Windows-only, see External_OpenCASCADE.cmake) rather than relying on
-# find_package(Freetype) finding nothing.
+# FreeType. On Linux this is normally satisfied by a system FreeType dev
+# package, but Windows and macOS have no equivalent, so FreeType is vendored
+# here (Windows and macOS only, see External_OpenCASCADE.cmake) rather than
+# relying on find_package(Freetype) finding nothing.
 ExternalProject_Add(${proj}
   ${${proj}_EP_ARGS}
   GIT_REPOSITORY "https://github.com/freetype/freetype.git"

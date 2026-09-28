@@ -12,8 +12,8 @@
 set(proj OpenCASCADE)
 
 set(${proj}_DEPENDS "")
-if(WIN32)
-  # See External_FreeType.cmake: vendored on Windows only.
+if(WIN32 OR APPLE)
+  # See External_FreeType.cmake: vendored where there is no system FreeType.
   list(APPEND ${proj}_DEPENDS FreeType)
 endif()
 
@@ -23,20 +23,30 @@ set(OpenCASCADE_VERSION "7.6.0")
 set(OpenCASCADE_INSTALL_DIR ${CMAKE_BINARY_DIR}/OpenCASCADE-install)
 set(OpenCASCADE_DIR ${OpenCASCADE_INSTALL_DIR}/lib/cmake/opencascade)
 
-# OCCT's Visualization module requires FreeType. Linux/macOS normally find a
-# system install via find_package(Freetype); Windows has none, so a vendored
-# FreeType (see External_FreeType.cmake) is pointed to explicitly instead.
+# OCCT's Visualization module requires FreeType. Linux normally finds a
+# system install via find_package(Freetype); Windows and macOS have none, so
+# a vendored FreeType (see External_FreeType.cmake) is pointed to explicitly
+# instead. FreeType names its Debug libraries with a "d" postfix.
 set(OpenCASCADE_FreeType_ARGS "")
-if(WIN32)
+if(WIN32 OR APPLE)
+  set(_opencascade_freetype_postfix "$<$<CONFIG:Debug>:d>")
   set(OpenCASCADE_FreeType_ARGS
     -D3RDPARTY_FREETYPE_DIR:PATH=${FreeType_INSTALL_DIR}
     -D3RDPARTY_FREETYPE_INCLUDE_DIR_ft2build:PATH=${FreeType_INSTALL_DIR}/include/freetype2
     -D3RDPARTY_FREETYPE_INCLUDE_DIR_freetype2:PATH=${FreeType_INSTALL_DIR}/include/freetype2
-    -D3RDPARTY_FREETYPE_LIBRARY:FILEPATH=${FreeType_INSTALL_DIR}/lib/freetype.lib
     -D3RDPARTY_FREETYPE_LIBRARY_DIR:PATH=${FreeType_INSTALL_DIR}/lib
-    -D3RDPARTY_FREETYPE_DLL:FILEPATH=${FreeType_INSTALL_DIR}/bin/freetype.dll
-    -D3RDPARTY_FREETYPE_DLL_DIR:PATH=${FreeType_INSTALL_DIR}/bin
   )
+  if(WIN32)
+    list(APPEND OpenCASCADE_FreeType_ARGS
+      -D3RDPARTY_FREETYPE_LIBRARY:FILEPATH=${FreeType_INSTALL_DIR}/lib/freetype${_opencascade_freetype_postfix}.lib
+      -D3RDPARTY_FREETYPE_DLL:FILEPATH=${FreeType_INSTALL_DIR}/bin/freetype${_opencascade_freetype_postfix}.dll
+      -D3RDPARTY_FREETYPE_DLL_DIR:PATH=${FreeType_INSTALL_DIR}/bin
+      )
+  else()
+    list(APPEND OpenCASCADE_FreeType_ARGS
+      -D3RDPARTY_FREETYPE_LIBRARY:FILEPATH=${FreeType_INSTALL_DIR}/lib/libfreetype${_opencascade_freetype_postfix}.dylib
+      )
+  endif()
 endif()
 
 # Slicer's VTK build tree is a raw (uninstalled) multi- or single-config

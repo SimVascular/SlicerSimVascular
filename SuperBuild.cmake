@@ -2,7 +2,7 @@
 # when ${EXTENSION_NAME}_SUPERBUILD is ON (the default).
 #
 # Builds the external dependencies SimVascular needs that Slicer doesn't
-# already provide (GDCM, HDF5, FreeType [Windows only], OpenCASCADE, MMG,
+# already provide (GDCM, HDF5, FreeType [Windows and macOS], OpenCASCADE, MMG,
 # TetGen, tinyxml2, VMTK), builds SimVascular itself (Qt-free -- see below)
 # against those plus Slicer's own VTK/ITK, then re-invokes this extension's
 # own CMakeLists.txt as an inner, non-superbuild ExternalProject once
