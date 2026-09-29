@@ -74,9 +74,11 @@ set(EXTENSION_CPACK_INSTALL_CMAKE_PROJECTS)
 if(SimVascular_BUILD_DIR)
   # Where in the package the projects below install: the extension's own
   # folder inside the application bundle on macOS, the top level elsewhere.
+  # CPack appends this to its staging directory as is, so it must start with
+  # a slash.
   set(_sv_package_subdir "/")
   if(APPLE)
-    set(_sv_package_subdir "${Slicer_INSTALL_ROOT}${Slicer_BUNDLE_EXTENSIONS_LOCATION}")
+    set(_sv_package_subdir "/${Slicer_INSTALL_ROOT}${Slicer_BUNDLE_EXTENSIONS_LOCATION}")
   endif()
 
   # Projects with a runtime-only install component are installed by CPack
