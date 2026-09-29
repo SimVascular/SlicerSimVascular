@@ -133,8 +133,15 @@ if(SimVascular_BUILD_DIR)
     # and copies in any it resolves from outside the package. Let it process
     # the `sv` Python modules, find our libraries, and keep both where they
     # were installed rather than in Slicer's own lib folder.
+    #
+    # The fixup's candidates are globs relative to the install prefix. Its
+    # default pattern for the extension's ${Slicer_THIRDPARTY_LIB_DIR}
+    # ("<dir>/[^/]+") is a regex rather than a glob and matches nothing, so
+    # our libraries there are listed explicitly too.
+    set(_sv_bundle_dir "${Slicer_INSTALL_ROOT}${Slicer_BUNDLE_EXTENSIONS_LOCATION}")
     set(${EXTENSION_NAME}_FIXUP_BUNDLE_CANDIDATES_PATTERNS
-      "\${ext_dir}/Contents/${Slicer_BUNDLE_EXTENSIONS_LOCATION}${PYTHON_SITE_PACKAGES_SUBDIR}/sv/*.so"
+      "${_sv_bundle_dir}${PYTHON_SITE_PACKAGES_SUBDIR}/sv/*.so"
+      "${_sv_bundle_dir}${Slicer_THIRDPARTY_LIB_DIR}/*.dylib"
       CACHE STRING "Additional files for the macOS packaging fixup to process" FORCE)
     set(${EXTENSION_NAME}_FIXUP_BUNDLE_LIBRARY_DIRECTORIES
       "${SimVascular_BUILD_DIR}/${Slicer_THIRDPARTY_LIB_DIR}"
