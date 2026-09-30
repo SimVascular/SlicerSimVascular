@@ -300,6 +300,8 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # Set while undo/redo rewrites the group's contours, so the point events that fires are not
         # recorded as new edits.
         self._restoringContours = False
+        # The contour being drawn by Place Contour, checked for completeness when placement ends.
+        self._placingContourNode = None
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -1062,13 +1064,6 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onPlaceContourButtonClicked(self) -> None:
         interactionNode = slicer.app.applicationLogic().GetInteractionNode()
-
-        if not self.ui.placeContourPushButton.checked:
-            # User pressed the button again to cancel an in-progress placement.
-            if interactionNode.GetCurrentInteractionMode() == interactionNode.Place:
-                interactionNode.SetCurrentInteractionMode(interactionNode.ViewTransform)
-            return
-
         groupItemID = self._currentContourGroup()
         if self.ui.polygonRadioButton.checked:
             contourType = ContourType.POLYGON
@@ -1082,16 +1077,15 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             contourType = None
 
         if not groupItemID or self._currentPathNode is None or contourType is None:
-            self.ui.placeContourPushButton.checked = False
             return
 
         pathPointIndex = int(round(self.ui.resliceDoubleSlider.value))
         if self.logic.findContourAtPathPoint(groupItemID, pathPointIndex) is not None:
-            self.ui.placeContourPushButton.checked = False
             logging.info(f"Place contour: a contour already exists at path point {pathPointIndex}.")
             return
 
         contourNode = self.logic.createContourNode(groupItemID, contourType, pathPointIndex)
+        self._placingContourNode = contourNode
 
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         shNode.SetItemParent(shNode.GetItemByDataNode(contourNode), groupItemID)
@@ -1108,8 +1102,16 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def _onInteractionModeChanged(self, caller, event) -> None:
         interactionNode = slicer.app.applicationLogic().GetInteractionNode()
         placing = interactionNode.GetCurrentInteractionMode() == interactionNode.Place
-        self.ui.placeContourPushButton.checked = placing
         if not placing:
+            # Placement can be left early (e.g. Escape), so remove a contour that was not finished:
+            # a Circle needs its 2 points, and every other type 3 (an Ellipse's fixed count, or enough
+            # for a Polygon/SplinePoly to enclose an area).
+            contourNode, self._placingContourNode = self._placingContourNode, None
+            if contourNode is not None and contourNode.GetNumberOfDefinedControlPoints() < (
+                2 if contourNode.GetAttribute("SVSegmentation.ContourType") == ContourType.CIRCLE.value else 3
+            ):
+                self._clearContourSelection()  # So the tree doesn't reslice onto a neighbouring contour.
+                slicer.mrmlScene.RemoveNode(contourNode)
             # A contour just finished being placed -- loft it in now, rather than re-lofting after
             # every click while it is still being drawn.
             self._updateLoftPreview()

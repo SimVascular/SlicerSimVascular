@@ -258,6 +258,9 @@
           <layout class="QVBoxLayout" name="verticalLayout_4">
            <item>
             <widget class="ctkPushButton" name="smoothPushButton">
+             <property name="toolTip">
+              <string>Smooth the selected contour using a default Fourier number: 4</string>
+             </property>
              <property name="text">
               <string>Smooth</string>
              </property>
@@ -265,6 +268,9 @@
            </item>
            <item>
             <widget class="ctkPushButton" name="pastePushButton">
+             <property name="toolTip">
+              <string>Paste the copied contour at the current path point.</string>
+             </property>
              <property name="text">
               <string>Paste</string>
              </property>
@@ -272,6 +278,9 @@
            </item>
            <item>
             <widget class="ctkPushButton" name="copyPushButton">
+             <property name="toolTip">
+              <string>Copy the selected contour&apos;s shape to paste at another path point.</string>
+             </property>
              <property name="text">
               <string>Copy</string>
              </property>
@@ -279,6 +288,9 @@
            </item>
            <item>
             <widget class="ctkPushButton" name="deletePushButton">
+             <property name="toolTip">
+              <string>Delete the selected contour</string>
+             </property>
              <property name="text">
               <string>Delete</string>
              </property>
@@ -317,6 +329,9 @@
           <layout class="QHBoxLayout" name="manualContourOptions">
            <item>
             <widget class="QRadioButton" name="polygonRadioButton">
+             <property name="toolTip">
+              <string>Click points to draw straight edges between them.</string>
+             </property>
              <property name="text">
               <string>Polygon</string>
              </property>
@@ -324,6 +339,9 @@
            </item>
            <item>
             <widget class="QRadioButton" name="splinePolyRadioButton">
+             <property name="toolTip">
+              <string>Click points to draw a smooth closed curve through them.</string>
+             </property>
              <property name="text">
               <string>SpinePoly</string>
              </property>
@@ -331,6 +349,9 @@
            </item>
            <item>
             <widget class="QRadioButton" name="circleRadioButton">
+             <property name="toolTip">
+              <string>Click the center, then a point on the edge.</string>
+             </property>
              <property name="text">
               <string>Circle</string>
              </property>
@@ -338,6 +359,9 @@
            </item>
            <item>
             <widget class="QRadioButton" name="ellipseRadioButton">
+             <property name="toolTip">
+              <string>Click the center, then two points on the edge.</string>
+             </property>
              <property name="text">
               <string>Ellipse</string>
              </property>
@@ -347,11 +371,11 @@
          </item>
          <item>
           <widget class="ctkPushButton" name="placeContourPushButton">
+           <property name="toolTip">
+            <string>Draw a new contour of the selected type at the current path point. Double-click to finish a Polygon or SplinePoly.</string>
+           </property>
            <property name="text">
             <string>Place Contour</string>
-           </property>
-           <property name="checkable">
-            <bool>true</bool>
            </property>
           </widget>
          </item>
