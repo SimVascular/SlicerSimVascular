@@ -269,7 +269,7 @@
            <item>
             <widget class="ctkPushButton" name="pastePushButton">
              <property name="toolTip">
-              <string>Paste the copied contour at the current path point.</string>
+              <string>Paste the copied contour at the current path point. (Shortcut: Ctrl+V)</string>
              </property>
              <property name="text">
               <string>Paste</string>
@@ -279,7 +279,7 @@
            <item>
             <widget class="ctkPushButton" name="copyPushButton">
              <property name="toolTip">
-              <string>Copy the selected contour&apos;s shape to paste at another path point.</string>
+              <string>Copy the selected contour&apos;s shape to paste at another path point. (Shortcut: Ctrl+C)</string>
              </property>
              <property name="text">
               <string>Copy</string>
@@ -289,7 +289,7 @@
            <item>
             <widget class="ctkPushButton" name="deletePushButton">
              <property name="toolTip">
-              <string>Delete the selected contour</string>
+              <string>Delete the selected contour. (Shortcut: Del or Ctrl+D)</string>
              </property>
              <property name="text">
               <string>Delete</string>
