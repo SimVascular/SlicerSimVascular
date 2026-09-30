@@ -15,6 +15,7 @@ from slicer.parameterNodeWrapper import (
     parameterNodeWrapper,
 )
 from SVHomeLib.custom_layouts import RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML
+from SVHomeLib.undo_history import UndoHistory
 from SVPathPlanningLib.reslice import (
     CurveFramePoint,
     closest_curve_point_index,
@@ -45,12 +46,12 @@ _OUTSIDE_VOLUME = -1.0e30
 # Undo/redo control point history
 # Maximum number of undoable control point edits kept per path.
 SV_PATH_PLANNING_UNDO_HISTORY_DEPTH = 6
-@dataclass
+@dataclass(frozen=True)
 class ControlPointSnapshot:
     """A lightweight snapshot of a curve node's control points (position + label),
     used to restore prior states for undo/redo without storing full node copies."""
-    positions: list[tuple[float, float, float]]
-    labels: list[str]
+    positions: tuple[tuple[float, float, float], ...]
+    labels: tuple[str, ...]
 
 
 class EnterPointCoordinatesDialog(qt.QDialog):
@@ -467,6 +468,8 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         """Called just before the scene is closed."""
         # Parameter node will be reset, do not use it anymore
         self.setParameterNode(None)
+        # Node IDs are reused by the next scene.
+        self.logic.clear_undo_history()
 
     def onSceneEndClose(self, caller, event) -> None:
         """Called just after the scene is closed."""
@@ -867,22 +870,27 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self._supress_jump_to_controlpoint = not jumpSlices
             tableWidget.selectRow(index)
 
+    def _startPathEdit(self, curveNode) -> None:
+        """Takes curveNode's control points as the state the edit about to be made undoes back to.
+        Taken right before each edit, since point drags in the views are not recorded as undo steps."""
+        self.logic.undo_history(curveNode).reset()
+
+    def _recordPathEdit(self, curveNode) -> None:
+        """Records the edit just made to curveNode as an undo step."""
+        self.logic.undo_history(curveNode).record()
+        self._updateUndoRedoButtonStates()
+
     def _updateUndoRedoButtonStates(self) -> None:
         curveNode = self._currentPathNode()
-        self.ui.undoToolButton.enabled = self.logic.can_undo(curveNode)
-        self.ui.redoToolButton.enabled = self.logic.can_redo(curveNode)
+        history = self.logic.undo_history(curveNode) if curveNode is not None else None
+        self.ui.undoToolButton.enabled = history is not None and history.canUndo()
+        self.ui.redoToolButton.enabled = history is not None and history.canRedo()
 
     def onUndoButtonClicked(self) -> None:
-        curveNode = self._currentPathNode()
-        if not self.logic.can_undo(curveNode):
-            return
-        self.logic.undo(curveNode)
+        self.logic.undo_history(self._currentPathNode()).undo()
 
     def onRedoButtonClicked(self) -> None:
-        curveNode = self._currentPathNode()
-        if not self.logic.can_redo(curveNode):
-            return
-        self.logic.redo(curveNode)
+        self.logic.undo_history(self._currentPathNode()).redo()
 
     def _insertControlPointAtPosition(self, curveNode, mode: str, indices: list[int], pos,
                                        supressControlPointJump: bool = False) -> int:
@@ -897,7 +905,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         else:
             targetIndex = self.logic.compute_insertion_index(curveNode, mode, indices[0])
 
-        self.logic.push_undo_snapshot(curveNode)
+        self._startPathEdit(curveNode)
         wasModifying = curveNode.StartModify()
         if targetIndex >= curveNode.GetNumberOfControlPoints():
             curveNode.AddControlPoint(*pos)
@@ -907,6 +915,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         curveNode.EndModify(wasModifying)
 
         self._relabelControlPoints(curveNode)
+        self._recordPathEdit(curveNode)
         self._selectControlPointRow(targetIndex, jumpSlices=not supressControlPointJump)
         return targetIndex
 
@@ -982,13 +991,14 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             slicer.util.warningDisplay("Please select a control point to delete.")
             return
 
-        self.logic.push_undo_snapshot(curveNode)
+        self._startPathEdit(curveNode)
         wasModifying = curveNode.StartModify()
         for idx in reversed(indices):
             curveNode.RemoveNthControlPoint(idx)
         curveNode.EndModify(wasModifying)
 
         self._relabelControlPoints(curveNode)
+        self._recordPathEdit(curveNode)
 
     def onControlPointSelectionChanged(self, currentRow: int, currentColumn: int, previousRow: int, previousColumn: int) -> None:
         if currentRow < 0:
@@ -1039,9 +1049,10 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             slicer.util.warningDisplay("At least 3 control points are needed to smooth.")
             return
         numModes = self.ui.numModesSpinBox.value
-        self.logic.push_undo_snapshot(curveNode)
+        self._startPathEdit(curveNode)
         self.logic.smooth_control_points(curveNode, numModes=numModes)
         self._relabelControlPoints(curveNode)
+        self._recordPathEdit(curveNode)
         logging.info(
             f"Smoothed control points of '{curveNode.GetName()}' with {numModes} Fourier mode(s). "
             f"{curveNode.GetNumberOfControlPoints()} control points."
@@ -1057,9 +1068,10 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             return
         nBefore = curveNode.GetNumberOfControlPoints()
         factor = self.ui.resampleFactorSpinBox.value
-        self.logic.push_undo_snapshot(curveNode)
+        self._startPathEdit(curveNode)
         self.logic.resample_control_points(curveNode, factor)
         self._relabelControlPoints(curveNode)
+        self._recordPathEdit(curveNode)
         logging.info(
             f"Resampled control points of '{curveNode.GetName()}' with factor {factor}x: "
             f"{nBefore} → {curveNode.GetNumberOfControlPoints()} control points."
@@ -1085,8 +1097,7 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
         """Called when the logic class is instantiated. Can be used for initializing member variables."""
         ScriptedLoadableModuleLogic.__init__(self)
         # Per-path undo/redo history, keyed by curve node ID.
-        self._undoStacks: dict[str, list[ControlPointSnapshot]] = {}
-        self._redoStacks: dict[str, list[ControlPointSnapshot]] = {}
+        self._undoHistories: dict[str, UndoHistory] = {}
 
     def getParameterNode(self):
         return SVPathPlanningParameterNode(super().getParameterNode())
@@ -1100,7 +1111,7 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
             curveNode.GetNthControlPointPosition(i, pos)
             positions.append(tuple(pos))
             labels.append(curveNode.GetNthControlPointLabel(i))
-        return ControlPointSnapshot(positions=positions, labels=labels)
+        return ControlPointSnapshot(positions=tuple(positions), labels=tuple(labels))
 
     def restore_control_points(self, curveNode: slicer.vtkMRMLMarkupsCurveNode, snapshot: ControlPointSnapshot) -> None:
         """Replaces curveNode's control points with the points defined in the snapshot."""
@@ -1114,47 +1125,19 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
             curveNode.SetNthControlPointSelected(i, False)
         curveNode.EndModify(wasModifying)
 
-    def push_undo_snapshot(self, curveNode: slicer.vtkMRMLMarkupsCurveNode) -> None:
-        """Records curveNode's current control points as an undoable state, to be
-        called right before any change (Add/Delete/Smooth). Invalidates the redo history for this path."""
+    def undo_history(self, curveNode: slicer.vtkMRMLMarkupsCurveNode) -> UndoHistory:
+        """curveNode's control point undo/redo history, created on first use."""
         key = curveNode.GetID()
-        stack = self._undoStacks.setdefault(key, [])
-        stack.append(self.snapshot_control_points(curveNode))
-        if len(stack) > SV_PATH_PLANNING_UNDO_HISTORY_DEPTH:
-            stack.pop(0)
-        self._redoStacks[key] = []
+        if key not in self._undoHistories:
+            self._undoHistories[key] = UndoHistory(
+                lambda: self.snapshot_control_points(curveNode),
+                lambda snapshot: self.restore_control_points(curveNode, snapshot),
+                depth=SV_PATH_PLANNING_UNDO_HISTORY_DEPTH,
+            )
+        return self._undoHistories[key]
 
-    def can_undo(self, curveNode: slicer.vtkMRMLMarkupsCurveNode | None) -> bool:
-        return curveNode is not None and bool(self._undoStacks.get(curveNode.GetID()))
-
-    def can_redo(self, curveNode: slicer.vtkMRMLMarkupsCurveNode | None) -> bool:
-        return curveNode is not None and bool(self._redoStacks.get(curveNode.GetID()))
-
-    def undo(self, curveNode: slicer.vtkMRMLMarkupsCurveNode) -> None:
-        """Reverts curveNode's control points to the state before the last saved edit."""
-        key = curveNode.GetID()
-        undoStack = self._undoStacks.get(key)
-        if not undoStack:
-            return
-        snapshot = undoStack.pop()
-        redoStack = self._redoStacks.setdefault(key, [])
-        redoStack.append(self.snapshot_control_points(curveNode))
-        if len(redoStack) > SV_PATH_PLANNING_UNDO_HISTORY_DEPTH:
-            redoStack.pop(0)
-        self.restore_control_points(curveNode, snapshot)
-
-    def redo(self, curveNode: slicer.vtkMRMLMarkupsCurveNode) -> None:
-        """Re-applies the most recently undone edit to curveNode's control points."""
-        key = curveNode.GetID()
-        redoStack = self._redoStacks.get(key)
-        if not redoStack:
-            return
-        snapshot = redoStack.pop()
-        undoStack = self._undoStacks.setdefault(key, [])
-        undoStack.append(self.snapshot_control_points(curveNode))
-        if len(undoStack) > SV_PATH_PLANNING_UNDO_HISTORY_DEPTH:
-            undoStack.pop(0)
-        self.restore_control_points(curveNode, snapshot)
+    def clear_undo_history(self) -> None:
+        self._undoHistories.clear()
 
     def compute_insertion_index(
         self,

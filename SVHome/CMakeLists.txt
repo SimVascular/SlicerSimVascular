@@ -7,6 +7,7 @@ set(MODULE_PYTHON_SCRIPTS
   SVHomeLib/__init__.py
   SVHomeLib/SVHomeSubjectHierarchyPlugin.py
   SVHomeLib/custom_layouts.py
+  SVHomeLib/undo_history.py
   SVHomeLib/utils.py
   )
 

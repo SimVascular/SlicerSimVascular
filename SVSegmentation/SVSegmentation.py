@@ -19,6 +19,7 @@ from slicer.parameterNodeWrapper import (
 
 from slicer import vtkMRMLScalarVolumeNode
 from SVHomeLib.custom_layouts import RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML
+from SVHomeLib.undo_history import UndoHistory
 from SVPathPlanningLib.reslice import get_curve_points
 from SVSegmentationLib.contours import (
     ContourType,
@@ -730,7 +731,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             or interactionNode.GetCurrentInteractionMode() == interactionNode.Place
         ):
             return
-        self.logic.recordContourGroupEdit(groupItemID)
+        self.logic.undoHistory(groupItemID).record()
         self._setUndoObservers()
         self._updateUndoRedoButtonStates()
 
@@ -760,22 +761,23 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _updateUndoRedoButtonStates(self) -> None:
         groupItemID = self._currentContourGroup()
-        self.ui.undoToolButton.enabled = self.logic.canUndo(groupItemID)
-        self.ui.redoToolButton.enabled = self.logic.canRedo(groupItemID)
+        history = self.logic.undoHistory(groupItemID) if groupItemID else None
+        self.ui.undoToolButton.enabled = history is not None and history.canUndo()
+        self.ui.redoToolButton.enabled = history is not None and history.canRedo()
 
     def onUndoButtonClicked(self) -> None:
-        self._restoreContours(self.logic.undo)
+        self._restoreContours(self.logic.undoHistory(self._currentContourGroup()).undo)
 
     def onRedoButtonClicked(self) -> None:
-        self._restoreContours(self.logic.redo)
+        self._restoreContours(self.logic.undoHistory(self._currentContourGroup()).redo)
 
     def _restoreContours(self, restore) -> None:
-        """Runs the logic's undo or redo on the selected group, then brings the slice views to the
-        contour it changed."""
+        """Runs the selected group's undo or redo, then brings the slice views to the contour it
+        changed."""
         groupItemID = self._currentContourGroup()
         self._restoringContours = True
         try:
-            pathPointIndex = restore(groupItemID)
+            pathPointIndex = restore()
         finally:
             self._restoringContours = False
         self._setUndoObservers()
@@ -837,7 +839,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._setLoftObservers()
         self._updateLoftPreview()
         if groupItemID:
-            self.logic.resetUndoBaseline(groupItemID)
+            self.logic.undoHistory(groupItemID).reset()
         self._setUndoObservers()
         self._updateUndoRedoButtonStates()
 
@@ -1185,11 +1187,8 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
     def __init__(self) -> None:
         """Called when the logic class is instantiated. Can be used for initializing member variables."""
         ScriptedLoadableModuleLogic.__init__(self)
-        # Per-group undo/redo history, keyed by contour group item ID. The committed snapshot is the
-        # group's state as of its last recorded edit.
-        self._undoStacks: dict[int, list[dict[int, ContourSnapshot]]] = {}
-        self._redoStacks: dict[int, list[dict[int, ContourSnapshot]]] = {}
-        self._committedSnapshots: dict[int, dict[int, ContourSnapshot]] = {}
+        # Per-group undo/redo history, keyed by contour group item ID.
+        self._undoHistories: dict[int, UndoHistory] = {}
 
     def getParameterNode(self):
         return SVSegmentationParameterNode(super().getParameterNode())
@@ -1347,61 +1346,19 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
             shNode.SetItemParent(shNode.GetItemByDataNode(contourNode), groupItemID)
         return changed[0] if changed else None
 
-    def resetUndoBaseline(self, groupItemID: int) -> None:
-        """Takes the group's current contours as the state the next recorded edit is compared to."""
-        self._committedSnapshots[groupItemID] = self.snapshotContourGroup(groupItemID)
-
-    def recordContourGroupEdit(self, groupItemID: int) -> None:
-        """Records an undo step for the group, to be called after any change to its contours. Does
-        nothing if the contours are unchanged since the last recorded step. Invalidates the redo
-        history for this group."""
-        snapshot = self.snapshotContourGroup(groupItemID)
-        committed = self._committedSnapshots.get(groupItemID)
-        if committed is None or snapshot == committed:
-            self._committedSnapshots[groupItemID] = snapshot
-            return
-        undoStack = self._undoStacks.setdefault(groupItemID, [])
-        undoStack.append(committed)
-        if len(undoStack) > SV_SEGMENTATION_UNDO_HISTORY_DEPTH:
-            undoStack.pop(0)
-        self._redoStacks[groupItemID] = []
-        self._committedSnapshots[groupItemID] = snapshot
-
-    def canUndo(self, groupItemID: int) -> bool:
-        return bool(self._undoStacks.get(groupItemID))
-
-    def canRedo(self, groupItemID: int) -> bool:
-        return bool(self._redoStacks.get(groupItemID))
-
-    def undo(self, groupItemID: int) -> int | None:
-        """Reverts the group's contours to the state before the last recorded edit. Returns the path
-        point index of the contour that changed."""
-        return self._stepHistory(groupItemID, self._undoStacks, self._redoStacks)
-
-    def redo(self, groupItemID: int) -> int | None:
-        """Re-applies the most recently undone edit to the group's contours. Returns the path point
-        index of the contour that changed."""
-        return self._stepHistory(groupItemID, self._redoStacks, self._undoStacks)
-
-    def _stepHistory(self, groupItemID: int, fromStacks: dict, toStacks: dict) -> int | None:
-        """Restores the group to the top of fromStacks' history, moving the current state onto
-        toStacks' history. Returns the path point index of the contour that changed."""
-        fromStack = fromStacks.get(groupItemID)
-        if not fromStack:
-            return None
-        snapshot = fromStack.pop()
-        toStack = toStacks.setdefault(groupItemID, [])
-        toStack.append(self._committedSnapshots[groupItemID])
-        if len(toStack) > SV_SEGMENTATION_UNDO_HISTORY_DEPTH:
-            toStack.pop(0)
-        pathPointIndex = self.restoreContourGroup(groupItemID, snapshot)
-        self._committedSnapshots[groupItemID] = snapshot
-        return pathPointIndex
+    def undoHistory(self, groupItemID: int) -> UndoHistory:
+        """The group's undo/redo history, created on first use. Its undo/redo return the lowest path
+        point index whose contour changed (see restoreContourGroup)."""
+        if groupItemID not in self._undoHistories:
+            self._undoHistories[groupItemID] = UndoHistory(
+                lambda: self.snapshotContourGroup(groupItemID),
+                lambda snapshot: self.restoreContourGroup(groupItemID, snapshot),
+                depth=SV_SEGMENTATION_UNDO_HISTORY_DEPTH,
+            )
+        return self._undoHistories[groupItemID]
 
     def clearUndoHistory(self) -> None:
-        self._undoStacks.clear()
-        self._redoStacks.clear()
-        self._committedSnapshots.clear()
+        self._undoHistories.clear()
 
     def smoothContour(self, contourNode: "slicer.vtkMRMLMarkupsNode", numModes: int = 4) -> None:
         """Low-pass filters a contour by keeping only the first `numModes` Fourier modes of its
