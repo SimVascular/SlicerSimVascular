@@ -224,7 +224,7 @@ void vtkSlicerCircleRepresentation2D::UpdateFromMRML(vtkMRMLNode* caller, unsign
   double radiusPointDisplayPosition[3] = { 0.0 };
   this->GetNthControlPointDisplayPosition(1, radiusPointDisplayPosition);
   this->TextActor->SetDisplayPosition(static_cast<int>(radiusPointDisplayPosition[0]), static_cast<int>(radiusPointDisplayPosition[1]));
-  this->TextActor->SetVisibility(true);
+  this->TextActor->SetVisibility(this->MarkupsDisplayNode->GetPropertiesLabelVisibility());
 }
 
 //------------------------------------------------------------------------------

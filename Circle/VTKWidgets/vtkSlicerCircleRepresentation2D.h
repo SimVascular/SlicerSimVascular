@@ -66,9 +66,9 @@ class vtkTransformPolyDataFilter;
  * same mechanism vtkSlicerShapeRepresentation2D (SlicerExtraMarkups) uses for its
  * Sphere/Disk/Ring shapes. Also draws a radius line from the center to the radius
  * control point, and repositions the inherited TextActor to show the "radius"
- * measurement (registered on the node) next to the radius control point, in
- * addition to the generic control point glyphs already rendered by the base
- * representation.
+ * measurement (registered on the node) next to the radius control point when the
+ * display node's properties label is visible, in addition to the generic control
+ * point glyphs already rendered by the base representation.
  */
 class VTK_SLICER_CIRCLE_MODULE_VTKWIDGETS_EXPORT vtkSlicerCircleRepresentation2D : public vtkSlicerMarkupsWidgetRepresentation2D
 {

@@ -118,7 +118,7 @@ def create_contour_node(
     folder groupItemID, at the given dense path-point index."""
     shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
     groupName = shNode.GetItemName(groupItemID)
-    name = f"{groupName}_contour_{pathPointIndex}"
+    name = f"{groupName}_{contourType.value}"
     contourNode = slicer.mrmlScene.AddNewNodeByClass(_CONTOUR_NODE_CLASS[contourType], name)
     if contourType in _CONTOUR_CURVE_TYPE:
         contourNode.SetCurveType(_CONTOUR_CURVE_TYPE[contourType])
@@ -129,9 +129,8 @@ def create_contour_node(
     # Reduce default glyph size
     contourNode.CreateDefaultDisplayNodes()
     contourNode.GetDisplayNode().SetGlyphScale(1.0)
-    if contourType == ContourType.ELLIPSE:
-        # Hide the radius-1/radius-2 measurement labels.
-        contourNode.GetDisplayNode().SetPropertiesLabelVisibility(False)
+    # Hide the name label, and a Circle/Ellipse's radius measurement labels.
+    contourNode.GetDisplayNode().SetPropertiesLabelVisibility(False)
     return contourNode
 
 

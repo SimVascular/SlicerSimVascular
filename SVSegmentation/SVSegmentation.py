@@ -340,7 +340,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.newGroupPushButton.clicked.connect(self.onNewGroupButtonClicked)
         self.ui.inputVolumeSelector.currentIndexChanged.connect(self._onInputVolumeSelectorChanged)
 
-        self.ui.contourGroupSHTreeView.clicked.connect(self.onContourItemClicked)
+        self.ui.contourGroupSHTreeView.currentItemChanged.connect(self.onContourItemChanged)
         self.ui.contourGroupSHTreeView.currentItemChanged.connect(self._checkCanSmooth)
 
         self.ui.resliceDoubleSlider.valueChanged.connect(self.onResliceSliderValueChanged)
@@ -350,6 +350,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.loftingParametersPushButton.clicked.connect(self.onLoftingParametersButtonClicked)
 
         self.ui.splinePolyRadioButton.checked = True
+        self.ui.polygonRadioButton.clicked.connect(lambda: self.onContourTypeRadioButtonClicked(ContourType.POLYGON))
         self.ui.splinePolyRadioButton.clicked.connect(
             lambda: self.onContourTypeRadioButtonClicked(ContourType.SPLINE_POLYGON)
         )
@@ -618,13 +619,13 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         node = self.ui.contourGroupSHTreeView.currentNode()
         return node if node is not None and node.GetAttribute("SVContour") == "1" else None
 
-    def onContourItemClicked(self, index) -> None:
-        """Called when an item in contourGroupSHTreeView is clicked. Jumps the reslice slider to the
-        path point the clicked contour was placed on, which reslices the views onto that contour."""
+    def onContourItemChanged(self, itemID: int) -> None:
+        """Called when the current item in contourGroupSHTreeView changes. Jumps
+        the reslice slider to the path point the selected contour was placed on, which reslices the
+        views onto that contour."""
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        itemID = self.ui.contourGroupSHTreeView.sortFilterProxyModel().subjectHierarchyItemFromIndex(index)
         node = shNode.GetItemDataNode(itemID)
-        if node is None or node.GetAttribute("SVContour") != "1":
+        if self._restoringContours or node is None or node.GetAttribute("SVContour") != "1":
             return
         pathPointIndex = node.GetAttribute("SVSegmentation.PathPointIndex")
         if not pathPointIndex:
@@ -646,7 +647,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         or clears the selection if there is no contour to select."""
         slider = self.ui.resliceDoubleSlider
         if slider.value != pathPointIndex:
-            # Set the slider without emitting valueChanged, which would clear the contour selection,
+            # Set the slider without emitting valueChanged, which would look the contour up again,
             # then reslice by hand.
             wasBlocked = slider.blockSignals(True)
             slider.value = pathPointIndex
@@ -716,6 +717,9 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if contourNode is None:
             slicer.util.warningDisplay("Please select a contour to delete.")
             return
+        # Deselect first, so the tree doesn't move the selection to a neighbouring contour and
+        # reslice onto it.
+        self._clearContourSelection()
         slicer.mrmlScene.RemoveNode(contourNode)
         self._recordContourEdit()
 
@@ -1031,8 +1035,10 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         )
 
     def onContourTypeRadioButtonClicked(self, contourType: ContourType) -> None:
-        """Converts the selected contour to the clicked type, fitted to its current shape. With no
-        contour selected, the radio button only chooses the type of the next placed contour."""
+        """Converts the selected contour to the clicked type, fitted to its current shape. A Polygon
+        has no fit, so clicking Polygon removes the contour for the user to draw a
+        new one. With no contour selected, the radio button only chooses the type of the next placed
+        contour."""
         contourNode = self._currentContourNode()
         interactionNode = slicer.app.applicationLogic().GetInteractionNode()
         if (
@@ -1041,10 +1047,15 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             or interactionNode.GetCurrentInteractionMode() == interactionNode.Place
         ):
             return
-        newContourNode = self.logic.convertContour(
-            self._currentContourGroup(), contourNode, self._currentPathNode, contourType
-        )
-        self.ui.contourGroupSHTreeView.setCurrentNode(newContourNode)
+        if contourType == ContourType.POLYGON:
+            # Deselect first, as in onDeleteContourButtonClicked.
+            self._clearContourSelection()
+            slicer.mrmlScene.RemoveNode(contourNode)
+        else:
+            newContourNode = self.logic.convertContour(
+                self._currentContourGroup(), contourNode, self._currentPathNode, contourType
+            )
+            self.ui.contourGroupSHTreeView.setCurrentNode(newContourNode)
         self._recordContourEdit()  # To support undo/redo of the conversion.
         self._checkCanSmooth()
         self._updateLoftPreview()
@@ -1084,6 +1095,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         shNode.SetItemParent(shNode.GetItemByDataNode(contourNode), groupItemID)
+        self.ui.contourGroupSHTreeView.setCurrentNode(contourNode)
 
         selectionNode = slicer.app.applicationLogic().GetSelectionNode()
         selectionNode.SetReferenceActivePlaceNodeID(contourNode.GetID())
@@ -1113,8 +1125,14 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._updateReslice()
 
     def onResliceSliderValueChanged(self, value: float) -> None:
-        # Moving off a contour's plane means it is no longer the contour on screen
-        self._clearContourSelection()
+        """Reslices onto the new path point and selects the contour placed there, or clears the
+        selection if there is none."""
+        groupItemID = self._currentContourGroup()
+        contourNode = self.logic.findContourAtPathPoint(groupItemID, int(round(value))) if groupItemID else None
+        if contourNode is None:
+            self._clearContourSelection()
+        else:
+            self.ui.contourGroupSHTreeView.setCurrentNode(contourNode)
         self._updateReslice(value)
 
     def _clearContourSelection(self) -> None:
