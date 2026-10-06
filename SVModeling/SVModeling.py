@@ -15,7 +15,8 @@ from slicer.parameterNodeWrapper import (
 )
 
 from slicer import vtkMRMLScalarVolumeNode
-from SVSegmentationLib.contours import LOFTING_PARAMETER_DEFAULTS
+from SVSegmentationLib.contours import LOFTING_PARAMETER_DEFAULTS, get_lofting_parameters
+from SVSegmentationLib.lofting import loft_contour_group
 from SVSegmentationLib.lofting_parameters_dialog import LoftingParametersDialog
 
 
@@ -77,6 +78,8 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic = None
         self._parameterNode = None
         self._parameterNodeGuiTag = None
+        # Lofting parameters applied to every contour group when "Use uniform lofting parameters" is checked.
+        self._uniformLoftingParameters = dict(LOFTING_PARAMETER_DEFAULTS)
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -109,6 +112,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         # Buttons
         self.ui.setUniformLoftingParametersPushButton.clicked.connect(self.onSetUniformLoftingParametersButtonClicked)
+        self.ui.createModelPushButton.clicked.connect(self.onCreateModelButtonClicked)
 
         # Make sure parameter node is initialized (needed for module reload)
         self.initializeParameterNode()
@@ -180,11 +184,27 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def onSetUniformLoftingParametersButtonClicked(self) -> None:
         """Edits the uniform lofting parameters applied to every contour group when
         "Use uniform lofting parameters" is checked."""
-        dlg = LoftingParametersDialog(dict(LOFTING_PARAMETER_DEFAULTS))
+        dlg = LoftingParametersDialog(self._uniformLoftingParameters)
         returncode, parameters = dlg.customexec_()
         if not returncode:
             return
-        # TODO: store the uniform lofting parameters and pass them to model generation.
+        self._uniformLoftingParameters = parameters
+
+    def onCreateModelButtonClicked(self) -> None:
+        """Generates the selected model from the selected contour groups."""
+        itemIDs = vtk.vtkIdList()
+        self.ui.selectSegmentationsSHTreeView.currentItems(itemIDs)
+        groupItemIDs = [itemIDs.GetId(i) for i in range(itemIDs.GetNumberOfIds())]
+        uniformParameters = (
+            self._uniformLoftingParameters if self.ui.useUniformLoftingParamCheckBox.checked else None
+        )
+        with slicer.util.tryWithErrorDisplay(_("Failed to create model."), waitCursor=True):
+            self.logic.generatePolydataModel(
+                self.ui.inputModelSelector.currentNode(),
+                groupItemIDs,
+                self.ui.numSamplingPointsSpinBox.value,
+                uniformParameters,
+            )
 
     def setParameterNode(self, inputParameterNode: SVModelingParameterNode | None) -> None:
         """
@@ -227,6 +247,78 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         attribute holds the project folder's SVProjectID, which stays valid across project renames."""
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         modelNode.SetAttribute("SVModeling", shNode.GetItemAttribute(projectItemID, "SVProjectID"))
+
+    def generatePolydataModel(
+        self, modelNode, groupItemIDs: list[int], numSamplingPts: int, uniformParameters: dict[str, str] | None = None
+    ) -> None:
+        """Lofts each contour group into a capped vessel surface, unions them, and sets the result as
+        modelNode's surface.
+
+        Each group is lofted with uniformParameters if given, otherwise with its own lofting parameters.
+        Raises ValueError if a group cannot be lofted.
+        """
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        surfaces = []
+        for groupItemID in groupItemIDs:
+            parameters = uniformParameters or get_lofting_parameters(groupItemID)
+            surface = loft_contour_group(groupItemID, parameters, numSamplingPts, addCaps=True)
+            if surface is None:
+                raise ValueError(
+                    f"Segmentation '{shNode.GetItemName(groupItemID)}' needs at least two contours to be lofted."
+                )
+            # The boolean union needs closed triangle meshes: the lofted tube is made of strips, and
+            # its caps do not share points with its wall.
+            triangulate = vtk.vtkTriangleFilter()
+            triangulate.SetInputData(surface)
+            clean = vtk.vtkCleanPolyData()
+            clean.SetInputConnection(triangulate.GetOutputPort())
+            clean.Update()
+            surfaces.append(clean.GetOutput())
+
+        unioned = self.unionLoftedSurfaces(surfaces)
+        modelNode.SetAndObservePolyData(unioned)
+        modelNode.CreateDefaultDisplayNodes()
+
+    def unionLoftedSurfaces(self, surfaces: list) -> vtk.vtkPolyData:
+        """Boolean union of closed triangulated surfaces into one polydata.
+
+        Every surface's cells are tagged with a ModelFaceID cell array holding the surface's 1-based
+        index in `surfaces`, which identifies the vessel each output cell came from. Surfaces that
+        intersect are merged into one solid; a surface that intersects no other is kept as a separate
+        piece of the output. Raises RuntimeError if a boolean operation fails.
+        """
+        for i, surface in enumerate(surfaces):
+            faceIDs = vtk.vtkIntArray()
+            faceIDs.SetName("ModelFaceID")
+            faceIDs.SetNumberOfTuples(surface.GetNumberOfCells())
+            faceIDs.Fill(i + 1)
+            surface.GetCellData().AddArray(faceIDs)
+
+        appender = vtk.vtkAppendPolyData()
+        remaining = list(surfaces)
+        while remaining:
+            # Grow one solid from the first remaining surface. Sweeps repeat until one merges
+            # nothing, since a surface may only intersect the solid once another has been merged.
+            solid = remaining.pop(0)
+            merged = True
+            while merged:
+                merged = False
+                for surface in list(remaining):
+                    boolean = vtk.vtkLoopBooleanPolyDataFilter()
+                    boolean.SetInputData(0, solid)
+                    boolean.SetInputData(1, surface)
+                    boolean.SetOperationToUnion()
+                    boolean.Update()
+                    if boolean.GetStatus() != 1:
+                        raise RuntimeError("The Boolean union has failed.")
+                    if boolean.GetNumberOfIntersectionPoints() == 0 or boolean.GetNumberOfIntersectionLines() == 0:
+                        continue
+                    solid = boolean.GetOutput()
+                    remaining.remove(surface)
+                    merged = True
+            appender.AddInputData(solid)
+        appender.Update()
+        return appender.GetOutput()
 
 
 #

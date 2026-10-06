@@ -7,6 +7,7 @@ set(MODULE_PYTHON_SCRIPTS
   SVSegmentationLib/__init__.py
   SVSegmentationLib/contours.py
   SVSegmentationLib/contour_io.py
+  SVSegmentationLib/lofting.py
   SVSegmentationLib/lofting_parameters_dialog.py
   )
 

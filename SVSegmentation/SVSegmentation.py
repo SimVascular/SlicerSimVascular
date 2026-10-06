@@ -37,6 +37,7 @@ from SVSegmentationLib.contours import (
     set_contour_method,
 )
 from SVSegmentationLib.contour_io import read_legacy_ctgr_file, write_legacy_ctgr_file
+from SVSegmentationLib.lofting import loft_contour_group
 from SVSegmentationLib.lofting_parameters_dialog import LoftingParametersDialog
 
 
@@ -1767,25 +1768,12 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         first use, and return it. Returns None, leaving any existing surface untouched, if the group
         has fewer than two usable contours.
         """
-        # Profile density. SimVascular resamples every profile to its lofting `sampling` parameter
-        # instead (60 by default), which is part of the preprocessing _loftProfiles does not do yet.
-        profileSampleCount = 36
-
-        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        groupName = shNode.GetItemName(groupItemID)
-
-        profiles = [
-            profile
-            for profile in (
-                create_closed_polyline(contour_boundary_points(contourNode, profileSampleCount))
-                for contourNode in find_group_contour_nodes(groupName)
-            )
-            if profile.GetNumberOfPoints() > 2
-        ]
-        surface = self._loftProfiles(profiles, get_lofting_parameters(groupItemID))
+        surface = loft_contour_group(groupItemID, get_lofting_parameters(groupItemID))
         if surface is None:
             return None
 
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        groupName = shNode.GetItemName(groupItemID)
         loftNode = find_group_loft_node(groupName)
         if loftNode is None:
             loftNode = slicer.mrmlScene.AddNewNodeByClass(
@@ -1800,56 +1788,6 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         loftNode.GetDisplayNode().SetVisibility(True)
         loftNode.GetDisplayNode().SetVisibility2D(True)
         return loftNode
-
-    def _loftProfiles(self, profiles: list, options=None) -> "vtk.vtkPolyData | None":
-        """Fit a surface through a list of closed profile curves, one per contour, and return it.
-        None if there are fewer than two profiles.
-
-        PLACEHOLDER. This stands in for SimVascular's sv.geometry.loft(polydata_list, loft_options),
-        which is not available for testing yet.
-
-        Two things have to be added along with the real call, because sv.geometry.loft does none of
-        them itself:
-        - Resample every profile to a common point count, via sv.geometry.interpolate_closed_curve:
-          first up to max(largest profile point count, sampling), then down to `sampling` (60).
-        - Rotate each profile's point order into correspondence with the previous one, via
-          sv.geometry.align_profile(reference, align, use_distance=True), applied in a cascade (profile
-          i against the already-aligned profile i-1, never against profile 0). Without this the lofted
-          surface twists between contours.
-        `options` is the group's lofting parameters (see get_lofting_parameters), to be converted to an
-        sv.LoftOptions for the real call; this placeholder ignores them.
-        """
-        if len(profiles) < 2:
-            return None
-
-        tubeSides = 20
-
-        centroids = vtk.vtkPoints()
-        radii = vtk.vtkDoubleArray()
-        radii.SetName("Radius")
-        for profile in profiles:
-            points = vtk_to_numpy(profile.GetPoints().GetData())
-            centroid = points.mean(axis=0)
-            centroids.InsertNextPoint(*centroid)
-            radii.InsertNextValue(float(np.linalg.norm(points - centroid, axis=1).mean()))
-
-        centerline = vtk.vtkPolyData()
-        centerline.SetPoints(centroids)
-        line = vtk.vtkCellArray()
-        line.InsertNextCell(centroids.GetNumberOfPoints())
-        for i in range(centroids.GetNumberOfPoints()):
-            line.InsertCellPoint(i)
-        centerline.SetLines(line)
-        centerline.GetPointData().SetScalars(radii)
-
-        tubeFilter = vtk.vtkTubeFilter()
-        tubeFilter.SetInputData(centerline)
-        tubeFilter.SetNumberOfSides(tubeSides)
-        tubeFilter.SetVaryRadiusToVaryRadiusByAbsoluteScalar()
-        # Open ends, matching the preview's addCaps=0.
-        tubeFilter.CappingOff()
-        tubeFilter.Update()
-        return tubeFilter.GetOutput()
 
 
 #
