@@ -8,10 +8,7 @@
 # consumed today: Source/sv1, sv3, vtkSV, and the Python bindings on top of
 # them don't link Qt, so the built module can be imported into Slicer's own
 # (Qt5-based) Python process without pulling in a second, conflicting Qt.
-# Built with SV_BUILD_QT=OFF so no Qt6 install is required at all. That
-# option, and the fixes needed to build against Slicer's VTK, aren't in
-# SimVascularWIP's `main` yet: SimVascular_GIT_TAG below points at the
-# slicer-compat branch, which has them.
+# Built with SV_BUILD_QT=OFF so no Qt6 install is required at all.
 set(proj SimVascular)
 
 set(${proj}_DEPENDS
@@ -31,7 +28,7 @@ ExternalProject_Include_Dependencies(${proj} PROJECT_VAR proj DEPENDS_VAR ${proj
 # letting this clone its own copy.
 set(SimVascular_GIT_REPOSITORY "https://github.com/SimVascular/SimVascularWIP.git" CACHE STRING
   "SimVascular git repository to clone when SimVascular_SOURCE_DIR is not set.")
-set(SimVascular_GIT_TAG "c823149d03bed350a4d51ae797d9023a1985c063" CACHE STRING
+set(SimVascular_GIT_TAG "1e5aa3eb25e6d9f4532aa76b39bb840c582f3918" CACHE STRING
   "SimVascular commit/tag/branch to clone when SimVascular_SOURCE_DIR is not set.")
 set(SimVascular_SOURCE_DIR "" CACHE PATH
   "Path to an existing SimVascular checkout to build from (skips the git clone) -- for local co-development.")
@@ -46,7 +43,7 @@ else()
   set(SimVascular_ep_source_args
     GIT_REPOSITORY ${SimVascular_GIT_REPOSITORY}
     GIT_TAG        ${SimVascular_GIT_TAG}
-    GIT_SHALLOW    TRUE
+    GIT_SHALLOW    FALSE
     GIT_PROGRESS   TRUE
     SOURCE_DIR     ${CMAKE_CURRENT_BINARY_DIR}/SimVascular
   )
