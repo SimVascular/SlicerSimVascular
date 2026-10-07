@@ -1,6 +1,4 @@
-import numpy as np
 import vtk
-from vtk.util.numpy_support import vtk_to_numpy
 import slicer
 
 from SVSegmentationLib.contours import contour_boundary_points, create_closed_polyline, find_group_contour_nodes
@@ -14,71 +12,125 @@ def loft_contour_group(
 
     parameters: are the lofting parameters to use, keyed by LOFTING_PARAMETER_DEFAULTS names.
     numSamplingPts: is the number of points each profile is sampled with; values of 3 or less use
-    the default.
+    the `sampling` lofting parameter.
     addCaps: closes both ends of the surface, as model construction needs; the
     segmentation preview leaves them open.
     """
-    # Profile density. SimVascular resamples every profile to its lofting `sampling` parameter
-    # instead (60 by default), which is part of the preprocessing loft_profiles does not do yet.
-    profileSampleCount = numSamplingPts if numSamplingPts > 3 else 36
-
     groupName = slicer.mrmlScene.GetSubjectHierarchyNode().GetItemName(groupItemID)
     profiles = [
         profile
         for profile in (
-            create_closed_polyline(contour_boundary_points(contourNode, profileSampleCount))
+            create_closed_polyline(contour_boundary_points(contourNode, int(parameters["sampling"])))
             for contourNode in find_group_contour_nodes(groupName)
         )
         if profile.GetNumberOfPoints() > 2
     ]
-    return loft_profiles(profiles, parameters, addCaps)
+    return loft_profiles(profiles, parameters, numSamplingPts, addCaps)
 
 
-def loft_profiles(profiles: list, parameters: dict[str, str], addCaps: bool) -> "vtk.vtkPolyData | None":
-    """Fit a surface through a list of closed profile curves, one per contour, and return it.
-    None if there are fewer than two profiles.
+def loft_profiles(
+    profiles: list, parameters: dict[str, str], numSamplingPts: int, addCaps: bool
+) -> "vtk.vtkPolyData | None":
+    """Fit a surface through a list of closed profile contours.
+    Returns None if there are fewer than two profiles.
 
-    PLACEHOLDER. This stands in for SimVascular's sv.geometry.loft(polydata_list, loft_options),
-    which is not available for testing yet.
+    Mirrors SimVascular's CreateLoftSurface on top of its Python API:
+    - Every profile is resampled to a common point count, first up to the densest profile and then
+      down to the sampling count, which sv.geometry's loft functions require.
+    - Each profile's point order is rotated into correspondence with the previous, already aligned
+      one. Without this the lofted surface twists between contours.
+    - The profiles are lofted with the method named by the `method` lofting parameter.
+    - The surface is cleaned and its normals oriented consistently, with its ends capped if addCaps.
 
-    Two things have to be added along with the real call, because sv.geometry.loft does none of
-    them itself:
-    - Resample every profile to a common point count, via sv.geometry.interpolate_closed_curve:
-      first up to max(largest profile point count, sampling), then down to `sampling` (60).
-    - Rotate each profile's point order into correspondence with the previous one, via
-      sv.geometry.align_profile(reference, align, use_distance=True), applied in a cascade (profile
-      i against the already-aligned profile i-1, never against profile 0). Without this the lofted
-      surface twists between contours.
-    `parameters` are the lofting parameters, to be converted to an sv.LoftOptions for the real call;
-    this placeholder ignores them.
+    The `use_fft` and `num_modes` lofting parameters have no effect: sv.geometry.loft does not
+    expose them.
     """
+    # Imported here so the module still loads in a build without the SimVascular package.
+    import sv
+
     if len(profiles) < 2:
         return None
 
-    tubeSides = 20
+    sampling = int(parameters["sampling"])
+    numSamples = numSamplingPts if numSamplingPts > 3 else sampling
+    numSuperPts = max(max(profile.GetNumberOfPoints() for profile in profiles), sampling, numSamples)
 
-    centroids = vtk.vtkPoints()
-    radii = vtk.vtkDoubleArray()
-    radii.SetName("Radius")
+    alignedProfiles = []
     for profile in profiles:
-        points = vtk_to_numpy(profile.GetPoints().GetData())
-        centroid = points.mean(axis=0)
-        centroids.InsertNextPoint(*centroid)
-        radii.InsertNextValue(float(np.linalg.norm(points - centroid, axis=1).mean()))
+        superSampled = sv.geometry.interpolate_closed_curve(polydata=profile, number_of_points=numSuperPts)
+        if alignedProfiles:
+            # use_distance is always passed: sv.geometry.align_profile reads it uninitialized otherwise.
+            superSampled = sv.geometry.align_profile(
+                reference=alignedProfiles[-1], align=superSampled, use_distance=True
+            )
+        alignedProfiles.append(superSampled)
+    sampledProfiles = [
+        sv.geometry.interpolate_closed_curve(polydata=profile, number_of_points=numSamples)
+        for profile in alignedProfiles
+    ]
 
-    centerline = vtk.vtkPolyData()
-    centerline.SetPoints(centroids)
-    line = vtk.vtkCellArray()
-    line.InsertNextCell(centroids.GetNumberOfPoints())
-    for i in range(centroids.GetNumberOfPoints()):
-        line.InsertCellPoint(i)
-    centerline.SetLines(line)
-    centerline.GetPointData().SetScalars(radii)
+    samplesPerSegment = int(parameters["sample_per_seg"])
+    if parameters["method"] == "spline":
+        numPointsAlongLength = samplesPerSegment * len(sampledProfiles)
+        options = sv.geometry.LoftOptions()
+        options.num_long_points = numPointsAlongLength
+        options.num_spline_points = int(parameters["linear_multiplier"]) * numPointsAlongLength
+        options.interpolate_spline_points = parameters["use_linear_sample"] == "1"
+        surface = sv.geometry.loft(polydata_list=sampledProfiles, loft_options=options)
+    else:
+        options = sv.geometry.LoftNurbsOptions()
+        options.u_degree = int(parameters["u_degree"])
+        options.v_degree = int(parameters["v_degree"])
+        options.u_knot_span_type = parameters["u_knot_type"]
+        options.v_knot_span_type = parameters["v_knot_type"]
+        options.u_parametric_span_type = parameters["u_parametric_type"]
+        options.v_parametric_span_type = parameters["v_parametric_type"]
+        if len(sampledProfiles) == 2:
+            # Two profiles leave no interior knots for the other longitudinal span types to place.
+            options.u_knot_span_type = "average"
+            options.u_parametric_span_type = "chord"
+        surface = sv.geometry.loft_nurbs(
+            polydata_list=sampledProfiles, loft_options=options, num_sections=samplesPerSegment
+        )
 
-    tubeFilter = vtk.vtkTubeFilter()
-    tubeFilter.SetInputData(centerline)
-    tubeFilter.SetNumberOfSides(tubeSides)
-    tubeFilter.SetVaryRadiusToVaryRadiusByAbsoluteScalar()
-    tubeFilter.SetCapping(addCaps)
-    tubeFilter.Update()
-    return tubeFilter.GetOutput()
+    # Normals can only be oriented consistently on a closed surface, so the ends are filled either
+    # way. An open surface gets its fill triangles, appended after the lofted cells, removed again.
+    numLoftedCells = surface.GetNumberOfCells()
+    if addCaps:
+        fillHoles = vtk.vtkFillHolesFilter()
+        fillHoles.SetHoleSize(fillHoles.GetHoleSizeMaxValue())
+        fillHoles.SetInputData(surface)
+        fillHoles.Update()
+        filled = fillHoles.GetOutput()
+        #filled = sv.vmtk.cap_with_ids(surface=surface, fill_id=0, increment_id=False)
+    else:
+        fillHoles = vtk.vtkFillHolesFilter()
+        fillHoles.SetHoleSize(fillHoles.GetHoleSizeMaxValue())
+        fillHoles.SetInputData(surface)
+        fillHoles.Update()
+        filled = fillHoles.GetOutput()
+
+    cleaner = vtk.vtkCleanPolyData()
+    cleaner.PointMergingOn()
+    cleaner.ConvertLinesToPointsOff()
+    cleaner.ConvertPolysToLinesOff()
+    cleaner.SetInputData(filled)
+
+    # Compute point normals
+    normals = vtk.vtkPolyDataNormals()
+    normals.SetInputConnection(cleaner.GetOutputPort())
+    normals.SplittingOff()
+    normals.ConsistencyOn()
+    normals.AutoOrientNormalsOn()
+    normals.ComputePointNormalsOn()
+    normals.ComputeCellNormalsOff()
+    normals.Update()
+
+    oriented = vtk.vtkPolyData()
+    oriented.DeepCopy(normals.GetOutput())
+    if not addCaps:
+        for cellID in range(oriented.GetNumberOfCells() - 1, numLoftedCells - 1, -1):
+            if oriented.GetCellType(cellID) == vtk.VTK_TRIANGLE:
+                oriented.DeleteCell(cellID)
+        oriented.RemoveDeletedCells()
+    return oriented

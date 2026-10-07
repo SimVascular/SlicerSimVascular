@@ -266,8 +266,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
                 raise ValueError(
                     f"Segmentation '{shNode.GetItemName(groupItemID)}' needs at least two contours to be lofted."
                 )
-            # The boolean union needs closed triangle meshes: the lofted tube is made of strips, and
-            # its caps do not share points with its wall.
+            # The boolean union needs closed, all-triangle meshes with no duplicate points.
             triangulate = vtk.vtkTriangleFilter()
             triangulate.SetInputData(surface)
             clean = vtk.vtkCleanPolyData()
