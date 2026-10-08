@@ -47,108 +47,47 @@
     </layout>
    </item>
    <item>
-    <widget class="qMRMLCollapsibleButton" name="uniformLoftingMRMLCollapsibleButton">
-     <property name="text">
-      <string>Create Model</string>
-     </property>
-     <layout class="QVBoxLayout" name="verticalLayout_8">
-      <item>
-       <layout class="QFormLayout" name="formLayout">
-        <item row="0" column="0">
-         <widget class="QLabel" name="label">
-          <property name="text">
-           <string>Select Segmentations:</string>
-          </property>
-         </widget>
-        </item>
-        <item row="0" column="1">
-         <widget class="qMRMLSubjectHierarchyTreeView" name="selectSegmentationsSHTreeView">
-          <property name="levelFilter">
-           <stringlist notr="true"/>
-          </property>
-          <property name="nodeTypes">
-           <stringlist notr="true"/>
-          </property>
-          <property name="hideChildNodeTypes">
-           <stringlist notr="true"/>
-          </property>
-          <property name="visibilityColumnVisible">
-           <bool>false</bool>
-          </property>
-          <property name="idColumnVisible">
-           <bool>false</bool>
-          </property>
-          <property name="colorColumnVisible">
-           <bool>false</bool>
-          </property>
-          <property name="transformColumnVisible">
-           <bool>false</bool>
-          </property>
-          <property name="pluginAllowList">
-           <stringlist notr="true"/>
-          </property>
-          <property name="pluginBlockList">
-           <stringlist notr="true"/>
-          </property>
-          <property name="includeItemAttributeNamesFilter">
-           <stringlist notr="true"/>
-          </property>
-          <property name="includeNodeAttributeNamesFilter">
-           <stringlist notr="true"/>
-          </property>
-          <property name="excludeItemAttributeNamesFilter">
-           <stringlist notr="true"/>
-          </property>
-          <property name="excludeNodeAttributeNamesFilter">
-           <stringlist notr="true"/>
-          </property>
-         </widget>
-        </item>
-        <item row="1" column="0">
-         <widget class="QLabel" name="numberOfSamplingPointsLabel">
-          <property name="text">
-           <string>Number of sampling points:</string>
-          </property>
-         </widget>
-        </item>
-        <item row="2" column="0">
-         <widget class="ctkCheckBox" name="useUniformLoftingParamCheckBox">
-          <property name="text">
-           <string>Use uniform lofting parameters</string>
-          </property>
-         </widget>
-        </item>
-        <item row="2" column="1">
-         <widget class="ctkPushButton" name="setUniformLoftingParametersPushButton">
-          <property name="text">
-           <string>Set Uniform Lofting Parameters</string>
-          </property>
-         </widget>
-        </item>
-        <item row="1" column="1">
-         <widget class="QSpinBox" name="numSamplingPointsSpinBox">
-          <property name="maximum">
-           <number>10000</number>
-          </property>
-         </widget>
-        </item>
-       </layout>
-      </item>
-      <item>
-       <widget class="ctkPushButton" name="createModelPushButton">
-        <property name="enabled">
-         <bool>false</bool>
-        </property>
-        <property name="toolTip">
-         <string>Generate a model from the selected segmentation contour groups. Select a model and at least one contour group to enable.</string>
-        </property>
-        <property name="text">
-         <string>Generate Model</string>
-        </property>
-       </widget>
-      </item>
-     </layout>
-    </widget>
+    <layout class="QHBoxLayout" name="segmentationsHorizontalLayout">
+     <item>
+      <widget class="QLabel" name="label">
+       <property name="text">
+        <string>Segmentations:</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLabel" name="modelSegmentationsLabel">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Expanding" vsizetype="Preferred">
+         <horstretch>1</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="toolTip">
+        <string>Segmentations the selected model was generated from.</string>
+       </property>
+       <property name="text">
+        <string/>
+       </property>
+       <property name="wordWrap">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="ctkPushButton" name="createModelPushButton">
+       <property name="enabled">
+        <bool>false</bool>
+       </property>
+       <property name="toolTip">
+        <string>Choose the segmentations to generate the selected model from.</string>
+       </property>
+       <property name="text">
+        <string>Create Model...</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
    </item>
    <item>
     <widget class="ctkCollapsibleButton" name="faceListCollapsibleButton">
@@ -832,12 +771,6 @@
  </widget>
  <customwidgets>
   <customwidget>
-   <class>qMRMLCollapsibleButton</class>
-   <extends>ctkCollapsibleButton</extends>
-   <header>qMRMLCollapsibleButton.h</header>
-   <container>1</container>
-  </customwidget>
-  <customwidget>
    <class>qMRMLNodeComboBox</class>
    <extends>QWidget</extends>
    <header>qMRMLNodeComboBox.h</header>
@@ -905,22 +838,6 @@
     <hint type="destinationlabel">
      <x>270</x>
      <y>19</y>
-    </hint>
-   </hints>
-  </connection>
-  <connection>
-   <sender>SVModeling</sender>
-   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
-   <receiver>selectSegmentationsSHTreeView</receiver>
-   <slot>setMRMLScene(vtkMRMLScene*)</slot>
-   <hints>
-    <hint type="sourcelabel">
-     <x>250</x>
-     <y>901</y>
-    </hint>
-    <hint type="destinationlabel">
-     <x>339</x>
-     <y>102</y>
     </hint>
    </hints>
   </connection>

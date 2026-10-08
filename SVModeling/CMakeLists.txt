@@ -4,6 +4,9 @@ set(MODULE_NAME SVModeling)
 #-----------------------------------------------------------------------------
 set(MODULE_PYTHON_SCRIPTS
   ${MODULE_NAME}.py
+  SVModelingLib/__init__.py
+  SVModelingLib/model_io.py
+  SVModelingLib/models.py
   )
 
 set(MODULE_PYTHON_RESOURCES

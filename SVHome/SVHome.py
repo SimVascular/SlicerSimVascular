@@ -720,38 +720,18 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                     raise RuntimeError(f"Failed to load {f}: {e}")
 
     def _load_model_folder(self, folder_dir: Path, shNode, modelsFolderItemID, projectItemID) -> None:
-        """Groups model files by filename stem and loads each group into its own
-        subfolder under modelsFolderItemID. .vtp files are loaded as model nodes via
-        slicer.util.loadModel (source file name stored as a node attribute) and tagged
-        as projectItemID's models (see SVModelingLogic.tagProjectModel).
-        .mdl files are loaded into a vtkMRMLTextNode."""
+        """Loads each .vtp file in the Models folder as a model node of projectItemID, directly
+        under modelsFolderItemID, described by the .mdl file of the same name if there is one (see
+        SVModelingLogic.readLegacyModel)."""
         modelingLogic = slicer.util.getModuleLogic("SVModeling")
-
-        model_extensions = {".vtp", ".mdl"}
-
-        groups: dict[str, list[Path]] = {}
         for f in sorted(folder_dir.iterdir()):
-            if not f.is_file() or f.suffix.lower() not in model_extensions:
+            if not f.is_file() or f.suffix.lower() != ".vtp":
                 continue
-            groups.setdefault(f.stem, []).append(f)
-
-        for stem, files in groups.items():
-            groupFolderItemID = shNode.CreateFolderItem(modelsFolderItemID, stem)
-
-            for f in files:
-                ext = f.suffix.lower()
-                try:
-                    if ext == ".vtp":
-                        node = slicer.util.loadModel(f)
-                        node.SetAttribute("filename", f.name)
-                        modelingLogic.tagProjectModel(node, projectItemID)
-                    elif ext == ".mdl":
-                        node = self.read_text_file(f)
-                    else:
-                        continue
-                    shNode.CreateItem(groupFolderItemID, node)
-                except Exception as e:
-                    raise RuntimeError(f"Failed to load {f}: {e}")
+            try:
+                node = modelingLogic.readLegacyModel(f, projectItemID)
+                shNode.CreateItem(modelsFolderItemID, node)
+            except Exception as e:
+                raise RuntimeError(f"Failed to load {f}: {e}")
 
     def _load_image_folder(self, folder_dir: Path, shNode, imagesFolderItemID) -> vtkMRMLScalarVolumeNode:
         """Loads the Images folder. If Images/image_information.xml
@@ -904,7 +884,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         pass
 
     def read_text_file(self, file_path: Path):
-        """Reads a plain-text file (e.g. .msh, .mdl) into a vtkMRMLTextNode,
+        """Reads a plain-text file (e.g. .msh) into a vtkMRMLTextNode,
         since these formats have no dedicated VTK reader."""
         try:
             text = file_path.read_text(encoding="utf-8")

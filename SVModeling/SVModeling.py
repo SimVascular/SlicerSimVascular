@@ -1,4 +1,3 @@
-import colorsys
 import json
 import logging
 import os
@@ -23,14 +22,8 @@ from slicer import vtkMRMLScalarVolumeNode
 from SVSegmentationLib.contours import LOFTING_PARAMETER_DEFAULTS, get_lofting_parameters
 from SVSegmentationLib.lofting import loft_contour_group
 from SVSegmentationLib.lofting_parameters_dialog import LoftingParametersDialog
-
-
-def _faceColor(faceId, isWall):
-    """Color for a face id: neutral grey for a wall, otherwise a hue spaced by the golden angle so
-    that any number of faces stay far apart. From SlicerExtension-VMTK's ClipVessel module."""
-    if isWall:
-        return (0.78, 0.78, 0.81)
-    return colorsys.hsv_to_rgb((faceId * 0.6180339887498949) % 1.0, 0.62, 0.95)
+from SVModelingLib.model_io import read_legacy_model_file
+from SVModelingLib.models import faceColorTable, set_model_node_attributes, updateFaceColorTable
 
 
 #
@@ -75,6 +68,96 @@ class SVModelingParameterNode:
     """
 
 #
+# SegmentationSelectionDialog
+#
+
+
+class SegmentationSelectionDialog(qt.QDialog):
+    """Dialog for choosing what a model is generated from: which of the project's contour groups to
+    use, the number of sampling points, and whether every group is lofted with the same parameters.
+    Opens with the choices modelNode was last generated with. From SimVascular's
+    sv4guiSegSelectionWidget."""
+
+    def __init__(self, modelNode, groupItemIDs: list[int], parent="mainWindow"):
+        super().__init__(slicer.util.mainWindow() if parent == "mainWindow" else parent)
+        self.setWindowTitle("Create Model")
+        self.setWindowModality(qt.Qt.WindowModal)
+        self.setWindowFlags(self.windowFlags() & ~qt.Qt.WindowContextHelpButtonHint)
+        # Contour group of each table row.
+        self._groupItemIDs = groupItemIDs
+        self._uniformLoftingParameters = {
+            name: modelNode.GetAttribute(f"SVModeling.Lofting.{name}") or default
+            for name, default in LOFTING_PARAMETER_DEFAULTS.items()
+        }
+        self.setup(modelNode)
+
+    def setup(self, modelNode) -> None:
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        usedGroupNames = json.loads(modelNode.GetAttribute("SVModeling.Segmentations") or "[]")
+
+        self.segmentationTable = qt.QTableWidget(len(self._groupItemIDs), 2)
+        self.segmentationTable.setHorizontalHeaderLabels(["Segmentation", "Use"])
+        self.segmentationTable.horizontalHeader().setSectionResizeMode(0, qt.QHeaderView.Stretch)
+        self.segmentationTable.horizontalHeader().setSectionResizeMode(1, qt.QHeaderView.ResizeToContents)
+        for row, groupItemID in enumerate(self._groupItemIDs):
+            groupName = shNode.GetItemName(groupItemID)
+            nameItem = qt.QTableWidgetItem(groupName)
+            nameItem.setFlags(qt.Qt.ItemIsEnabled | qt.Qt.ItemIsSelectable)
+            self.segmentationTable.setItem(row, 0, nameItem)
+            useItem = qt.QTableWidgetItem()
+            useItem.setFlags(qt.Qt.ItemIsEnabled | qt.Qt.ItemIsUserCheckable)
+            useItem.setCheckState(qt.Qt.Checked if groupName in usedGroupNames else qt.Qt.Unchecked)
+            self.segmentationTable.setItem(row, 1, useItem)
+
+        self.numSamplingPointsSpinBox = qt.QSpinBox()
+        self.numSamplingPointsSpinBox.setMaximum(10000)
+        self.numSamplingPointsSpinBox.value = int(modelNode.GetAttribute("SVModeling.NumSampling") or 0)
+        self.useUniformLoftingParamCheckBox = qt.QCheckBox("Use uniform lofting parameters")
+        self.useUniformLoftingParamCheckBox.checked = modelNode.GetAttribute("SVModeling.UseUniform") == "1"
+        setUniformLoftingParametersButton = qt.QPushButton("Set Uniform Lofting Parameters")
+        setUniformLoftingParametersButton.clicked.connect(self.onSetUniformLoftingParametersButtonClicked)
+        formLayout = qt.QFormLayout()
+        formLayout.addRow("Number of sampling points:", self.numSamplingPointsSpinBox)
+        formLayout.addRow(self.useUniformLoftingParamCheckBox, setUniformLoftingParametersButton)
+
+        self.buttonBox = qt.QDialogButtonBox()
+        self.buttonBox.setStandardButtons(qt.QDialogButtonBox.Ok | qt.QDialogButtonBox.Cancel)
+        self.buttonBox.accepted.connect(self.accept)
+        self.buttonBox.rejected.connect(self.reject)
+        self.segmentationTable.itemChanged.connect(self._updateOkButtonState)
+        self._updateOkButtonState()
+
+        mainLayout = qt.QVBoxLayout()
+        mainLayout.addWidget(self.segmentationTable)
+        mainLayout.addLayout(formLayout)
+        mainLayout.addWidget(self.buttonBox)
+        self.setLayout(mainLayout)
+
+    def _getUsedGroupItemIDs(self) -> list[int]:
+        return [
+            groupItemID
+            for row, groupItemID in enumerate(self._groupItemIDs)
+            if self.segmentationTable.item(row, 1).checkState() == qt.Qt.Checked
+        ]
+
+    def _updateOkButtonState(self, *args) -> None:
+        self.buttonBox.button(qt.QDialogButtonBox.Ok).enabled = bool(self._getUsedGroupItemIDs())
+
+    def onSetUniformLoftingParametersButtonClicked(self) -> None:
+        dlg = LoftingParametersDialog(self._uniformLoftingParameters, parent=self)
+        returncode, parameters = dlg.customexec_()
+        if returncode:
+            self._uniformLoftingParameters = parameters
+
+    def customexec_(self) -> tuple:
+        """Returns (returncode, groupItemIDs, numSamplingPts, uniformParameters). uniformParameters is
+        None unless "Use uniform lofting parameters" is checked."""
+        returncode = self.exec_()
+        uniformParameters = self._uniformLoftingParameters if self.useUniformLoftingParamCheckBox.checked else None
+        return (returncode, self._getUsedGroupItemIDs(), self.numSamplingPointsSpinBox.value, uniformParameters)
+
+
+#
 # SVModelingWidget
 #
 
@@ -91,8 +174,6 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic = None
         self._parameterNode = None
         self._parameterNodeGuiTag = None
-        # Lofting parameters applied to every contour group when "Use uniform lofting parameters" is checked.
-        self._uniformLoftingParameters = dict(LOFTING_PARAMETER_DEFAULTS)
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -114,10 +195,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic = SVModelingLogic()
 
         # Connections
-        # List only contour group folders, not the contours inside them.
-        self.ui.selectSegmentationsSHTreeView.addItemAttributeFilter("SVContourGroup", "1")
-        self.ui.selectSegmentationsSHTreeView.currentItemsChanged.connect(self._updateCreateModelButtonState)
-        self.ui.inputModelSelector.currentNodeChanged.connect(self._updateCreateModelButtonState)
+        self.ui.inputModelSelector.currentNodeChanged.connect(self._updateModelDetails)
         self.ui.inputModelSelector.nodeAddedByUser.connect(self.onModelNodeAddedByUser)
 
         # Face list. Each row's face ID is kept as the name item's user data.
@@ -129,14 +207,12 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             faceTable.horizontalHeader().setSectionResizeMode(column, qt.QHeaderView.ResizeToContents)
         faceTable.itemChanged.connect(self.onFaceItemChanged)
         faceTable.cellDoubleClicked.connect(self.onFaceCellDoubleClicked)
-        self.ui.inputModelSelector.currentNodeChanged.connect(self._populateFaceTable)
 
         # These connections ensure that we update parameter node when scene is closed
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartCloseEvent, self.onSceneStartClose)
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.EndCloseEvent, self.onSceneEndClose)
 
         # Buttons
-        self.ui.setUniformLoftingParametersPushButton.clicked.connect(self.onSetUniformLoftingParametersButtonClicked)
         self.ui.createModelPushButton.clicked.connect(self.onCreateModelButtonClicked)
 
         # Make sure parameter node is initialized (needed for module reload)
@@ -184,19 +260,12 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onSVHomeParameterNodeModified(self, caller=None, event=None) -> None:
         """Called when the active SimVascular project changes. Limits inputModelSelector to model nodes
-        whose SVModeling attribute is the active project's SVProjectID (see
-        SVModelingLogic.tagProjectModel). Models created from the selector get the same attribute.
-        Roots selectSegmentationsSHTreeView at the active project's Segmentations folder; empty if
-        there is none."""
+        whose SVModeling attribute is the active project's SVProjectID (see set_model_project). Models created from the selector get the same attribute."""
         svHomeLogic = slicer.util.getModuleLogic("SVHome")
         projectItemID = svHomeLogic.get_active_project_item_id()
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         projectID = shNode.GetItemAttribute(projectItemID, "SVProjectID") if projectItemID else ""
         self.ui.inputModelSelector.addAttribute("vtkMRMLModelNode", "SVModeling", projectID)
-
-        segmentationsFolderItemID = shNode.GetItemChildWithName(projectItemID, "Segmentations") if projectItemID else 0
-        self.ui.selectSegmentationsSHTreeView.setRootItem(segmentationsFolderItemID or shNode.GetInvalidItemID())
-        self._updateCreateModelButtonState()
 
     def onModelNodeAddedByUser(self, modelNode) -> None:
         """Places a model created from inputModelSelector directly under the active project's Models
@@ -208,46 +277,36 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         modelsFolderItemID = shNode.GetItemChildWithName(projectItemID, "Models")
         shNode.SetItemParent(shNode.GetItemByDataNode(modelNode), modelsFolderItemID)
 
-    def _updateCreateModelButtonState(self, *args) -> None:
-        """Enables createModelPushButton only while a model and at least one contour group are selected."""
-        itemIDs = vtk.vtkIdList()
-        self.ui.selectSegmentationsSHTreeView.currentItems(itemIDs)
-        self.ui.createModelPushButton.enabled = (
-            self.ui.inputModelSelector.currentNode() is not None and itemIDs.GetNumberOfIds() > 0
-        )
-
-    def onSetUniformLoftingParametersButtonClicked(self) -> None:
-        """Edits the uniform lofting parameters applied to every contour group when
-        "Use uniform lofting parameters" is checked."""
-        dlg = LoftingParametersDialog(self._uniformLoftingParameters)
-        returncode, parameters = dlg.customexec_()
-        if not returncode:
-            return
-        self._uniformLoftingParameters = parameters
+    def _updateModelDetails(self, *args) -> None:
+        """Shows the selected model's segmentations and faces. createModelPushButton is enabled only
+        while a model is selected."""
+        modelNode = self.ui.inputModelSelector.currentNode()
+        self.ui.createModelPushButton.enabled = modelNode is not None
+        segmentationNames = json.loads(modelNode.GetAttribute("SVModeling.Segmentations") or "[]") if modelNode else []
+        self.ui.modelSegmentationsLabel.text = ", ".join(segmentationNames)
+        self._populateFaceTable()
 
     def onCreateModelButtonClicked(self) -> None:
-        """Generates the selected model from the selected contour groups."""
-        itemIDs = vtk.vtkIdList()
-        self.ui.selectSegmentationsSHTreeView.currentItems(itemIDs)
-        groupItemIDs = [itemIDs.GetId(i) for i in range(itemIDs.GetNumberOfIds())]
-        uniformParameters = (
-            self._uniformLoftingParameters if self.ui.useUniformLoftingParamCheckBox.checked else None
-        )
+        """Generates the selected model from the contour groups chosen in a
+        SegmentationSelectionDialog."""
+        modelNode = self.ui.inputModelSelector.currentNode()
+        svHomeLogic = slicer.util.getModuleLogic("SVHome")
+        projectItemID = svHomeLogic.get_active_project_item_id()
+        groupItemIDs = svHomeLogic.list_project_segmentations(projectItemID) if projectItemID else []
+        dlg = SegmentationSelectionDialog(modelNode, groupItemIDs)
+        returncode, usedGroupItemIDs, numSamplingPts, uniformParameters = dlg.customexec_()
+        if not returncode:
+            return
         with slicer.util.tryWithErrorDisplay(_("Failed to create model."), waitCursor=True):
-            self.logic.generatePolydataModel(
-                self.ui.inputModelSelector.currentNode(),
-                groupItemIDs,
-                self.ui.numSamplingPointsSpinBox.value,
-                uniformParameters,
-            )
-        self._populateFaceTable()
+            self.logic.generatePolydataModel(modelNode, usedGroupItemIDs, numSamplingPts, uniformParameters)
+        self._updateModelDetails()
 
     def _populateFaceTable(self, *args) -> None:
         """Rebuilds the face list from the selected model's faces: name, type, a visibility checkbox
         and a color swatch per face. Empty if no model is selected or the model has no faces."""
         faceTable = self.ui.faceListTableWidget
         modelNode = self.ui.inputModelSelector.currentNode()
-        colorTableNode = self.logic.faceColorTable(modelNode) if modelNode else None
+        colorTableNode = faceColorTable(modelNode) if modelNode else None
         wasBlocked = faceTable.blockSignals(True)
         faceTable.setRowCount(0)
         if colorTableNode:
@@ -280,7 +339,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def onFaceItemChanged(self, item) -> None:
         """Applies an edited face name or a toggled visibility checkbox to the selected model's
         face color table. A hidden face has zero alpha."""
-        colorTableNode = self.logic.faceColorTable(self.ui.inputModelSelector.currentNode())
+        colorTableNode = faceColorTable(self.ui.inputModelSelector.currentNode())
         faceID = self.ui.faceListTableWidget.item(item.row(), 0).data(qt.Qt.UserRole)
         if item.column() == 0:
             colorTableNode.SetColorName(faceID, item.text())
@@ -294,7 +353,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         """Picks a new color for a face when its color swatch is double-clicked."""
         if column != 3:
             return
-        colorTableNode = self.logic.faceColorTable(self.ui.inputModelSelector.currentNode())
+        colorTableNode = faceColorTable(self.ui.inputModelSelector.currentNode())
         faceID = self.ui.faceListTableWidget.item(row, 0).data(qt.Qt.UserRole)
         rgba = [0.0] * 4
         colorTableNode.GetColor(faceID, rgba)
@@ -340,11 +399,11 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
     def getParameterNode(self):
         return SVModelingParameterNode(super().getParameterNode())
 
-    def tagProjectModel(self, modelNode, projectItemID: int) -> None:
-        """Marks modelNode as a Models-folder model of the project at projectItemID. The SVModeling
-        attribute holds the project folder's SVProjectID, which stays valid across project renames."""
-        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        modelNode.SetAttribute("SVModeling", shNode.GetItemAttribute(projectItemID, "SVProjectID"))
+    def readLegacyModel(self, vtpPath, projectItemID: int):
+        """Load a SimVascular PolyData model's .vtp surface, with the .mdl file next to it, as a model
+        node of the project at projectItemID, returning the node. SVHome calls this while loading a
+        legacy project."""
+        return read_legacy_model_file(vtpPath, projectItemID)
 
     def generatePolydataModel(
         self, modelNode, groupItemIDs: list[int], numSamplingPts: int, uniformParameters: dict[str, str] | None = None
@@ -353,6 +412,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         modelNode's surface.
 
         Each group is lofted with uniformParameters if given, otherwise with its own lofting parameters.
+        These choices are set as modelNode attributes (see set_model_node_attributes).
         Raises ValueError if a group cannot be lofted.
         """
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
@@ -382,9 +442,9 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
             faceIDs.SetName("ModelFaceID")
             surface.GetCellData().AddArray(faceIDs)
             surface.GetCellData().RemoveArray("CapID")
-            faces[i] = (f"wall_{groupName}", "wall")
-            faces[numGroups + i] = (f"cap_{groupName}", "cap")
-            faces[2 * numGroups + i] = (f"cap_{groupName}_2", "cap")
+            faces[i] = {"name": f"wall_{groupName}", "type": "wall"}
+            faces[numGroups + i] = {"name": f"cap_{groupName}", "type": "cap"}
+            faces[2 * numGroups + i] = {"name": f"cap_{groupName}_2", "type": "cap"}
             surfaces.append(surface)
 
         unioned = self.unionLoftedSurfaces(surfaces)
@@ -400,7 +460,10 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         modelNode.CreateDefaultDisplayNodes()
         # The union removes whatever lies inside another vessel, which can be a whole cap.
         remainingFaceIDs = set(vtk_to_numpy(unioned.GetCellData().GetArray("ModelFaceID")).tolist())
-        self.updateFaceColorTable(modelNode, {faceID: face for faceID, face in faces.items() if faceID in remainingFaceIDs})
+        updateFaceColorTable(modelNode, {faceID: face for faceID, face in faces.items() if faceID in remainingFaceIDs})
+        set_model_node_attributes(
+            modelNode, [shNode.GetItemName(groupItemID) for groupItemID in groupItemIDs], numSamplingPts, uniformParameters
+        )
 
     def transferFaceLabels(self, sourcePolyData, targetPolyData, faceIdArrayName: str) -> None:
         """Give every cell of targetPolyData the face ID of the nearest cell of sourcePolyData, as a
@@ -427,56 +490,6 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
             locator.FindClosestPoint(centers.GetPoint(cellIndex), closestPoint, sourceCellId, subId, distance2)
             faceIdArray.SetValue(cellIndex, sourceFaceIds.GetValue(sourceCellId.get()))
         targetPolyData.GetCellData().AddArray(faceIdArray)
-
-    def faceColorTable(self, modelNode) -> "slicer.vtkMRMLColorTableNode | None":
-        """Returns the color table holding the name and color of each of a model's faces, or None if the
-        model has no faces defined. It is the color node of the model's display node, told apart
-        from Slicer's default color nodes by its SVModelFaces attribute."""
-        displayNode = modelNode.GetDisplayNode()
-        colorNode = displayNode.GetColorNode() if displayNode else None
-        if colorNode is None or colorNode.GetAttribute("SVModelFaces") != "1":
-            return None
-        return colorNode
-
-    def updateFaceColorTable(self, modelNode, faces: dict[int, tuple[str, str]]) -> None:
-        """Define a model's faces and color the model by them.
-
-        faces maps each ModelFaceID value in the model's surface to the face's (name, type), where
-        type is "wall" or "cap". Names and colors go in the model's face color table, indexed by
-        face ID, which the model is then displayed with. A face is hidden by a zero alpha in that
-        table. Types are stored on the model node as its SVModeling.FaceTypes attribute, since a
-        face's name can be edited.
-        """
-        colorTableNode = self.faceColorTable(modelNode)
-        if colorTableNode is None:
-            colorTableNode = slicer.mrmlScene.AddNewNodeByClass(
-                "vtkMRMLColorTableNode", f"{modelNode.GetName()} faces"
-            )
-            colorTableNode.SetTypeToUser()
-            colorTableNode.SetAttribute("SVModelFaces", "1")
-
-        numberOfColors = max(faces) + 1
-        wasModifying = colorTableNode.StartModify()
-        colorTableNode.SetNumberOfColors(numberOfColors)
-        for faceID in range(numberOfColors):
-            if faceID in faces:
-                name, faceType = faces[faceID]
-                colorTableNode.SetColor(faceID, name, *_faceColor(faceID, faceType == "wall"), 1.0)
-            else:
-                colorTableNode.SetColor(faceID, "", 0.35, 0.35, 0.35, 1.0)
-                colorTableNode.SetColorDefined(faceID, False)
-        colorTableNode.GetLookupTable().SetTableRange(0, numberOfColors)
-        colorTableNode.EndModify(wasModifying)
-
-        displayNode = modelNode.GetDisplayNode()
-        displayNode.SetActiveScalarName("ModelFaceID")
-        displayNode.SetActiveAttributeLocation(vtk.vtkAssignAttribute.CELL_DATA)
-        displayNode.SetAndObserveColorNodeID(colorTableNode.GetID())
-        displayNode.SetScalarRangeFlag(slicer.vtkMRMLDisplayNode.UseColorNodeScalarRange)
-        displayNode.SetScalarVisibility(True)
-        modelNode.SetAttribute(
-            "SVModeling.FaceTypes", json.dumps({faceID: faceType for faceID, (_name, faceType) in faces.items()})
-        )
 
     def unionLoftedSurfaces(self, surfaces: list) -> vtk.vtkPolyData:
         """Boolean union of closed triangulated surfaces into one polydata.
