@@ -1,7 +1,4 @@
 import json
-import logging
-import os
-from typing import Annotated
 
 import numpy as np
 import qt
@@ -13,12 +10,8 @@ from slicer.i18n import tr as _
 from slicer.i18n import translate
 from slicer.ScriptedLoadableModule import *
 from slicer.util import VTKObservationMixin
-from slicer.parameterNodeWrapper import (
-    parameterNodeWrapper,
-    WithinRange,
-)
+from slicer.parameterNodeWrapper import parameterNodeWrapper
 
-from slicer import vtkMRMLScalarVolumeNode
 from SVSegmentationLib.contours import LOFTING_PARAMETER_DEFAULTS, get_lofting_parameters
 from SVSegmentationLib.lofting import loft_contour_group
 from SVSegmentationLib.lofting_parameters_dialog import LoftingParametersDialog
@@ -203,8 +196,6 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         # Face list. Each row's face ID is kept as the name item's user data.
         faceTable = self.ui.faceListTableWidget
-        faceTable.setColumnCount(4)
-        faceTable.setHorizontalHeaderLabels(["Name", "Type", "V", "C"])
         faceTable.horizontalHeader().setSectionResizeMode(0, qt.QHeaderView.Stretch)
         for column in (1, 2, 3):
             faceTable.horizontalHeader().setSectionResizeMode(column, qt.QHeaderView.ResizeToContents)
@@ -215,6 +206,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # These connections ensure that we update parameter node when scene is closed
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartCloseEvent, self.onSceneStartClose)
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.EndCloseEvent, self.onSceneEndClose)
+        self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartSaveEvent, self.onSceneStartSave)
 
         # Buttons
         self.ui.createModelPushButton.clicked.connect(self.onCreateModelButtonClicked)
@@ -245,6 +237,11 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # Parameter node will be reset, do not use it anymore
         self.setParameterNode(None)
 
+    def onSceneStartSave(self, caller, event) -> None:
+        """Called just before the scene is saved. Clears the face selection so that faces are saved
+        with their own colors, not the highlight."""
+        self.ui.faceListTableWidget.clearSelection()
+
     def onSceneEndClose(self, caller, event) -> None:
         """Called just after the scene is closed."""
         # If this module is shown while the scene is closed then recreate a new parameter node immediately
@@ -266,7 +263,8 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onSVHomeParameterNodeModified(self, caller=None, event=None) -> None:
         """Called when the active SimVascular project changes. Limits inputModelSelector to model nodes
-        whose SVModeling attribute is the active project's SVProjectID (see set_model_project). Models created from the selector get the same attribute."""
+        whose SVModeling attribute is the active project's SVProjectID (see set_model_project). Models
+        created from the selector get the same attribute."""
         svHomeLogic = slicer.util.getModuleLogic("SVHome")
         projectItemID = svHomeLogic.get_active_project_item_id()
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
@@ -500,9 +498,12 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         """
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         numGroups = len(groupItemIDs)
+        # Face numbering follows SimVascular: every vessel's wall, then every vessel's first cap,
+        # then every vessel's second cap. Each group's (wall, cap, second cap) face IDs.
+        groupFaceIDs = [(i, numGroups + i, 2 * numGroups + i) for i in range(1, numGroups + 1)]
         surfaces = []
         faces = {}
-        for i, groupItemID in enumerate(groupItemIDs, start=1):
+        for groupItemID, (wallID, capID, cap2ID) in zip(groupItemIDs, groupFaceIDs):
             groupName = shNode.GetItemName(groupItemID)
             parameters = uniformParameters or get_lofting_parameters(groupItemID)
             surface = loft_contour_group(groupItemID, parameters, numSamplingPts, addCaps=True)
@@ -516,18 +517,17 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
             clean.Update()
             surface = clean.GetOutput()
 
-            # Face numbering follows SimVascular: every vessel's wall, then every vessel's first cap,
-            # then every vessel's second cap.
+            # CapID is 0 on the wall, 1 on the first cap and 2 on the second.
             capIDs = vtk_to_numpy(surface.GetCellData().GetArray("CapID"))
             faceIDs = numpy_to_vtk(
-                (capIDs * numGroups + i).astype(np.int32), deep=True, array_type=vtk.VTK_INT
+                (capIDs * numGroups + wallID).astype(np.int32), deep=True, array_type=vtk.VTK_INT
             )
             faceIDs.SetName("ModelFaceID")
             surface.GetCellData().AddArray(faceIDs)
             surface.GetCellData().RemoveArray("CapID")
-            faces[i] = {"name": f"wall_{groupName}", "type": "wall"}
-            faces[numGroups + i] = {"name": f"cap_{groupName}", "type": "cap"}
-            faces[2 * numGroups + i] = {"name": f"cap_{groupName}_2", "type": "cap"}
+            faces[wallID] = {"name": f"wall_{groupName}", "type": "wall"}
+            faces[capID] = {"name": f"cap_{groupName}", "type": "cap"}
+            faces[cap2ID] = {"name": f"cap_{groupName}_2", "type": "cap"}
             surfaces.append(surface)
 
         unioned, pieces = self.unionLoftedSurfaces(surfaces)
@@ -553,16 +553,13 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         largestPiece = max(pieces, key=len)
         for piece in pieces:
             pieceFaceIDs = [
-                faceID
-                for index in piece
-                for faceID in (index + 1, numGroups + index + 1, 2 * numGroups + index + 1)
-                if faceID in faceIDsInModel
+                faceID for index in piece for faceID in groupFaceIDs[index] if faceID in faceIDsInModel
             ]
             if piece is not largestPiece:
                 separateFaceIDs += pieceFaceIDs
             elif len(pieceFaceIDs) > 2 * len(piece) + 1:
                 for index in piece:
-                    caps = [numGroups + index + 1, 2 * numGroups + index + 1]
+                    caps = groupFaceIDs[index][1:]
                     if faceIDsInModel.issuperset(caps):
                         capFaceIDs += caps
         return {
