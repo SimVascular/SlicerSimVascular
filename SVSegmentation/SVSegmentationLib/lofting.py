@@ -1,4 +1,6 @@
+import numpy as np
 import vtk
+from vtk.util.numpy_support import vtk_to_numpy
 import slicer
 
 from SVSegmentationLib.contours import contour_boundary_points, create_closed_polyline, find_group_contour_nodes
@@ -41,6 +43,9 @@ def loft_profiles(
       one. Without this the lofted surface twists between contours.
     - The profiles are lofted with the method named by the `method` lofting parameter.
     - The surface is cleaned and its normals oriented consistently, with its ends capped if addCaps.
+
+    A capped surface carries a CapID cell array: 0 on the vessel wall, 1 on the cap at the first
+    profile and 2 on the cap at the last.
 
     The `use_fft` and `num_modes` lofting parameters have no effect: sv.geometry.loft does not
     expose them.
@@ -94,21 +99,34 @@ def loft_profiles(
         )
 
     # Normals can only be oriented consistently on a closed surface, so the ends are filled either
-    # way. An open surface gets its fill triangles, appended after the lofted cells, removed again.
+    # way. An open surface gets its fill triangles removed again.
     numLoftedCells = surface.GetNumberOfCells()
-    if addCaps:
-        fillHoles = vtk.vtkFillHolesFilter()
-        fillHoles.SetHoleSize(fillHoles.GetHoleSizeMaxValue())
-        fillHoles.SetInputData(surface)
-        fillHoles.Update()
-        filled = fillHoles.GetOutput()
-        #filled = sv.vmtk.cap_with_ids(surface=surface, fill_id=0, increment_id=False)
-    else:
-        fillHoles = vtk.vtkFillHolesFilter()
-        fillHoles.SetHoleSize(fillHoles.GetHoleSizeMaxValue())
-        fillHoles.SetInputData(surface)
-        fillHoles.Update()
-        filled = fillHoles.GetOutput()
+    fillHoles = vtk.vtkFillHolesFilter()
+    fillHoles.SetHoleSize(fillHoles.GetHoleSizeMaxValue())
+    fillHoles.SetInputData(surface)
+    fillHoles.Update()
+    filled = fillHoles.GetOutput()
+
+    # NOTE: This is different to the approach used in SimVascular.
+    # Simvascualr calls sv.vmtk.cap_with_ids which fills holes (using its own filter) and 
+    # then assigns cap IDs.
+
+    # The fill triangles are appended after the lofted cells. Each belongs to the cap at whichever
+    # end profile it lies nearer.
+    startCenter = vtk_to_numpy(profiles[0].GetPoints().GetData()).mean(axis=0)
+    endCenter = vtk_to_numpy(profiles[-1].GetPoints().GetData()).mean(axis=0)
+    filledPoints = vtk_to_numpy(filled.GetPoints().GetData())
+    capIDs = vtk.vtkIntArray()
+    capIDs.SetName("CapID")
+    capIDs.SetNumberOfTuples(filled.GetNumberOfCells())
+    capIDs.Fill(0)
+    pointIDs = vtk.vtkIdList()
+    for cellID in range(numLoftedCells, filled.GetNumberOfCells()):
+        filled.GetCellPoints(cellID, pointIDs)
+        center = filledPoints[[pointIDs.GetId(i) for i in range(pointIDs.GetNumberOfIds())]].mean(axis=0)
+        nearerStart = np.linalg.norm(center - startCenter) <= np.linalg.norm(center - endCenter)
+        capIDs.SetValue(cellID, 1 if nearerStart else 2)
+    filled.GetCellData().AddArray(capIDs)
 
     cleaner = vtk.vtkCleanPolyData()
     cleaner.PointMergingOn()
@@ -129,8 +147,9 @@ def loft_profiles(
     oriented = vtk.vtkPolyData()
     oriented.DeepCopy(normals.GetOutput())
     if not addCaps:
-        for cellID in range(oriented.GetNumberOfCells() - 1, numLoftedCells - 1, -1):
-            if oriented.GetCellType(cellID) == vtk.VTK_TRIANGLE:
-                oriented.DeleteCell(cellID)
+        oriented.BuildCells()
+        for cellID in np.nonzero(vtk_to_numpy(oriented.GetCellData().GetArray("CapID")) > 0)[0]:
+            oriented.DeleteCell(int(cellID))
         oriented.RemoveDeletedCells()
+        oriented.GetCellData().RemoveArray("CapID")
     return oriented

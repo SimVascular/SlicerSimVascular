@@ -6,8 +6,8 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>502</width>
-    <height>1803</height>
+    <width>500</width>
+    <height>1792</height>
    </rect>
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
@@ -155,569 +155,545 @@
      <property name="text">
       <string>Face List</string>
      </property>
-     <layout class="QFormLayout" name="formLayout_4">
-      <item row="0" column="0" colspan="2">
-       <widget class="qMRMLSubjectHierarchyTreeView" name="modelsSubjectHierarchyTreeView">
-        <property name="levelFilter">
-         <stringlist notr="true"/>
-        </property>
-        <property name="nodeTypes">
-         <stringlist notr="true"/>
-        </property>
-        <property name="hideChildNodeTypes">
-         <stringlist notr="true"/>
-        </property>
-        <property name="pluginAllowList">
-         <stringlist notr="true"/>
-        </property>
-        <property name="pluginBlockList">
-         <stringlist notr="true"/>
-        </property>
-        <property name="includeItemAttributeNamesFilter">
-         <stringlist notr="true"/>
-        </property>
-        <property name="includeNodeAttributeNamesFilter">
-         <stringlist notr="true"/>
-        </property>
-        <property name="excludeItemAttributeNamesFilter">
-         <stringlist notr="true"/>
-        </property>
-        <property name="excludeNodeAttributeNamesFilter">
-         <stringlist notr="true"/>
+     <layout class="QHBoxLayout" name="horizontalLayout_2">
+      <item>
+       <widget class="QTableWidget" name="faceListTableWidget">
+        <property name="toolTip">
+         <string>Faces of the selected model. Edit a name, tick V to show a face, double-click C to change its color.</string>
         </property>
        </widget>
       </item>
-     </layout>
-    </widget>
-   </item>
-   <item>
-    <widget class="QTabWidget" name="faceListOperationsTabWidget">
-     <property name="currentIndex">
-      <number>0</number>
-     </property>
-     <widget class="QWidget" name="faceOpsTab">
-      <attribute name="title">
-       <string>Face Ops</string>
-      </attribute>
-      <layout class="QFormLayout" name="formLayout_10">
-       <item row="0" column="1">
-        <widget class="ctkPushButton" name="deletePushButton">
-         <property name="text">
-          <string>Delete</string>
-         </property>
-        </widget>
-       </item>
-       <item row="1" column="1">
-        <widget class="ctkPushButton" name="fillHoleswIDsPushButton">
-         <property name="text">
-          <string>Fill Holes with IDs</string>
-         </property>
-        </widget>
-       </item>
-       <item row="2" column="1">
-        <widget class="ctkPushButton" name="combinePushButton">
-         <property name="text">
-          <string>Combine</string>
-         </property>
-        </widget>
-       </item>
-       <item row="3" column="1">
-        <widget class="QGroupBox" name="remeshGroupBox">
-         <property name="title">
-          <string>Remesh</string>
-         </property>
-         <layout class="QGridLayout" name="gridLayout_4">
+      <item>
+       <widget class="QTabWidget" name="faceListOperationsTabWidget">
+        <property name="currentIndex">
+         <number>2</number>
+        </property>
+        <widget class="QWidget" name="faceOpsTab">
+         <attribute name="title">
+          <string>Face Ops</string>
+         </attribute>
+         <layout class="QFormLayout" name="formLayout_10">
           <item row="0" column="1">
-           <widget class="QLabel" name="sizeLabel">
+           <widget class="ctkPushButton" name="deletePushButton">
             <property name="text">
-             <string>TextLabel</string>
+             <string>Delete</string>
             </property>
            </widget>
-          </item>
-          <item row="0" column="0">
-           <widget class="ctkPushButton" name="estimateSizePushButton">
-            <property name="text">
-             <string>Estimate size</string>
-            </property>
-           </widget>
-          </item>
-          <item row="1" column="0" colspan="2">
-           <widget class="ctkPushButton" name="remeshPushButton">
-            <property name="text">
-             <string>Remesh</string>
-            </property>
-           </widget>
-          </item>
-         </layout>
-        </widget>
-       </item>
-       <item row="4" column="1">
-        <widget class="QGroupBox" name="extractGroupBox">
-         <property name="title">
-          <string>Extract</string>
-         </property>
-         <layout class="QFormLayout" name="formLayout_9">
-          <item row="0" column="0">
-           <widget class="QLabel" name="sepAngleLabel">
-            <property name="text">
-             <string>Sep. Angle:</string>
-            </property>
-           </widget>
-          </item>
-          <item row="0" column="1">
-           <widget class="ctkDoubleSpinBox" name="sepAngleDoubleSpinBox"/>
-          </item>
-          <item row="2" column="0" colspan="2">
-           <widget class="ctkPushButton" name="extractFacesPushButton">
-            <property name="text">
-             <string>Extract faces</string>
-            </property>
-           </widget>
-          </item>
-         </layout>
-        </widget>
-       </item>
-      </layout>
-     </widget>
-     <widget class="QWidget" name="GlobalOpsTab">
-      <attribute name="title">
-       <string>Global Ops</string>
-      </attribute>
-      <layout class="QVBoxLayout" name="verticalLayout_3">
-       <item>
-        <widget class="ctkPushButton" name="fillHolesWOIDPushButton">
-         <property name="text">
-          <string>Fill holes w/o ID</string>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="ctkPushButton" name="selLgConnectedPushButton">
-         <property name="text">
-          <string>Sel Lg Connected</string>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QGroupBox" name="remeshGlobalGroupBox">
-         <property name="title">
-          <string>Remesh</string>
-         </property>
-         <layout class="QFormLayout" name="formLayout_12">
-          <item row="0" column="0">
-           <widget class="QLabel" name="targetEdgeSizeLabel">
-            <property name="text">
-             <string>Target edge size:</string>
-            </property>
-           </widget>
-          </item>
-          <item row="0" column="1">
-           <widget class="ctkFittedTextBrowser" name="targetEdgeSizeFittedTextBrowser"/>
-          </item>
-          <item row="2" column="0" colspan="2">
-           <widget class="ctkPushButton" name="remeshGlobalPushButton">
-            <property name="text">
-             <string>Remesh</string>
-            </property>
-           </widget>
-          </item>
-          <item row="1" column="0" colspan="2">
-           <widget class="ctkPushButton" name="estimateSizeGlobalPushButton">
-            <property name="text">
-             <string>Estimate size</string>
-            </property>
-           </widget>
-          </item>
-         </layout>
-        </widget>
-       </item>
-       <item>
-        <widget class="QGroupBox" name="decimationGroupBox">
-         <property name="title">
-          <string>Decimation</string>
-         </property>
-         <layout class="QFormLayout" name="formLayout_13">
-          <item row="0" column="0">
-           <widget class="QLabel" name="targetRateLabel">
-            <property name="text">
-             <string>Target rate:</string>
-            </property>
-           </widget>
-          </item>
-          <item row="0" column="1">
-           <widget class="ctkDoubleSpinBox" name="targetRateDoubleSpinBox"/>
-          </item>
-          <item row="1" column="0" colspan="2">
-           <widget class="ctkPushButton" name="decimatePushButton">
-            <property name="text">
-             <string>Decimate</string>
-            </property>
-           </widget>
-          </item>
-         </layout>
-        </widget>
-       </item>
-       <item>
-        <widget class="QGroupBox" name="laplacianSmoothingGroupBox">
-         <property name="title">
-          <string>Laplacian Smoothing</string>
-         </property>
-         <layout class="QFormLayout" name="formLayout_14">
-          <item row="0" column="0">
-           <widget class="QLabel" name="numItersLabel">
-            <property name="text">
-             <string>Num iters:</string>
-            </property>
-           </widget>
-          </item>
-          <item row="1" column="0">
-           <widget class="QLabel" name="relaxFactorLabel">
-            <property name="text">
-             <string>Relax factor:</string>
-            </property>
-           </widget>
-          </item>
-          <item row="2" column="0" colspan="2">
-           <widget class="ctkPushButton" name="lapSmoothPushButton">
-            <property name="text">
-             <string>Smooth</string>
-            </property>
-           </widget>
-          </item>
-          <item row="0" column="1">
-           <widget class="ctkDoubleSpinBox" name="numItersDoubleSpinBox"/>
           </item>
           <item row="1" column="1">
-           <widget class="ctkDoubleSpinBox" name="relaxFactorDoubleSpinBox"/>
-          </item>
-         </layout>
-        </widget>
-       </item>
-       <item>
-        <widget class="QGroupBox" name="bfSubdivisionGroupBox">
-         <property name="title">
-          <string>BF Subdivision</string>
-         </property>
-         <layout class="QFormLayout" name="formLayout_15">
-          <item row="0" column="0">
-           <widget class="QLabel" name="numBfSubdivisionsLabel">
+           <widget class="ctkPushButton" name="fillHoleswIDsPushButton">
             <property name="text">
-             <string>Number of divisions:</string>
-            </property>
-           </widget>
-          </item>
-          <item row="0" column="1">
-           <widget class="ctkDoubleSpinBox" name="numBfSubdivisionsDoubleSpinBox"/>
-          </item>
-          <item row="1" column="0" colspan="2">
-           <widget class="ctkPushButton" name="bfSubdividePushButton">
-            <property name="text">
-             <string>Subdivide</string>
-            </property>
-           </widget>
-          </item>
-         </layout>
-        </widget>
-       </item>
-       <item>
-        <widget class="QGroupBox" name="wsSmoothGroupBox">
-         <property name="title">
-          <string>WS Smooth</string>
-         </property>
-         <layout class="QFormLayout" name="formLayout_16">
-          <item row="2" column="0">
-           <widget class="ctkPushButton" name="wsSmoothPushButton">
-            <property name="text">
-             <string>Smooth</string>
-            </property>
-           </widget>
-          </item>
-          <item row="0" column="0">
-           <widget class="QLabel" name="numItersWsSmoothLabel">
-            <property name="text">
-             <string>Num Iters:</string>
-            </property>
-           </widget>
-          </item>
-          <item row="1" column="0">
-           <widget class="QLabel" name="bandsLabel">
-            <property name="text">
-             <string>Band</string>
-            </property>
-           </widget>
-          </item>
-          <item row="0" column="1">
-           <widget class="ctkDoubleSpinBox" name="numItersWsSmoothDoubleSpinBox"/>
-          </item>
-          <item row="1" column="1">
-           <widget class="ctkDoubleSpinBox" name="bandsDoubleSpinBox"/>
-          </item>
-         </layout>
-        </widget>
-       </item>
-       <item>
-        <widget class="QGroupBox" name="densifyGroupBox">
-         <property name="title">
-          <string>Densify</string>
-         </property>
-         <layout class="QFormLayout" name="formLayout_17">
-          <item row="0" column="0">
-           <widget class="QLabel" name="numDivisionsLabel">
-            <property name="text">
-             <string>Num subdivisions:</string>
-            </property>
-           </widget>
-          </item>
-          <item row="0" column="1">
-           <widget class="ctkDoubleSpinBox" name="numDivisionsDoubleSpinBox"/>
-          </item>
-          <item row="1" column="1">
-           <widget class="ctkPushButton" name="subdividePushButton">
-            <property name="text">
-             <string>Subdivide</string>
-            </property>
-           </widget>
-          </item>
-         </layout>
-        </widget>
-       </item>
-      </layout>
-     </widget>
-     <widget class="QWidget" name="localOpsTab">
-      <attribute name="title">
-       <string>Local Ops</string>
-      </attribute>
-      <layout class="QVBoxLayout" name="verticalLayout_2">
-       <item>
-        <widget class="ctkCheckBox" name="sphereCheckBox">
-         <property name="text">
-          <string>Sphere</string>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="ctkCheckBox" name="blendRegionsCheckBox">
-         <property name="text">
-          <string>Blend Regions</string>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QGroupBox" name="decimationLocalGroupBox">
-         <property name="title">
-          <string>Decimation</string>
-         </property>
-         <layout class="QFormLayout" name="formLayout_11">
-          <item row="0" column="0">
-           <widget class="QLabel" name="targetRateDecLocalLabel">
-            <property name="text">
-             <string>Target rate:</string>
-            </property>
-           </widget>
-          </item>
-          <item row="0" column="1">
-           <widget class="ctkDoubleSpinBox" name="targetRateDecLocalDoubleSpinBox"/>
-          </item>
-          <item row="1" column="0" colspan="2">
-           <widget class="ctkPushButton" name="decimateLocalPushButton">
-            <property name="text">
-             <string>Decimate local</string>
-            </property>
-           </widget>
-          </item>
-         </layout>
-        </widget>
-       </item>
-       <item>
-        <widget class="QGroupBox" name="lapSmoothingLocalGroupBox">
-         <property name="title">
-          <string>Laplacian smoothing</string>
-         </property>
-         <layout class="QFormLayout" name="formLayout_18">
-          <item row="0" column="0">
-           <widget class="QLabel" name="relaxFactorLapLocalLabel">
-            <property name="text">
-             <string>Num iter:</string>
-            </property>
-           </widget>
-          </item>
-          <item row="2" column="0">
-           <widget class="QLabel" name="numItersLapLocalLabel">
-            <property name="text">
-             <string>Relax factor:</string>
-            </property>
-           </widget>
-          </item>
-          <item row="3" column="0" colspan="2">
-           <widget class="ctkPushButton" name="smoothLapLocalPushButton">
-            <property name="text">
-             <string>Smooth local</string>
+             <string>Fill Holes with IDs</string>
             </property>
            </widget>
           </item>
           <item row="2" column="1">
-           <widget class="ctkDoubleSpinBox" name="numItersLapLocalDoubleSpinBox"/>
-          </item>
-          <item row="1" column="1">
-           <widget class="ctkDoubleSpinBox" name="relaxFactorLapLocalDoubleSpinBox"/>
-          </item>
-         </layout>
-        </widget>
-       </item>
-       <item>
-        <widget class="QGroupBox" name="linearSubdivLocalGroupBox">
-         <property name="title">
-          <string>Linear Subdivision</string>
-         </property>
-         <layout class="QFormLayout" name="formLayout_19">
-          <item row="1" column="0" colspan="2">
-           <widget class="ctkPushButton" name="linearSubdivLocalPushButton">
+           <widget class="ctkPushButton" name="combinePushButton">
             <property name="text">
-             <string>Subdiv. local</string>
+             <string>Combine</string>
             </property>
            </widget>
           </item>
-          <item row="0" column="0">
-           <widget class="QLabel" name="numDivLocalLabel">
-            <property name="text">
-             <string>Num subdivisions:</string>
+          <item row="3" column="1">
+           <widget class="QGroupBox" name="remeshGroupBox">
+            <property name="title">
+             <string>Remesh</string>
             </property>
+            <layout class="QGridLayout" name="gridLayout_4">
+             <item row="0" column="1">
+              <widget class="QLabel" name="sizeLabel">
+               <property name="text">
+                <string>TextLabel</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="0">
+              <widget class="ctkPushButton" name="estimateSizePushButton">
+               <property name="text">
+                <string>Estimate size</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0" colspan="2">
+              <widget class="ctkPushButton" name="remeshPushButton">
+               <property name="text">
+                <string>Remesh</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
            </widget>
           </item>
-          <item row="0" column="1">
-           <widget class="QDoubleSpinBox" name="numDivLocalDoubleSpinBox"/>
-          </item>
-         </layout>
-        </widget>
-       </item>
-       <item>
-        <widget class="QGroupBox" name="loopSubdivGroupBox">
-         <property name="title">
-          <string>Loop subdivision</string>
-         </property>
-         <layout class="QFormLayout" name="formLayout_20">
-          <item row="1" column="0" colspan="2">
-           <widget class="ctkPushButton" name="subdivLoopLocalPushButton">
-            <property name="text">
-             <string>Subdiv local</string>
+          <item row="4" column="1">
+           <widget class="QGroupBox" name="extractGroupBox">
+            <property name="title">
+             <string>Extract</string>
             </property>
-           </widget>
-          </item>
-          <item row="0" column="0">
-           <widget class="QLabel" name="numSubdivLoopLocalLabel">
-            <property name="text">
-             <string>Num subdivisions:</string>
-            </property>
-           </widget>
-          </item>
-          <item row="0" column="1">
-           <widget class="ctkDoubleSpinBox" name="numSubdivLoopLocalDoubleSpinBox"/>
-          </item>
-         </layout>
-        </widget>
-       </item>
-      </layout>
-     </widget>
-     <widget class="QWidget" name="trimTab">
-      <attribute name="title">
-       <string>Trim</string>
-      </attribute>
-      <layout class="QVBoxLayout" name="verticalLayout_4">
-       <item>
-        <widget class="QGroupBox" name="byPlaneGroupBox">
-         <property name="title">
-          <string>By Plane</string>
-         </property>
-         <layout class="QFormLayout" name="formLayout_21">
-          <item row="0" column="0">
-           <widget class="ctkCheckBox" name="showPlaneCheckBox">
-            <property name="text">
-             <string>Show plane</string>
-            </property>
-           </widget>
-          </item>
-          <item row="1" column="0">
-           <widget class="QLabel" name="selectPathByPlaneLabel">
-            <property name="text">
-             <string>Select path:</string>
-            </property>
-           </widget>
-          </item>
-          <item row="1" column="1">
-           <widget class="ctkComboBox" name="selectPathByPlaneComboBox"/>
-          </item>
-          <item row="2" column="0" colspan="2">
-           <widget class="ctkSliderWidget" name="pathByPlaneSliderWidget"/>
-          </item>
-          <item row="3" column="0" colspan="2">
-           <widget class="ctkPushButton" name="cutAbovePushButton">
-            <property name="text">
-             <string>Cut above</string>
-            </property>
-           </widget>
-          </item>
-          <item row="4" column="0" colspan="2">
-           <widget class="ctkPushButton" name="cutBelowPushButton">
-            <property name="text">
-             <string>Cut below</string>
-            </property>
+            <layout class="QFormLayout" name="formLayout_9">
+             <item row="0" column="0">
+              <widget class="QLabel" name="sepAngleLabel">
+               <property name="text">
+                <string>Sep. Angle:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="ctkDoubleSpinBox" name="sepAngleDoubleSpinBox"/>
+             </item>
+             <item row="2" column="0" colspan="2">
+              <widget class="ctkPushButton" name="extractFacesPushButton">
+               <property name="text">
+                <string>Extract faces</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
            </widget>
           </item>
          </layout>
         </widget>
-       </item>
-       <item>
-        <widget class="QGroupBox" name="byBoxGroupBox">
-         <property name="title">
-          <string>By box</string>
-         </property>
-         <layout class="QFormLayout" name="formLayout_22">
-          <item row="0" column="0">
-           <widget class="ctkCheckBox" name="showBoxCheckBox">
+        <widget class="QWidget" name="GlobalOpsTab">
+         <attribute name="title">
+          <string>Global Ops</string>
+         </attribute>
+         <layout class="QVBoxLayout" name="verticalLayout_3">
+          <item>
+           <widget class="ctkPushButton" name="fillHolesWOIDPushButton">
             <property name="text">
-             <string>Show box</string>
+             <string>Fill holes w/o ID</string>
             </property>
            </widget>
           </item>
-          <item row="1" column="0">
-           <widget class="QLabel" name="selectPathByBoxLabel">
+          <item>
+           <widget class="ctkPushButton" name="selLgConnectedPushButton">
             <property name="text">
-             <string>Select path:</string>
+             <string>Sel Lg Connected</string>
             </property>
            </widget>
           </item>
-          <item row="1" column="1">
-           <widget class="ctkComboBox" name="selectPathByBoxComboBox"/>
+          <item>
+           <widget class="QGroupBox" name="remeshGlobalGroupBox">
+            <property name="title">
+             <string>Remesh</string>
+            </property>
+            <layout class="QFormLayout" name="formLayout_12">
+             <item row="0" column="0">
+              <widget class="QLabel" name="targetEdgeSizeLabel">
+               <property name="text">
+                <string>Target edge size:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="ctkFittedTextBrowser" name="targetEdgeSizeFittedTextBrowser"/>
+             </item>
+             <item row="2" column="0" colspan="2">
+              <widget class="ctkPushButton" name="remeshGlobalPushButton">
+               <property name="text">
+                <string>Remesh</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0" colspan="2">
+              <widget class="ctkPushButton" name="estimateSizeGlobalPushButton">
+               <property name="text">
+                <string>Estimate size</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
           </item>
-          <item row="2" column="0" colspan="2">
-           <widget class="ctkSliderWidget" name="pathByBoxSliderWidget"/>
+          <item>
+           <widget class="QGroupBox" name="decimationGroupBox">
+            <property name="title">
+             <string>Decimation</string>
+            </property>
+            <layout class="QFormLayout" name="formLayout_13">
+             <item row="0" column="0">
+              <widget class="QLabel" name="targetRateLabel">
+               <property name="text">
+                <string>Target rate:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="ctkDoubleSpinBox" name="targetRateDoubleSpinBox"/>
+             </item>
+             <item row="1" column="0" colspan="2">
+              <widget class="ctkPushButton" name="decimatePushButton">
+               <property name="text">
+                <string>Decimate</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
           </item>
-          <item row="3" column="0" colspan="2">
-           <widget class="ctkPushButton" name="cutBoxPushButton">
+          <item>
+           <widget class="QGroupBox" name="laplacianSmoothingGroupBox">
+            <property name="title">
+             <string>Laplacian Smoothing</string>
+            </property>
+            <layout class="QFormLayout" name="formLayout_14">
+             <item row="0" column="0">
+              <widget class="QLabel" name="numItersLabel">
+               <property name="text">
+                <string>Num iters:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0">
+              <widget class="QLabel" name="relaxFactorLabel">
+               <property name="text">
+                <string>Relax factor:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="2" column="0" colspan="2">
+              <widget class="ctkPushButton" name="lapSmoothPushButton">
+               <property name="text">
+                <string>Smooth</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="ctkDoubleSpinBox" name="numItersDoubleSpinBox"/>
+             </item>
+             <item row="1" column="1">
+              <widget class="ctkDoubleSpinBox" name="relaxFactorDoubleSpinBox"/>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="QGroupBox" name="bfSubdivisionGroupBox">
+            <property name="title">
+             <string>BF Subdivision</string>
+            </property>
+            <layout class="QFormLayout" name="formLayout_15">
+             <item row="0" column="0">
+              <widget class="QLabel" name="numBfSubdivisionsLabel">
+               <property name="text">
+                <string>Number of divisions:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="ctkDoubleSpinBox" name="numBfSubdivisionsDoubleSpinBox"/>
+             </item>
+             <item row="1" column="0" colspan="2">
+              <widget class="ctkPushButton" name="bfSubdividePushButton">
+               <property name="text">
+                <string>Subdivide</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="QGroupBox" name="wsSmoothGroupBox">
+            <property name="title">
+             <string>WS Smooth</string>
+            </property>
+            <layout class="QFormLayout" name="formLayout_16">
+             <item row="2" column="0">
+              <widget class="ctkPushButton" name="wsSmoothPushButton">
+               <property name="text">
+                <string>Smooth</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="0">
+              <widget class="QLabel" name="numItersWsSmoothLabel">
+               <property name="text">
+                <string>Num Iters:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0">
+              <widget class="QLabel" name="bandsLabel">
+               <property name="text">
+                <string>Band</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="ctkDoubleSpinBox" name="numItersWsSmoothDoubleSpinBox"/>
+             </item>
+             <item row="1" column="1">
+              <widget class="ctkDoubleSpinBox" name="bandsDoubleSpinBox"/>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="QGroupBox" name="densifyGroupBox">
+            <property name="title">
+             <string>Densify</string>
+            </property>
+            <layout class="QFormLayout" name="formLayout_17">
+             <item row="0" column="0">
+              <widget class="QLabel" name="numDivisionsLabel">
+               <property name="text">
+                <string>Num subdivisions:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="ctkDoubleSpinBox" name="numDivisionsDoubleSpinBox"/>
+             </item>
+             <item row="1" column="1">
+              <widget class="ctkPushButton" name="subdividePushButton">
+               <property name="text">
+                <string>Subdivide</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+        <widget class="QWidget" name="localOpsTab">
+         <attribute name="title">
+          <string>Local Ops</string>
+         </attribute>
+         <layout class="QVBoxLayout" name="verticalLayout_2">
+          <item>
+           <widget class="ctkCheckBox" name="sphereCheckBox">
             <property name="text">
-             <string>Cut within box</string>
+             <string>Sphere</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="ctkCheckBox" name="blendRegionsCheckBox">
+            <property name="text">
+             <string>Blend Regions</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QGroupBox" name="decimationLocalGroupBox">
+            <property name="title">
+             <string>Decimation</string>
+            </property>
+            <layout class="QFormLayout" name="formLayout_11">
+             <item row="0" column="0">
+              <widget class="QLabel" name="targetRateDecLocalLabel">
+               <property name="text">
+                <string>Target rate:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="ctkDoubleSpinBox" name="targetRateDecLocalDoubleSpinBox"/>
+             </item>
+             <item row="1" column="0" colspan="2">
+              <widget class="ctkPushButton" name="decimateLocalPushButton">
+               <property name="text">
+                <string>Decimate local</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="QGroupBox" name="lapSmoothingLocalGroupBox">
+            <property name="title">
+             <string>Laplacian smoothing</string>
+            </property>
+            <layout class="QFormLayout" name="formLayout_18">
+             <item row="0" column="0">
+              <widget class="QLabel" name="relaxFactorLapLocalLabel">
+               <property name="text">
+                <string>Num iter:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="2" column="0">
+              <widget class="QLabel" name="numItersLapLocalLabel">
+               <property name="text">
+                <string>Relax factor:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="3" column="0" colspan="2">
+              <widget class="ctkPushButton" name="smoothLapLocalPushButton">
+               <property name="text">
+                <string>Smooth local</string>
+               </property>
+              </widget>
+             </item>
+             <item row="2" column="1">
+              <widget class="ctkDoubleSpinBox" name="numItersLapLocalDoubleSpinBox"/>
+             </item>
+             <item row="1" column="1">
+              <widget class="ctkDoubleSpinBox" name="relaxFactorLapLocalDoubleSpinBox"/>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="QGroupBox" name="linearSubdivLocalGroupBox">
+            <property name="title">
+             <string>Linear Subdivision</string>
+            </property>
+            <layout class="QFormLayout" name="formLayout_19">
+             <item row="1" column="0" colspan="2">
+              <widget class="ctkPushButton" name="linearSubdivLocalPushButton">
+               <property name="text">
+                <string>Subdiv. local</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="0">
+              <widget class="QLabel" name="numDivLocalLabel">
+               <property name="text">
+                <string>Num subdivisions:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="QDoubleSpinBox" name="numDivLocalDoubleSpinBox"/>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="QGroupBox" name="loopSubdivGroupBox">
+            <property name="title">
+             <string>Loop subdivision</string>
+            </property>
+            <layout class="QFormLayout" name="formLayout_20">
+             <item row="1" column="0" colspan="2">
+              <widget class="ctkPushButton" name="subdivLoopLocalPushButton">
+               <property name="text">
+                <string>Subdiv local</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="0">
+              <widget class="QLabel" name="numSubdivLoopLocalLabel">
+               <property name="text">
+                <string>Num subdivisions:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="ctkDoubleSpinBox" name="numSubdivLoopLocalDoubleSpinBox"/>
+             </item>
+            </layout>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+        <widget class="QWidget" name="trimTab">
+         <attribute name="title">
+          <string>Trim</string>
+         </attribute>
+         <layout class="QVBoxLayout" name="verticalLayout_4">
+          <item>
+           <widget class="QGroupBox" name="byPlaneGroupBox">
+            <property name="title">
+             <string>By Plane</string>
+            </property>
+            <layout class="QFormLayout" name="formLayout_21">
+             <item row="0" column="0">
+              <widget class="ctkCheckBox" name="showPlaneCheckBox">
+               <property name="text">
+                <string>Show plane</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0">
+              <widget class="QLabel" name="selectPathByPlaneLabel">
+               <property name="text">
+                <string>Select path:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="1">
+              <widget class="ctkComboBox" name="selectPathByPlaneComboBox"/>
+             </item>
+             <item row="2" column="0" colspan="2">
+              <widget class="ctkSliderWidget" name="pathByPlaneSliderWidget"/>
+             </item>
+             <item row="3" column="0" colspan="2">
+              <widget class="ctkPushButton" name="cutAbovePushButton">
+               <property name="text">
+                <string>Cut above</string>
+               </property>
+              </widget>
+             </item>
+             <item row="4" column="0" colspan="2">
+              <widget class="ctkPushButton" name="cutBelowPushButton">
+               <property name="text">
+                <string>Cut below</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="QGroupBox" name="byBoxGroupBox">
+            <property name="title">
+             <string>By box</string>
+            </property>
+            <layout class="QFormLayout" name="formLayout_22">
+             <item row="0" column="0">
+              <widget class="ctkCheckBox" name="showBoxCheckBox">
+               <property name="text">
+                <string>Show box</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0">
+              <widget class="QLabel" name="selectPathByBoxLabel">
+               <property name="text">
+                <string>Select path:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="1">
+              <widget class="ctkComboBox" name="selectPathByBoxComboBox"/>
+             </item>
+             <item row="2" column="0" colspan="2">
+              <widget class="ctkSliderWidget" name="pathByBoxSliderWidget"/>
+             </item>
+             <item row="3" column="0" colspan="2">
+              <widget class="ctkPushButton" name="cutBoxPushButton">
+               <property name="text">
+                <string>Cut within box</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+        <widget class="QWidget" name="extractCenterlinesTab">
+         <attribute name="title">
+          <string>Extract center lines</string>
+         </attribute>
+         <layout class="QVBoxLayout" name="verticalLayout_5">
+          <item>
+           <widget class="ctkPushButton" name="extractCenterlinesPushButton">
+            <property name="text">
+             <string>Extract centerlines</string>
             </property>
            </widget>
           </item>
          </layout>
         </widget>
-       </item>
-      </layout>
-     </widget>
-     <widget class="QWidget" name="extractCenterlinesTab">
-      <attribute name="title">
-       <string>Extract center lines</string>
-      </attribute>
-      <layout class="QVBoxLayout" name="verticalLayout_5">
-       <item>
-        <widget class="ctkPushButton" name="extractCenterlinesPushButton">
-         <property name="text">
-          <string>Extract centerlines</string>
-         </property>
-        </widget>
-       </item>
-      </layout>
-     </widget>
+       </widget>
+      </item>
+     </layout>
     </widget>
    </item>
    <item>
