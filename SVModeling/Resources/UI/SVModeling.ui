@@ -98,7 +98,13 @@
       <item>
        <widget class="QTableWidget" name="faceListTableWidget">
         <property name="toolTip">
-         <string>Faces of the selected model. Edit a name, tick V to show a face, double-click C to change its color.</string>
+         <string>Faces of the selected model. Edit a name, tick V to show a face, double-click C to change its color. Selected faces are shown yellow on the model.</string>
+        </property>
+        <property name="selectionMode">
+         <enum>QAbstractItemView::ExtendedSelection</enum>
+        </property>
+        <property name="selectionBehavior">
+         <enum>QAbstractItemView::SelectRows</enum>
         </property>
        </widget>
       </item>

@@ -174,6 +174,9 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic = None
         self._parameterNode = None
         self._parameterNodeGuiTag = None
+        # Own (r, g, b) of each face shown yellow, by face ID, and the color table they belong to.
+        self._highlightedFaceColors = {}
+        self._highlightedColorTableNode = None
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -207,6 +210,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             faceTable.horizontalHeader().setSectionResizeMode(column, qt.QHeaderView.ResizeToContents)
         faceTable.itemChanged.connect(self.onFaceItemChanged)
         faceTable.cellDoubleClicked.connect(self.onFaceCellDoubleClicked)
+        faceTable.itemSelectionChanged.connect(self._updateFaceHighlight)
 
         # These connections ensure that we update parameter node when scene is closed
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartCloseEvent, self.onSceneStartClose)
@@ -229,6 +233,8 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def exit(self) -> None:
         """Called each time the user opens a different module."""
+        # Faces are highlighted only while this module is shown.
+        self.ui.faceListTableWidget.clearSelection()
         # Do not react to parameter node changes (GUI will be updated when the user enters into the module)
         if self._parameterNode:
             self._parameterNode.disconnectGui(self._parameterNodeGuiTag)
@@ -288,7 +294,10 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onCreateModelButtonClicked(self) -> None:
         """Generates the selected model from the contour groups chosen in a
-        SegmentationSelectionDialog."""
+        SegmentationSelectionDialog.
+
+        If the vessels are not intersecting, or a vessel end may not be enclosed in another vessel,
+        the faces to check are selected in the face list and a warning lists them."""
         modelNode = self.ui.inputModelSelector.currentNode()
         svHomeLogic = slicer.util.getModuleLogic("SVHome")
         projectItemID = svHomeLogic.get_active_project_item_id()
@@ -297,14 +306,75 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         returncode, usedGroupItemIDs, numSamplingPts, uniformParameters = dlg.customexec_()
         if not returncode:
             return
+        faceTable = self.ui.faceListTableWidget
+        # Highlighted faces get their own colors back before the faces are redefined.
+        faceTable.clearSelection()
+        check = None
         with slicer.util.tryWithErrorDisplay(_("Failed to create model."), waitCursor=True):
-            self.logic.generatePolydataModel(modelNode, usedGroupItemIDs, numSamplingPts, uniformParameters)
+            check = self.logic.generatePolydataModel(modelNode, usedGroupItemIDs, numSamplingPts, uniformParameters)
         self._updateModelDetails()
+        if check is None or not (check["pieces"] or check["capFaceIDs"]):
+            return
+
+        # Populate warning message if the unioned model is in separate pieces or has more caps than expected.
+        # Select the faces to check in the face list.
+        faceIDsToCheck = check["separateFaceIDs"] + check["capFaceIDs"]
+        for row in range(faceTable.rowCount):
+            if faceTable.item(row, 0).data(qt.Qt.UserRole) in faceIDsToCheck:
+                faceTable.selectionModel().select(
+                    faceTable.model().index(row, 0), qt.QItemSelectionModel.Select | qt.QItemSelectionModel.Rows
+                )
+
+        colorTableNode = faceColorTable(modelNode)
+        problems = []
+        details = []
+        if check["pieces"]:
+            problems.append(
+                _("The model is in {count} separate pieces. Some vessels do not intersect any other vessel.").format(
+                    count=len(check["pieces"])
+                )
+            )
+            details += [f"Piece {i}: {', '.join(names)}" for i, names in enumerate(check["pieces"], start=1)]
+        if check["capFaceIDs"]:
+            problems.append(_("There may be vessels with an end not fully enclosed in an intersecting vessel."))
+            details += [colorTableNode.GetColorName(faceID) for faceID in check["capFaceIDs"]]
+        problems.append(_("Please check the faces listed under Details and highlighted in the face list."))
+        slicer.util.warningDisplay(
+            "\n\n".join(problems),
+            windowTitle=_("A problem was encountered when creating the model"),
+            detailedText="\n".join(details),
+        )
+
+    def _updateFaceHighlight(self) -> None:
+        """Shows the faces selected in the face list yellow on the model.
+
+        A highlighted face is yellow in the face color table, so its own color is kept in
+        _highlightedFaceColors and put back once it is no longer selected."""
+
+        # Reset the colors of previously highlighted faces
+        rgba = [0.0] * 4
+        for faceID, color in self._highlightedFaceColors.items():
+            self._highlightedColorTableNode.GetColor(faceID, rgba)
+            self._highlightedColorTableNode.SetColor(faceID, *color, rgba[3])
+        self._highlightedFaceColors = {}
+
+        faceTable = self.ui.faceListTableWidget
+        modelNode = self.ui.inputModelSelector.currentNode()
+        self._highlightedColorTableNode = faceColorTable(modelNode) if modelNode else None
+
+        # Highlight the newly selected faces. Their own colors are kept in _highlightedFaceColors
+        for row in {item.row() for item in faceTable.selectedItems()}:
+            faceID = faceTable.item(row, 0).data(qt.Qt.UserRole)
+            self._highlightedColorTableNode.GetColor(faceID, rgba)
+            self._highlightedFaceColors[faceID] = tuple(rgba[:3])
+            self._highlightedColorTableNode.SetColor(faceID, 1.0, 1.0, 0.0, rgba[3])
 
     def _populateFaceTable(self, *args) -> None:
         """Rebuilds the face list from the selected model's faces: name, type, a visibility checkbox
         and a color swatch per face. Empty if no model is selected or the model has no faces."""
         faceTable = self.ui.faceListTableWidget
+        # Highlighted faces get their own colors back, which the swatches show.
+        faceTable.clearSelection()
         modelNode = self.ui.inputModelSelector.currentNode()
         colorTableNode = faceColorTable(modelNode) if modelNode else None
         wasBlocked = faceTable.blockSignals(True)
@@ -350,17 +420,22 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             colorTableNode.SetColor(faceID, rgba[0], rgba[1], rgba[2], alpha)
 
     def onFaceCellDoubleClicked(self, row: int, column: int) -> None:
-        """Picks a new color for a face when its color swatch is double-clicked."""
+        """Picks a new color for a face when its color swatch is double-clicked. A highlighted face
+        stays yellow on the model and takes the new color once it is no longer selected."""
         if column != 3:
             return
         colorTableNode = faceColorTable(self.ui.inputModelSelector.currentNode())
         faceID = self.ui.faceListTableWidget.item(row, 0).data(qt.Qt.UserRole)
         rgba = [0.0] * 4
         colorTableNode.GetColor(faceID, rgba)
-        color = qt.QColorDialog.getColor(qt.QColor.fromRgbF(rgba[0], rgba[1], rgba[2]), slicer.util.mainWindow())
+        rgb = self._highlightedFaceColors.get(faceID, rgba[:3])
+        color = qt.QColorDialog.getColor(qt.QColor.fromRgbF(*rgb), slicer.util.mainWindow())
         if not color.isValid():
             return
-        colorTableNode.SetColor(faceID, color.redF(), color.greenF(), color.blueF(), rgba[3])
+        if faceID in self._highlightedFaceColors:
+            self._highlightedFaceColors[faceID] = (color.redF(), color.greenF(), color.blueF())
+        else:
+            colorTableNode.SetColor(faceID, color.redF(), color.greenF(), color.blueF(), rgba[3])
         self.ui.faceListTableWidget.item(row, 3).setBackground(qt.QBrush(color))
 
     def setParameterNode(self, inputParameterNode: SVModelingParameterNode | None) -> None:
@@ -407,13 +482,21 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
 
     def generatePolydataModel(
         self, modelNode, groupItemIDs: list[int], numSamplingPts: int, uniformParameters: dict[str, str] | None = None
-    ) -> None:
+    ) -> dict:
         """Lofts each contour group into a capped vessel surface, unions them, and sets the result as
         modelNode's surface.
 
         Each group is lofted with uniformParameters if given, otherwise with its own lofting parameters.
         These choices are set as modelNode attributes (see set_model_node_attributes).
         Raises ValueError if a group cannot be lofted.
+
+        Returns what to check in the model, as a dict with:
+        - pieces: the group names of each separate piece, if the vessels do not all intersect into
+          one. Empty for a model in one piece.
+        - separateFaceIDs: the faces of the groups outside the piece with the most groups.
+        - capFaceIDs: both caps of each vessel that kept both, in a piece with more caps than the
+          one extra expected when every branch has an end inside another vessel. As in SimVascular,
+          this marks a vessel end that may not be fully enclosed.
         """
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         numGroups = len(groupItemIDs)
@@ -447,7 +530,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
             faces[2 * numGroups + i] = {"name": f"cap_{groupName}_2", "type": "cap"}
             surfaces.append(surface)
 
-        unioned = self.unionLoftedSurfaces(surfaces)
+        unioned, pieces = self.unionLoftedSurfaces(surfaces)
 
         # The union does not carry cell data over.
         lofted = vtk.vtkAppendPolyData()
@@ -458,12 +541,35 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
 
         modelNode.SetAndObservePolyData(unioned)
         modelNode.CreateDefaultDisplayNodes()
-        # The union removes whatever lies inside another vessel, which can be a whole cap.
-        remainingFaceIDs = set(vtk_to_numpy(unioned.GetCellData().GetArray("ModelFaceID")).tolist())
-        updateFaceColorTable(modelNode, {faceID: face for faceID, face in faces.items() if faceID in remainingFaceIDs})
-        set_model_node_attributes(
-            modelNode, [shNode.GetItemName(groupItemID) for groupItemID in groupItemIDs], numSamplingPts, uniformParameters
-        )
+        # The faces that still have cells in the model. The union removes whatever lies inside
+        # another vessel, so a cap buried in another vessel is no longer a face.
+        faceIDsInModel = set(vtk_to_numpy(unioned.GetCellData().GetArray("ModelFaceID")).tolist())
+        updateFaceColorTable(modelNode, {faceID: face for faceID, face in faces.items() if faceID in faceIDsInModel})
+        groupNames = [shNode.GetItemName(groupItemID) for groupItemID in groupItemIDs]
+        set_model_node_attributes(modelNode, groupNames, numSamplingPts, uniformParameters)
+
+        separateFaceIDs = []
+        capFaceIDs = []
+        largestPiece = max(pieces, key=len)
+        for piece in pieces:
+            pieceFaceIDs = [
+                faceID
+                for index in piece
+                for faceID in (index + 1, numGroups + index + 1, 2 * numGroups + index + 1)
+                if faceID in faceIDsInModel
+            ]
+            if piece is not largestPiece:
+                separateFaceIDs += pieceFaceIDs
+            elif len(pieceFaceIDs) > 2 * len(piece) + 1:
+                for index in piece:
+                    caps = [numGroups + index + 1, 2 * numGroups + index + 1]
+                    if faceIDsInModel.issuperset(caps):
+                        capFaceIDs += caps
+        return {
+            "pieces": [[groupNames[index] for index in piece] for piece in pieces] if len(pieces) > 1 else [],
+            "separateFaceIDs": separateFaceIDs,
+            "capFaceIDs": capFaceIDs,
+        }
 
     def transferFaceLabels(self, sourcePolyData, targetPolyData, faceIdArrayName: str) -> None:
         """Give every cell of targetPolyData the face ID of the nearest cell of sourcePolyData, as a
@@ -491,25 +597,29 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
             faceIdArray.SetValue(cellIndex, sourceFaceIds.GetValue(sourceCellId.get()))
         targetPolyData.GetCellData().AddArray(faceIdArray)
 
-    def unionLoftedSurfaces(self, surfaces: list) -> vtk.vtkPolyData:
+    def unionLoftedSurfaces(self, surfaces: list) -> tuple[vtk.vtkPolyData, list[list[int]]]:
         """Boolean union of closed triangulated surfaces into one polydata.
 
         Surfaces that intersect are merged into one solid; a surface that intersects no other is
         kept as a separate piece of the output. Raises RuntimeError if a boolean operation fails.
+
+        Returns the polydata and its pieces, each the list of indices of the surfaces merged into it.
         """
         appender = vtk.vtkAppendPolyData()
-        remaining = list(surfaces)
+        pieces = []
+        remaining = list(range(len(surfaces)))
         while remaining:
             # Grow one solid from the first remaining surface. Sweeps repeat until one merges
             # nothing, since a surface may only intersect the solid once another has been merged.
-            solid = remaining.pop(0)
+            piece = [remaining.pop(0)]
+            solid = surfaces[piece[0]]
             merged = True
             while merged:
                 merged = False
-                for surface in list(remaining):
+                for index in list(remaining):
                     boolean = vtk.vtkLoopBooleanPolyDataFilter()
                     boolean.SetInputData(0, solid)
-                    boolean.SetInputData(1, surface)
+                    boolean.SetInputData(1, surfaces[index])
                     boolean.SetOperationToUnion()
                     boolean.Update()
                     if boolean.GetStatus() != 1:
@@ -517,11 +627,13 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
                     if boolean.GetNumberOfIntersectionPoints() == 0 or boolean.GetNumberOfIntersectionLines() == 0:
                         continue
                     solid = boolean.GetOutput()
-                    remaining.remove(surface)
+                    remaining.remove(index)
+                    piece.append(index)
                     merged = True
             appender.AddInputData(solid)
+            pieces.append(piece)
         appender.Update()
-        return appender.GetOutput()
+        return appender.GetOutput(), pieces
 
 
 #
