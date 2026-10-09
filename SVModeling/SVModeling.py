@@ -193,6 +193,9 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # Connections
         self.ui.inputModelSelector.currentNodeChanged.connect(self._updateModelDetails)
         self.ui.inputModelSelector.nodeAddedByUser.connect(self.onModelNodeAddedByUser)
+        self.ui.modelVisibilityCheckBox.toggled.connect(self.onModelVisibilityToggled)
+        self.ui.modelOpacitySliderWidget.valueChanged.connect(self.onModelOpacityChanged)
+        self.ui.modelRepresentationComboBox.currentIndexChanged.connect(self.onModelRepresentationChanged)
 
         # Face list. Each row's face ID is kept as the name item's user data.
         faceTable = self.ui.faceListTableWidget
@@ -286,9 +289,52 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         while a model is selected."""
         modelNode = self.ui.inputModelSelector.currentNode()
         self.ui.createModelPushButton.enabled = modelNode is not None
+        # The Display controls follow the model's display node, which can be changed outside this module.
+        displayNode = modelNode.GetDisplayNode() if modelNode else None
+        self.removeObservers(self.onModelDisplayNodeModified)
+        if displayNode:
+            self.addObserver(displayNode, vtk.vtkCommand.ModifiedEvent, self.onModelDisplayNodeModified)
+        self._updateModelDisplayControls()
         segmentationNames = json.loads(modelNode.GetAttribute("SVModeling.Segmentations") or "[]") if modelNode else []
         self.ui.modelSegmentationsLabel.text = ", ".join(segmentationNames)
         self._populateFaceTable()
+
+    def onModelDisplayNodeModified(self, caller=None, event=None) -> None:
+        self._updateModelDisplayControls()
+
+    def _updateModelDisplayControls(self) -> None:
+        """Shows the selected model's visibility, opacity and representation in the Display controls.
+        They are disabled for a model with no display node, which is one with no surface yet."""
+        modelNode = self.ui.inputModelSelector.currentNode()
+        displayNode = modelNode.GetDisplayNode() if modelNode else None
+        self.ui.displayGroupBox.enabled = displayNode is not None
+        if displayNode is None:
+            return
+        representation = displayNode.GetRepresentation()
+        if representation == slicer.vtkMRMLDisplayNode.SurfaceRepresentation and displayNode.GetEdgeVisibility():
+            representation = 3
+        for control, name, value in (
+            (self.ui.modelVisibilityCheckBox, "checked", bool(displayNode.GetVisibility())),
+            (self.ui.modelOpacitySliderWidget, "value", displayNode.GetOpacity()),
+            (self.ui.modelRepresentationComboBox, "currentIndex", representation),
+        ):
+            wasBlocked = control.blockSignals(True)
+            setattr(control, name, value)
+            control.blockSignals(wasBlocked)
+
+    def onModelVisibilityToggled(self, visible: bool) -> None:
+        self.ui.inputModelSelector.currentNode().GetDisplayNode().SetVisibility(visible)
+
+    def onModelOpacityChanged(self, opacity: float) -> None:
+        self.ui.inputModelSelector.currentNode().GetDisplayNode().SetOpacity(opacity)
+
+    def onModelRepresentationChanged(self, index: int) -> None:
+        """Applies the representation chosen in modelRepresentationComboBox. Its first three items
+        are in the order of vtkMRMLDisplayNode's representations (points, wireframe, surface); the
+        fourth is a surface with its edges drawn."""
+        displayNode = self.ui.inputModelSelector.currentNode().GetDisplayNode()
+        displayNode.SetRepresentation(min(index, slicer.vtkMRMLDisplayNode.SurfaceRepresentation))
+        displayNode.SetEdgeVisibility(index == 3)
 
     def onCreateModelButtonClicked(self) -> None:
         """Generates the selected model from the contour groups chosen in a

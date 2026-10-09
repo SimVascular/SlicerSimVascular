@@ -90,6 +90,85 @@
     </layout>
    </item>
    <item>
+    <widget class="QGroupBox" name="displayGroupBox">
+     <property name="title">
+      <string>Display Settings</string>
+     </property>
+     <layout class="QFormLayout" name="displayFormLayout">
+      <item row="0" column="0" colspan="2">
+       <widget class="QCheckBox" name="modelVisibilityCheckBox">
+        <property name="toolTip">
+         <string>Show the selected model in the 3D views.</string>
+        </property>
+        <property name="text">
+         <string>Visible</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="modelOpacityLabel">
+        <property name="text">
+         <string>Opacity:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="ctkSliderWidget" name="modelOpacitySliderWidget">
+        <property name="toolTip">
+         <string>Opacity of the selected model. A face hidden in the face list stays hidden.</string>
+        </property>
+        <property name="decimals">
+         <number>2</number>
+        </property>
+        <property name="singleStep">
+         <double>0.100000000000000</double>
+        </property>
+        <property name="maximum">
+         <double>1.000000000000000</double>
+        </property>
+        <property name="value">
+         <double>1.000000000000000</double>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="0">
+       <widget class="QLabel" name="modelRepresentationLabel">
+        <property name="text">
+         <string>Representation:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="1">
+       <widget class="QComboBox" name="modelRepresentationComboBox">
+        <property name="toolTip">
+         <string>How the surface of the selected model is drawn.</string>
+        </property>
+        <item>
+         <property name="text">
+          <string>Points</string>
+         </property>
+        </item>
+        <item>
+         <property name="text">
+          <string>Wireframe</string>
+         </property>
+        </item>
+        <item>
+         <property name="text">
+          <string>Surface</string>
+         </property>
+        </item>
+        <item>
+         <property name="text">
+          <string>Surface with edges</string>
+         </property>
+        </item>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
     <widget class="ctkCollapsibleButton" name="faceListCollapsibleButton">
      <property name="text">
       <string>Face List</string>
