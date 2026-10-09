@@ -6,8 +6,8 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>500</width>
-    <height>1792</height>
+    <width>617</width>
+    <height>1962</height>
    </rect>
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
@@ -210,7 +210,7 @@
       <item>
        <widget class="QTabWidget" name="faceListOperationsTabWidget">
         <property name="currentIndex">
-         <number>2</number>
+         <number>0</number>
         </property>
         <widget class="QWidget" name="faceOpsTab">
          <attribute name="title">
@@ -219,6 +219,9 @@
          <layout class="QFormLayout" name="formLayout_10">
           <item row="0" column="1">
            <widget class="ctkPushButton" name="deletePushButton">
+            <property name="toolTip">
+             <string>Delete the faces selected in the face list, leaving holes in the model.</string>
+            </property>
             <property name="text">
              <string>Delete</string>
             </property>
@@ -226,6 +229,9 @@
           </item>
           <item row="1" column="1">
            <widget class="ctkPushButton" name="fillHoleswIDsPushButton">
+            <property name="toolTip">
+             <string>Fill every hole in the model. Each fill becomes a new cap face.</string>
+            </property>
             <property name="text">
              <string>Fill Holes with IDs</string>
             </property>
@@ -233,6 +239,9 @@
           </item>
           <item row="2" column="1">
            <widget class="ctkPushButton" name="combinePushButton">
+            <property name="toolTip">
+             <string>Merge the faces selected in the face list into the first of them.</string>
+            </property>
             <property name="text">
              <string>Combine</string>
             </property>
@@ -245,9 +254,9 @@
             </property>
             <layout class="QGridLayout" name="gridLayout_4">
              <item row="0" column="1">
-              <widget class="QLabel" name="sizeLabel">
-               <property name="text">
-                <string>TextLabel</string>
+              <widget class="QLineEdit" name="edgeSizeLineEdit">
+               <property name="toolTip">
+                <string>Edge size to remesh the selected faces to.</string>
                </property>
               </widget>
              </item>
@@ -282,10 +291,32 @@
               </widget>
              </item>
              <item row="0" column="1">
-              <widget class="ctkDoubleSpinBox" name="sepAngleDoubleSpinBox"/>
+              <widget class="ctkDoubleSpinBox" name="sepAngleDoubleSpinBox">
+               <property name="toolTip">
+                <string>Angle in degrees between neighboring cells above which they are in different faces.</string>
+               </property>
+               <property name="decimals">
+                <number>0</number>
+               </property>
+               <property name="minimum">
+                <double>1.000000000000000</double>
+               </property>
+               <property name="maximum">
+                <double>90.000000000000000</double>
+               </property>
+               <property name="singleStep">
+                <double>10.000000000000000</double>
+               </property>
+               <property name="value">
+                <double>45.000000000000000</double>
+               </property>
+              </widget>
              </item>
              <item row="2" column="0" colspan="2">
               <widget class="ctkPushButton" name="extractFacesPushButton">
+               <property name="toolTip">
+                <string>Replace the faces of the model with the regions its surface divides into at the separation angle.</string>
+               </property>
                <property name="text">
                 <string>Extract faces</string>
                </property>

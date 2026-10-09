@@ -16,7 +16,19 @@ from SVSegmentationLib.contours import LOFTING_PARAMETER_DEFAULTS, get_lofting_p
 from SVSegmentationLib.lofting import loft_contour_group
 from SVSegmentationLib.lofting_parameters_dialog import LoftingParametersDialog
 from SVModelingLib.model_io import read_legacy_model_file
-from SVModelingLib.models import faceColorTable, set_model_node_attributes, updateFaceColorTable
+from SVModelingLib.model_operations import (
+    combine_faces,
+    delete_faces,
+    extract_faces,
+    fill_holes_with_ids,
+    remesh_faces,
+)
+from SVModelingLib.models import (
+    faceColorTable,
+    getModelFaceSettings,
+    set_model_node_attributes,
+    updateFaceColorTable,
+)
 
 
 #
@@ -205,6 +217,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         faceTable.itemChanged.connect(self.onFaceItemChanged)
         faceTable.cellDoubleClicked.connect(self.onFaceCellDoubleClicked)
         faceTable.itemSelectionChanged.connect(self._updateFaceHighlight)
+        faceTable.itemSelectionChanged.connect(self._updateFaceOpsButtons)
 
         # These connections ensure that we update parameter node when scene is closed
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartCloseEvent, self.onSceneStartClose)
@@ -213,6 +226,18 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         # Buttons
         self.ui.createModelPushButton.clicked.connect(self.onCreateModelButtonClicked)
+        self.ui.deletePushButton.clicked.connect(
+            lambda: self._applyModelOperation(delete_faces, faceIDs=self._selectedFaceIDs())
+        )
+        self.ui.fillHoleswIDsPushButton.clicked.connect(lambda: self._applyModelOperation(fill_holes_with_ids))
+        self.ui.combinePushButton.clicked.connect(
+            lambda: self._applyModelOperation(combine_faces, faceIDs=self._selectedFaceIDs())
+        )
+        self.ui.estimateSizePushButton.clicked.connect(self.onEstimateSizeButtonClicked)
+        self.ui.remeshPushButton.clicked.connect(self.onRemeshButtonClicked)
+        self.ui.extractFacesPushButton.clicked.connect(
+            lambda: self._applyModelOperation(extract_faces, angle=self.ui.sepAngleDoubleSpinBox.value)
+        )
 
         # Make sure parameter node is initialized (needed for module reload)
         self.initializeParameterNode()
@@ -298,6 +323,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         segmentationNames = json.loads(modelNode.GetAttribute("SVModeling.Segmentations") or "[]") if modelNode else []
         self.ui.modelSegmentationsLabel.text = ", ".join(segmentationNames)
         self._populateFaceTable()
+        self._updateFaceOpsButtons()
 
     def onModelDisplayNodeModified(self, caller=None, event=None) -> None:
         self._updateModelDisplayControls()
@@ -389,6 +415,46 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             detailedText="\n".join(details),
         )
 
+    def _selectedFaceIDs(self) -> list[int]:
+        """Returns the face IDs of the rows selected in the face list, in row order."""
+        faceTable = self.ui.faceListTableWidget
+        rows = sorted({item.row() for item in faceTable.selectedItems()})
+        return [faceTable.item(row, 0).data(qt.Qt.UserRole) for row in rows]
+
+    def _applyModelOperation(self, operation, **parameters) -> None:
+        """Applies a model operation (see SVModelingLib/model_operations.py) to the selected model
+        and shows the resulting faces."""
+        # Highlighted faces get their own colors back before the operation reads the faces.
+        self.ui.faceListTableWidget.clearSelection()
+        with slicer.util.tryWithErrorDisplay(_("Failed to apply the operation to the model."), waitCursor=True):
+            self.logic.applyModelOperation(self.ui.inputModelSelector.currentNode(), operation, **parameters)
+        self._updateModelDetails()
+
+    def onEstimateSizeButtonClicked(self) -> None:
+        """Shows the edge size estimated for remeshing the selected model."""
+        with slicer.util.tryWithErrorDisplay(_("Failed to estimate the edge size.")):
+            self.ui.edgeSizeLineEdit.text = str(self.logic.estimateEdgeSize(self.ui.inputModelSelector.currentNode()))
+
+    def onRemeshButtonClicked(self) -> None:
+        """Remeshes the faces selected in the face list to the edge size entered."""
+        try:
+            edgeSize = float(self.ui.edgeSizeLineEdit.text)
+        except ValueError:
+            slicer.util.warningDisplay(_("The edge size is not a number."))
+            return
+        self._applyModelOperation(remesh_faces, faceIDs=self._selectedFaceIDs(), edgeSize=edgeSize)
+
+    def _updateFaceOpsButtons(self) -> None:
+        """Enables each Face Ops button only while it can be applied: Delete needs a selected face,
+        Combine two, Fill Holes with IDs a model with faces and Extract faces a model with a
+        surface."""
+        modelNode = self.ui.inputModelSelector.currentNode()
+        numSelectedFaces = len(self._selectedFaceIDs())
+        self.ui.deletePushButton.enabled = numSelectedFaces >= 1
+        self.ui.combinePushButton.enabled = numSelectedFaces >= 2
+        self.ui.fillHoleswIDsPushButton.enabled = self.ui.faceListTableWidget.rowCount > 0
+        self.ui.extractFacesPushButton.enabled = modelNode is not None and modelNode.GetPolyData() is not None
+
     def _updateFaceHighlight(self) -> None:
         """Shows the faces selected in the face list yellow on the model.
 
@@ -402,13 +468,11 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self._highlightedColorTableNode.SetColor(faceID, *color, rgba[3])
         self._highlightedFaceColors = {}
 
-        faceTable = self.ui.faceListTableWidget
         modelNode = self.ui.inputModelSelector.currentNode()
         self._highlightedColorTableNode = faceColorTable(modelNode) if modelNode else None
 
         # Highlight the newly selected faces. Their own colors are kept in _highlightedFaceColors
-        for row in {item.row() for item in faceTable.selectedItems()}:
-            faceID = faceTable.item(row, 0).data(qt.Qt.UserRole)
+        for faceID in self._selectedFaceIDs():
             self._highlightedColorTableNode.GetColor(faceID, rgba)
             self._highlightedFaceColors[faceID] = tuple(rgba[:3])
             self._highlightedColorTableNode.SetColor(faceID, 1.0, 1.0, 0.0, rgba[3])
@@ -614,6 +678,22 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
             "capFaceIDs": capFaceIDs,
         }
 
+    def applyModelOperation(self, modelNode, operation, **parameters) -> None:
+        """Replaces modelNode's surface and faces with the result of operation, one of the functions
+        of SVModelingLib/model_operations.py, called with parameters. The operation works on a copy
+        of the surface, so the model is unchanged if it raises."""
+        surface = vtk.vtkPolyData()
+        surface.DeepCopy(modelNode.GetPolyData())
+        surface, faces = operation(surface, getModelFaceSettings(modelNode), **parameters)
+        modelNode.SetAndObservePolyData(surface)
+        modelNode.CreateDefaultDisplayNodes()
+        updateFaceColorTable(modelNode, faces)
+
+    def estimateEdgeSize(self, modelNode) -> float:
+        """Returns an edge size for remeshing modelNode, suited to its smallest face. SimVascular
+        uses sqrt(smallest face area / pi) / 2.5."""
+        raise NotImplementedError("Estimating the edge size is not yet implemented.")
+
     def transferFaceLabels(self, sourcePolyData, targetPolyData, faceIdArrayName: str) -> None:
         """Give every cell of targetPolyData the face ID of the nearest cell of sourcePolyData, as a
         cell array named faceIdArrayName. From SlicerExtension-VMTK's ClipVessel module, but nearest
@@ -669,7 +749,14 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
                         raise RuntimeError("The Boolean union has failed.")
                     if boolean.GetNumberOfIntersectionPoints() == 0 or boolean.GetNumberOfIntersectionLines() == 0:
                         continue
-                    solid = boolean.GetOutput()
+                    # The boolean output does not share points between the parts it was cut into,
+                    # which would leave the solid open along their edges.
+                    clean = vtk.vtkCleanPolyData()
+                    clean.SetInputConnection(boolean.GetOutputPort())
+                    clean.ConvertLinesToPointsOff()
+                    clean.ConvertPolysToLinesOff()
+                    clean.Update()
+                    solid = clean.GetOutput()
                     remaining.remove(index)
                     piece.append(index)
                     merged = True

@@ -61,6 +61,27 @@ def faceColorTable(modelNode) -> "slicer.vtkMRMLColorTableNode | None":
     return colorNode
 
 
+def getModelFaceSettings(modelNode) -> dict[int, dict]:
+    """Returns a model's faces as updateFaceColorTable takes them: each face ID with the face's
+    "name", "type", "color", "visible" and "opacity". Empty if the model has no faces defined."""
+    colorTableNode = faceColorTable(modelNode)
+    if colorTableNode is None:
+        return {}
+    faces = {}
+    rgba = [0.0] * 4
+    for faceID, faceType in json.loads(modelNode.GetAttribute("SVModeling.FaceTypes")).items():
+        faceID = int(faceID)
+        colorTableNode.GetColor(faceID, rgba)
+        faces[faceID] = {
+            "name": colorTableNode.GetColorName(faceID),
+            "type": faceType,
+            "color": tuple(rgba[:3]),
+            "visible": rgba[3] > 0,
+            "opacity": rgba[3] or 1.0,
+        }
+    return faces
+
+
 def updateFaceColorTable(modelNode, faces: dict[int, dict]) -> None:
     """Define a model's faces and color the model by them.
 
@@ -81,7 +102,7 @@ def updateFaceColorTable(modelNode, faces: dict[int, dict]) -> None:
         colorTableNode.SetTypeToUser()
         colorTableNode.SetAttribute("SVModelFaces", "1")
 
-    numberOfColors = max(faces) + 1
+    numberOfColors = max(faces, default=0) + 1
     wasModifying = colorTableNode.StartModify()
     colorTableNode.SetNumberOfColors(numberOfColors)
     for faceID in range(numberOfColors):
