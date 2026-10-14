@@ -440,19 +440,24 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         try:
             edgeSize = float(self.ui.edgeSizeLineEdit.text)
         except ValueError:
-            slicer.util.warningDisplay(_("The edge size is not a number."))
+            edgeSize = 0.0
+        if edgeSize <= 0:
+            slicer.util.warningDisplay(_("The edge size must be a positive number."))
             return
         self._applyModelOperation(remesh_faces, faceIDs=self._selectedFaceIDs(), edgeSize=edgeSize)
 
     def _updateFaceOpsButtons(self) -> None:
-        """Enables each Face Ops button only while it can be applied: Delete needs a selected face,
-        Combine two, Fill Holes with IDs a model with faces and Extract faces a model with a
-        surface."""
+        """Enables each Face Ops button only while it can be applied: Delete and Remesh need a
+        selected face, Combine two, Fill Holes with IDs and Estimate size a model with faces and
+        Extract faces a model with a surface."""
         modelNode = self.ui.inputModelSelector.currentNode()
         numSelectedFaces = len(self._selectedFaceIDs())
+        hasFaces = self.ui.faceListTableWidget.rowCount > 0
         self.ui.deletePushButton.enabled = numSelectedFaces >= 1
         self.ui.combinePushButton.enabled = numSelectedFaces >= 2
-        self.ui.fillHoleswIDsPushButton.enabled = self.ui.faceListTableWidget.rowCount > 0
+        self.ui.remeshPushButton.enabled = numSelectedFaces >= 1
+        self.ui.estimateSizePushButton.enabled = hasFaces
+        self.ui.fillHoleswIDsPushButton.enabled = hasFaces
         self.ui.extractFacesPushButton.enabled = modelNode is not None and modelNode.GetPolyData() is not None
 
     def _updateFaceHighlight(self) -> None:
@@ -690,9 +695,21 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         updateFaceColorTable(modelNode, faces)
 
     def estimateEdgeSize(self, modelNode) -> float:
-        """Returns an edge size for remeshing modelNode, suited to its smallest face. SimVascular
-        uses sqrt(smallest face area / pi) / 2.5."""
-        raise NotImplementedError("Estimating the edge size is not yet implemented.")
+        """Returns the edge size for remeshing modelNode, suited to its smallest face. As in
+        SimVascular, it is sqrt(smallest face area / pi) / 2.5, rounded to four decimals."""
+        cellSize = vtk.vtkCellSizeFilter()
+        cellSize.SetInputData(modelNode.GetPolyData())
+        cellSize.ComputeVertexCountOff()
+        cellSize.ComputeLengthOff()
+        cellSize.ComputeVolumeOff()
+        cellSize.Update()
+        cellData = cellSize.GetOutput().GetCellData()
+        faceAreas = np.bincount(
+            vtk_to_numpy(cellData.GetArray("ModelFaceID")), weights=vtk_to_numpy(cellData.GetArray("Area"))
+        )
+        # Face IDs with no cells have no area.
+        minFaceArea = faceAreas[faceAreas > 0].min()
+        return round(float(np.sqrt(minFaceArea / np.pi) / 2.5), 4)
 
     def transferFaceLabels(self, sourcePolyData, targetPolyData, faceIdArrayName: str) -> None:
         """Give every cell of targetPolyData the face ID of the nearest cell of sourcePolyData, as a

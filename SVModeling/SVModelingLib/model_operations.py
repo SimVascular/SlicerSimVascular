@@ -7,6 +7,8 @@ faces, a dict from face ID to a dict with the face's "name" and "type" and optio
 Every operation takes a surface it may change in place, the faces and its own parameters, and
 returns the resulting (surface, faces). SVModelingLogic.applyModelOperation applies one to a model
 node.
+
+The operations use VTK and numpy only, except remesh_faces, which remeshes with the sv package.
 """
 
 import numpy as np
@@ -106,8 +108,40 @@ def fill_holes_with_ids(surface, faces: dict[int, dict]) -> tuple:
 
 def remesh_faces(surface, faces: dict[int, dict], faceIDs: list[int], edgeSize: float) -> tuple:
     """Remeshes the faces in faceIDs to triangles with edges of about edgeSize, leaving the other
-    faces as they are."""
-    raise NotImplementedError("Remeshing faces is not yet implemented.")
+    faces as they are. The cells of the other faces and the points they share with the remeshed
+    faces do not move, so a closed surface stays closed. Of the surface's arrays, only ModelFaceID
+    is kept.
+
+    The result follows SlicerExtension-VMTK's ClipVessel module, so that either module can take the
+    other's surfaces: all triangles, wound outwards, without normals arrays."""
+    import sv
+
+    # The remesher reads triangles only. Each triangle keeps the face ID of the cell it was cut from.
+    triangulate = vtk.vtkTriangleFilter()
+    triangulate.SetInputData(surface)
+    triangulate.PassLinesOff()
+    triangulate.PassVertsOff()
+    triangulate.Update()
+
+    # NOTE: Crashes
+    remeshed = sv.mesh_utils.remesh_faces(
+        surface=triangulate.GetOutput(), face_ids=[int(faceID) for faceID in faceIDs], edge_size=edgeSize
+    )
+
+    # The remeshed cells are not wound like their neighbors.
+    normals = vtk.vtkPolyDataNormals()
+    normals.SetInputData(remeshed)
+    normals.SplittingOff()
+    normals.ConsistencyOn()
+    normals.AutoOrientNormalsOn()
+    normals.ComputePointNormalsOff()
+    normals.ComputeCellNormalsOn()
+    normals.Update()
+    surface = normals.GetOutput()
+    for attributes in (surface.GetPointData(), surface.GetCellData()):
+        attributes.SetNormals(None)
+        attributes.RemoveArray("Normals")
+    return surface, faces
 
 
 def extract_faces(surface, faces: dict[int, dict], angle: float) -> tuple:
