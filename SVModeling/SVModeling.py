@@ -17,13 +17,16 @@ from SVSegmentationLib.lofting import loft_contour_group
 from SVSegmentationLib.lofting_parameters_dialog import LoftingParametersDialog
 from SVModelingLib.model_io import read_legacy_model_file
 from SVModelingLib.model_operations import (
+    butterfly_subdivide,
     combine_faces,
     cut_by_box,
     cut_by_plane,
     delete_faces,
     extract_faces,
     fill_holes_with_ids,
+    laplacian_smooth,
     remesh_faces,
+    windowed_sinc_smooth,
 )
 from SVModelingLib.models import (
     faceColorTable,
@@ -241,6 +244,27 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             lambda: self._applyModelOperation(extract_faces, angle=self.ui.sepAngleDoubleSpinBox.value)
         )
 
+        # Global Ops
+        self.ui.lapSmoothPushButton.clicked.connect(
+            lambda: self._applyModelOperation(
+                laplacian_smooth,
+                numIterations=self.ui.numItersSpinBox.value,
+                relaxationFactor=self.ui.relaxFactorDoubleSpinBox.value,
+            )
+        )
+        self.ui.wsSmoothPushButton.clicked.connect(
+            lambda: self._applyModelOperation(
+                windowed_sinc_smooth,
+                numIterations=self.ui.numItersWsSmoothSpinBox.value,
+                passBand=self.ui.bandsDoubleSpinBox.value,
+            )
+        )
+        self.ui.bfSubdividePushButton.clicked.connect(
+            lambda: self._applyModelOperation(
+                butterfly_subdivide, numSubdivisions=self.ui.numBfSubdivisionsSpinBox.value
+            )
+        )
+
         # Trim. Each path combo box item's node ID is kept as its item data.
         self.ui.inputModelSelector.currentNodeChanged.connect(self._hideTrimNodes)
         self.ui.selectPathByPlaneComboBox.currentIndexChanged.connect(
@@ -368,6 +392,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.modelSegmentationsLabel.text = ", ".join(segmentationNames)
         self._populateFaceTable()
         self._updateFaceOpsButtons()
+        self._updateGlobalOpsButtons()
         self._updateTrimControls()
 
     def onModelDisplayNodeModified(self, caller=None, event=None) -> None:
@@ -504,6 +529,14 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.estimateSizePushButton.enabled = hasFaces
         self.ui.fillHoleswIDsPushButton.enabled = hasFaces
         self.ui.extractFacesPushButton.enabled = modelNode is not None and modelNode.GetPolyData() is not None
+
+    def _updateGlobalOpsButtons(self) -> None:
+        """Enables the Global Ops buttons once a model with a surface is chosen."""
+        modelNode = self.ui.inputModelSelector.currentNode()
+        hasSurface = modelNode is not None and modelNode.GetPolyData() is not None
+        self.ui.lapSmoothPushButton.enabled = hasSurface
+        self.ui.wsSmoothPushButton.enabled = hasSurface
+        self.ui.bfSubdividePushButton.enabled = hasSurface
 
     def _trimPathNode(self, comboBox):
         """Returns the path chosen in one of the Trim tab's path combo boxes, or None."""

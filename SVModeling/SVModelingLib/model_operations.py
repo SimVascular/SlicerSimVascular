@@ -27,6 +27,14 @@ def _setFaceIDs(surface, faceIDs) -> None:
     surface.GetCellData().AddArray(faceIDArray)
 
 
+def _removeNormals(surface) -> None:
+    """Removes surface's point and cell normals, which no longer fit once points have moved or
+    been added."""
+    for attributes in (surface.GetPointData(), surface.GetCellData()):
+        attributes.SetNormals(None)
+        attributes.RemoveArray("Normals")
+
+
 def _cellRegions(surface) -> np.ndarray:
     """Returns the index, from 0, of the connected region each cell of surface is in. Cells are
     connected when they share a point."""
@@ -126,7 +134,6 @@ def remesh_faces(surface, faces: dict[int, dict], faceIDs: list[int], edgeSize: 
     triangulate.PassVertsOff()
     triangulate.Update()
 
-    # NOTE: Crashes
     remeshed = sv.mesh_utils.remesh_faces(
         surface=triangulate.GetOutput(), face_ids=[int(faceID) for faceID in faceIDs], edge_size=edgeSize
     )
@@ -141,9 +148,52 @@ def remesh_faces(surface, faces: dict[int, dict], faceIDs: list[int], edgeSize: 
     normals.ComputeCellNormalsOn()
     normals.Update()
     surface = normals.GetOutput()
-    for attributes in (surface.GetPointData(), surface.GetCellData()):
-        attributes.SetNormals(None)
-        attributes.RemoveArray("Normals")
+    _removeNormals(surface)
+    return surface, faces
+
+
+def laplacian_smooth(surface, faces: dict[int, dict], numIterations: int, relaxationFactor: float) -> tuple:
+    """Moves each point towards the mean of its neighbors, numIterations times by relaxationFactor
+    of the distance. Edges between faces are smoothed like any other point, and the rims of an open
+    surface stay where they are."""
+    smoother = vtk.vtkSmoothPolyDataFilter()
+    smoother.SetInputData(surface)
+    smoother.SetNumberOfIterations(numIterations)
+    smoother.SetRelaxationFactor(relaxationFactor)
+    smoother.FeatureEdgeSmoothingOff()
+    smoother.BoundarySmoothingOff()
+    smoother.Update()
+    surface = smoother.GetOutput()
+    _removeNormals(surface)
+    return surface, faces
+
+
+def windowed_sinc_smooth(surface, faces: dict[int, dict], numIterations: int, passBand: float) -> tuple:
+    """Smooths the surface with a windowed sinc filter, which shrinks it less than Laplacian
+    smoothing. A lower passBand smooths more. Edges between faces are smoothed like any other
+    point, and the rims of an open surface stay where they are."""
+    smoother = vtk.vtkWindowedSincPolyDataFilter()
+    smoother.SetInputData(surface)
+    smoother.SetNumberOfIterations(numIterations)
+    smoother.SetPassBand(passBand)
+    smoother.FeatureEdgeSmoothingOff()
+    smoother.BoundarySmoothingOff()
+    smoother.Update()
+    surface = smoother.GetOutput()
+    _removeNormals(surface)
+    return surface, faces
+
+
+def butterfly_subdivide(surface, faces: dict[int, dict], numSubdivisions: int) -> tuple:
+    """Splits every triangle into four, numSubdivisions times. The new points lie on a smooth
+    surface through the old ones, and each new triangle keeps the face of the triangle it came
+    from. The surface must be all triangles, as models made here are."""
+    subdivide = vtk.vtkButterflySubdivisionFilter()
+    subdivide.SetInputData(surface)
+    subdivide.SetNumberOfSubdivisions(numSubdivisions)
+    subdivide.Update()
+    surface = subdivide.GetOutput()
+    _removeNormals(surface)
     return surface, faces
 
 

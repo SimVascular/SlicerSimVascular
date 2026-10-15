@@ -347,7 +347,10 @@
            </widget>
           </item>
           <item>
-           <widget class="QGroupBox" name="remeshGlobalGroupBox">
+           <widget class="ctkCollapsibleGroupBox" name="remeshGlobalGroupBox">
+            <property name="toolTip">
+             <string>Remeshing: remeshes the whole surface to triangles of about the target edge size.</string>
+            </property>
             <property name="title">
              <string>Remesh</string>
             </property>
@@ -360,7 +363,11 @@
               </widget>
              </item>
              <item row="0" column="1">
-              <widget class="ctkFittedTextBrowser" name="targetEdgeSizeFittedTextBrowser"/>
+              <widget class="QLineEdit" name="targetEdgeSizeLineEdit">
+               <property name="text">
+                <string>0.25</string>
+               </property>
+              </widget>
              </item>
              <item row="2" column="0" colspan="2">
               <widget class="ctkPushButton" name="remeshGlobalPushButton">
@@ -380,7 +387,10 @@
            </widget>
           </item>
           <item>
-           <widget class="QGroupBox" name="decimationGroupBox">
+           <widget class="ctkCollapsibleGroupBox" name="decimationGroupBox">
+            <property name="toolTip">
+             <string>Decimation: removes the target fraction of the triangles.</string>
+            </property>
             <property name="title">
              <string>Decimation</string>
             </property>
@@ -393,7 +403,20 @@
               </widget>
              </item>
              <item row="0" column="1">
-              <widget class="ctkDoubleSpinBox" name="targetRateDoubleSpinBox"/>
+              <widget class="ctkDoubleSpinBox" name="targetRateDoubleSpinBox">
+               <property name="decimals">
+                <number>2</number>
+               </property>
+               <property name="maximum">
+                <double>1.000000000000000</double>
+               </property>
+               <property name="singleStep">
+                <double>0.100000000000000</double>
+               </property>
+               <property name="value">
+                <double>0.250000000000000</double>
+               </property>
+              </widget>
              </item>
              <item row="1" column="0" colspan="2">
               <widget class="ctkPushButton" name="decimatePushButton">
@@ -406,7 +429,10 @@
            </widget>
           </item>
           <item>
-           <widget class="QGroupBox" name="laplacianSmoothingGroupBox">
+           <widget class="ctkCollapsibleGroupBox" name="laplacianSmoothingGroupBox">
+            <property name="toolTip">
+             <string>Laplacian smoothing: moves each point towards the mean of its neighbors.</string>
+            </property>
             <property name="title">
              <string>Laplacian Smoothing</string>
             </property>
@@ -433,16 +459,48 @@
               </widget>
              </item>
              <item row="0" column="1">
-              <widget class="ctkDoubleSpinBox" name="numItersDoubleSpinBox"/>
+              <widget class="QSpinBox" name="numItersSpinBox">
+               <property name="minimum">
+                <number>1</number>
+               </property>
+               <property name="maximum">
+                <number>1000</number>
+               </property>
+               <property name="singleStep">
+                <number>10</number>
+               </property>
+               <property name="value">
+                <number>100</number>
+               </property>
+              </widget>
              </item>
              <item row="1" column="1">
-              <widget class="ctkDoubleSpinBox" name="relaxFactorDoubleSpinBox"/>
+              <widget class="ctkDoubleSpinBox" name="relaxFactorDoubleSpinBox">
+               <property name="decimals">
+                <number>3</number>
+               </property>
+               <property name="minimum">
+                <double>0.010000000000000</double>
+               </property>
+               <property name="maximum">
+                <double>0.050000000000000</double>
+               </property>
+               <property name="singleStep">
+                <double>0.010000000000000</double>
+               </property>
+               <property name="value">
+                <double>0.010000000000000</double>
+               </property>
+              </widget>
              </item>
             </layout>
            </widget>
           </item>
           <item>
-           <widget class="QGroupBox" name="bfSubdivisionGroupBox">
+           <widget class="ctkCollapsibleGroupBox" name="bfSubdivisionGroupBox">
+            <property name="toolTip">
+             <string>Butterfly subdivision: splits each triangle into four, the number of divisions times, on a smooth interpolating surface.</string>
+            </property>
             <property name="title">
              <string>BF Subdivision</string>
             </property>
@@ -455,7 +513,14 @@
               </widget>
              </item>
              <item row="0" column="1">
-              <widget class="ctkDoubleSpinBox" name="numBfSubdivisionsDoubleSpinBox"/>
+              <widget class="QSpinBox" name="numBfSubdivisionsSpinBox">
+               <property name="minimum">
+                <number>1</number>
+               </property>
+               <property name="value">
+                <number>2</number>
+               </property>
+              </widget>
              </item>
              <item row="1" column="0" colspan="2">
               <widget class="ctkPushButton" name="bfSubdividePushButton">
@@ -468,7 +533,10 @@
            </widget>
           </item>
           <item>
-           <widget class="QGroupBox" name="wsSmoothGroupBox">
+           <widget class="ctkCollapsibleGroupBox" name="wsSmoothGroupBox">
+            <property name="toolTip">
+             <string>Windowed sinc smoothing: smooths with a windowed sinc filter, which shrinks the surface less than Laplacian smoothing.</string>
+            </property>
             <property name="title">
              <string>WS Smooth</string>
             </property>
@@ -495,16 +563,45 @@
               </widget>
              </item>
              <item row="0" column="1">
-              <widget class="ctkDoubleSpinBox" name="numItersWsSmoothDoubleSpinBox"/>
+              <widget class="QSpinBox" name="numItersWsSmoothSpinBox">
+               <property name="minimum">
+                <number>1</number>
+               </property>
+               <property name="maximum">
+                <number>200</number>
+               </property>
+               <property name="singleStep">
+                <number>10</number>
+               </property>
+               <property name="value">
+                <number>40</number>
+               </property>
+              </widget>
              </item>
              <item row="1" column="1">
-              <widget class="ctkDoubleSpinBox" name="bandsDoubleSpinBox"/>
+              <widget class="ctkDoubleSpinBox" name="bandsDoubleSpinBox">
+               <property name="decimals">
+                <number>3</number>
+               </property>
+               <property name="maximum">
+                <double>2.000000000000000</double>
+               </property>
+               <property name="singleStep">
+                <double>0.010000000000000</double>
+               </property>
+               <property name="value">
+                <double>0.010000000000000</double>
+               </property>
+              </widget>
              </item>
             </layout>
            </widget>
           </item>
           <item>
-           <widget class="QGroupBox" name="densifyGroupBox">
+           <widget class="ctkCollapsibleGroupBox" name="densifyGroupBox">
+            <property name="toolTip">
+             <string>Densification: splits each triangle into smaller ones without moving the surface.</string>
+            </property>
             <property name="title">
              <string>Densify</string>
             </property>
@@ -517,7 +614,17 @@
               </widget>
              </item>
              <item row="0" column="1">
-              <widget class="ctkDoubleSpinBox" name="numDivisionsDoubleSpinBox"/>
+              <widget class="QSpinBox" name="numDivisionsSpinBox">
+               <property name="minimum">
+                <number>1</number>
+               </property>
+               <property name="maximum">
+                <number>20</number>
+               </property>
+               <property name="value">
+                <number>2</number>
+               </property>
+              </widget>
              </item>
              <item row="1" column="1">
               <widget class="ctkPushButton" name="subdividePushButton">
@@ -981,11 +1088,6 @@
    <class>ctkDoubleSpinBox</class>
    <extends>QWidget</extends>
    <header>ctkDoubleSpinBox.h</header>
-  </customwidget>
-  <customwidget>
-   <class>ctkFittedTextBrowser</class>
-   <extends>QTextBrowser</extends>
-   <header>ctkFittedTextBrowser.h</header>
   </customwidget>
   <customwidget>
    <class>ctkPushButton</class>
