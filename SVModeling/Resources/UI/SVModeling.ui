@@ -210,7 +210,7 @@
       <item>
        <widget class="QTabWidget" name="faceListOperationsTabWidget">
         <property name="currentIndex">
-         <number>3</number>
+         <number>1</number>
         </property>
         <widget class="QWidget" name="faceOpsTab">
          <attribute name="title">
@@ -324,6 +324,19 @@
              </item>
             </layout>
            </widget>
+          </item>
+          <item row="5" column="1">
+           <spacer name="verticalSpacer_6">
+            <property name="orientation">
+             <enum>Qt::Vertical</enum>
+            </property>
+            <property name="sizeHint" stdset="0">
+             <size>
+              <width>20</width>
+              <height>40</height>
+             </size>
+            </property>
+           </spacer>
           </item>
          </layout>
         </widget>
@@ -636,6 +649,19 @@
             </layout>
            </widget>
           </item>
+          <item>
+           <spacer name="verticalSpacer_3">
+            <property name="orientation">
+             <enum>Qt::Vertical</enum>
+            </property>
+            <property name="sizeHint" stdset="0">
+             <size>
+              <width>20</width>
+              <height>40</height>
+             </size>
+            </property>
+           </spacer>
+          </item>
          </layout>
         </widget>
         <widget class="QWidget" name="localOpsTab">
@@ -644,21 +670,30 @@
          </attribute>
          <layout class="QVBoxLayout" name="verticalLayout_2">
           <item>
-           <widget class="ctkCheckBox" name="sphereCheckBox">
+           <widget class="ctkCheckBox" name="regionBoxCheckBox">
+            <property name="toolTip">
+             <string>Adds the cells whose centers are inside the box to the region, along with the faces selected in the face list.</string>
+            </property>
             <property name="text">
-             <string>Sphere</string>
+             <string>Box</string>
             </property>
            </widget>
           </item>
           <item>
            <widget class="ctkCheckBox" name="blendRegionsCheckBox">
+            <property name="enabled">
+             <bool>false</bool>
+            </property>
             <property name="text">
              <string>Blend Regions</string>
             </property>
            </widget>
           </item>
           <item>
-           <widget class="QGroupBox" name="decimationLocalGroupBox">
+           <widget class="ctkCollapsibleGroupBox" name="decimationLocalGroupBox">
+            <property name="toolTip">
+             <string>Local decimation: removes the target fraction of the region's triangles, keeping its rim and the rest of the model fixed.</string>
+            </property>
             <property name="title">
              <string>Decimation</string>
             </property>
@@ -671,7 +706,17 @@
               </widget>
              </item>
              <item row="0" column="1">
-              <widget class="ctkDoubleSpinBox" name="targetRateDecLocalDoubleSpinBox"/>
+              <widget class="ctkDoubleSpinBox" name="targetRateDecLocalDoubleSpinBox">
+               <property name="maximum">
+                <double>1.000000000000000</double>
+               </property>
+               <property name="singleStep">
+                <double>0.100000000000000</double>
+               </property>
+               <property name="value">
+                <double>0.250000000000000</double>
+               </property>
+              </widget>
              </item>
              <item row="1" column="0" colspan="2">
               <widget class="ctkPushButton" name="decimateLocalPushButton">
@@ -684,43 +729,78 @@
            </widget>
           </item>
           <item>
-           <widget class="QGroupBox" name="lapSmoothingLocalGroupBox">
+           <widget class="ctkCollapsibleGroupBox" name="lapSmoothingLocalGroupBox">
+            <property name="toolTip">
+             <string>Local Laplacian smoothing: smooths the region, keeping its rim and the rest of the model fixed.</string>
+            </property>
             <property name="title">
              <string>Laplacian smoothing</string>
             </property>
             <layout class="QFormLayout" name="formLayout_18">
              <item row="0" column="0">
-              <widget class="QLabel" name="relaxFactorLapLocalLabel">
+              <widget class="QLabel" name="numItersLapLocalLabel">
                <property name="text">
-                <string>Num iter:</string>
+                <string>Num iters:</string>
                </property>
               </widget>
              </item>
-             <item row="2" column="0">
-              <widget class="QLabel" name="numItersLapLocalLabel">
+             <item row="0" column="1">
+              <widget class="QSpinBox" name="numItersLapLocalSpinBox">
+               <property name="minimum">
+                <number>1</number>
+               </property>
+               <property name="maximum">
+                <number>1000</number>
+               </property>
+               <property name="singleStep">
+                <number>10</number>
+               </property>
+               <property name="value">
+                <number>100</number>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0">
+              <widget class="QLabel" name="relaxFactorLapLocalLabel">
                <property name="text">
                 <string>Relax factor:</string>
                </property>
               </widget>
              </item>
-             <item row="3" column="0" colspan="2">
+             <item row="1" column="1">
+              <widget class="ctkDoubleSpinBox" name="relaxFactorLapLocalDoubleSpinBox">
+               <property name="decimals">
+                <number>3</number>
+               </property>
+               <property name="minimum">
+                <double>0.010000000000000</double>
+               </property>
+               <property name="maximum">
+                <double>0.050000000000000</double>
+               </property>
+               <property name="singleStep">
+                <double>0.010000000000000</double>
+               </property>
+               <property name="value">
+                <double>0.010000000000000</double>
+               </property>
+              </widget>
+             </item>
+             <item row="2" column="0" colspan="2">
               <widget class="ctkPushButton" name="smoothLapLocalPushButton">
                <property name="text">
                 <string>Smooth local</string>
                </property>
               </widget>
              </item>
-             <item row="2" column="1">
-              <widget class="ctkDoubleSpinBox" name="numItersLapLocalDoubleSpinBox"/>
-             </item>
-             <item row="1" column="1">
-              <widget class="ctkDoubleSpinBox" name="relaxFactorLapLocalDoubleSpinBox"/>
-             </item>
             </layout>
            </widget>
           </item>
           <item>
-           <widget class="QGroupBox" name="linearSubdivLocalGroupBox">
+           <widget class="ctkCollapsibleGroupBox" name="linearSubdivLocalGroupBox">
+            <property name="toolTip">
+             <string>Local linear subdivision: splits the region's triangles into four, the number of subdivisions times, without moving the surface.</string>
+            </property>
             <property name="title">
              <string>Linear Subdivision</string>
             </property>
@@ -740,13 +820,23 @@
               </widget>
              </item>
              <item row="0" column="1">
-              <widget class="QDoubleSpinBox" name="numDivLocalDoubleSpinBox"/>
+              <widget class="QSpinBox" name="numDivLocalSpinBox">
+               <property name="minimum">
+                <number>1</number>
+               </property>
+               <property name="value">
+                <number>2</number>
+               </property>
+              </widget>
              </item>
             </layout>
            </widget>
           </item>
           <item>
-           <widget class="QGroupBox" name="loopSubdivGroupBox">
+           <widget class="ctkCollapsibleGroupBox" name="loopSubdivGroupBox">
+            <property name="toolTip">
+             <string>Local loop subdivision: splits the region's triangles into four, the number of subdivisions times, on a smooth surface through the old points.</string>
+            </property>
             <property name="title">
              <string>Loop subdivision</string>
             </property>
@@ -766,10 +856,30 @@
               </widget>
              </item>
              <item row="0" column="1">
-              <widget class="ctkDoubleSpinBox" name="numSubdivLoopLocalDoubleSpinBox"/>
+              <widget class="QSpinBox" name="numSubdivLoopLocalSpinBox">
+               <property name="minimum">
+                <number>1</number>
+               </property>
+               <property name="value">
+                <number>2</number>
+               </property>
+              </widget>
              </item>
             </layout>
            </widget>
+          </item>
+          <item>
+           <spacer name="verticalSpacer_4">
+            <property name="orientation">
+             <enum>Qt::Vertical</enum>
+            </property>
+            <property name="sizeHint" stdset="0">
+             <size>
+              <width>20</width>
+              <height>40</height>
+             </size>
+            </property>
+           </spacer>
           </item>
          </layout>
         </widget>
@@ -903,6 +1013,19 @@
              <string>Extract centerlines</string>
             </property>
            </widget>
+          </item>
+          <item>
+           <spacer name="verticalSpacer_5">
+            <property name="orientation">
+             <enum>Qt::Vertical</enum>
+            </property>
+            <property name="sizeHint" stdset="0">
+             <size>
+              <width>20</width>
+              <height>40</height>
+             </size>
+            </property>
+           </spacer>
           </item>
          </layout>
         </widget>

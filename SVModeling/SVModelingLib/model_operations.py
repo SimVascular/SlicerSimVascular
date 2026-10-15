@@ -70,6 +70,29 @@ def _extractCells(surface, cellIDs) -> vtk.vtkPolyData:
     return extracted
 
 
+def _regionCells(surface, faceIDs: list[int], roiNode) -> np.ndarray:
+    """Returns a boolean mask of the cells in the region a local operation works on: the cells of
+    the faces in faceIDs and, if roiNode is given, the cells whose centers are inside that
+    vtkMRMLMarkupsROINode."""
+    region = np.zeros(surface.GetNumberOfCells(), dtype=bool)
+    if faceIDs:
+        region |= np.isin(vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID")), faceIDs)
+    if roiNode:
+        cellCenters = vtk.vtkCellCenters()
+        cellCenters.SetInputData(surface)
+        cellCenters.VertexCellsOff()
+        cellCenters.Update()
+        centers = vtk_to_numpy(cellCenters.GetOutput().GetPoints().GetData())
+        # The ROI's object frame has the box center at its origin and the box axes as its axes.
+        worldToObject = vtk.vtkMatrix4x4()
+        vtk.vtkMatrix4x4.Invert(roiNode.GetObjectToWorldMatrix(), worldToObject)
+        worldToObject = slicer.util.arrayFromVTKMatrix(worldToObject)
+        localCenters = centers @ worldToObject[:3, :3].T + worldToObject[:3, 3]
+        halfSize = 0.5 * np.array(roiNode.GetSize())
+        region |= np.all(np.abs(localCenters) <= halfSize, axis=1)
+    return region
+
+
 def delete_faces(surface, faces: dict[int, dict], faceIDs: list[int]) -> tuple:
     """Removes the cells of the faces in faceIDs, leaving holes in the surface."""
     cellFaceIDs = vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID"))
@@ -193,6 +216,40 @@ def butterfly_subdivide(surface, faces: dict[int, dict], numSubdivisions: int) -
     subdivide.SetNumberOfSubdivisions(numSubdivisions)
     subdivide.Update()
     surface = subdivide.GetOutput()
+    _removeNormals(surface)
+    return surface, faces
+
+
+def local_laplacian_smooth(
+    surface, faces: dict[int, dict], faceIDs: list[int], roiNode, numIterations: int, relaxationFactor: float
+) -> tuple:
+    """Smooths the region made of the faces in faceIDs and the cells whose centers are inside
+    roiNode, as laplacian_smooth does. The region's rim, the points it shares with the rest of the
+    surface, does not move, nor does anything outside it. The cells and faces are unchanged."""
+    cellIDs = np.flatnonzero(_regionCells(surface, faceIDs, roiNode))
+    if len(cellIDs) == 0:
+        raise ValueError("The region has no cells.")
+    # Each point of the region carries its ID in surface, to write the smoothed points back.
+    surfacePointIDs = numpy_to_vtk(np.arange(surface.GetNumberOfPoints()), deep=True, array_type=vtk.VTK_ID_TYPE)
+    surfacePointIDs.SetName("SurfacePointIds")
+    surface.GetPointData().AddArray(surfacePointIDs)
+    region = _extractCells(surface, cellIDs)
+    surface.GetPointData().RemoveArray("SurfacePointIds")
+
+    # The rim is the boundary of the region on its own, which BoundarySmoothingOff keeps in place.
+    smoother = vtk.vtkSmoothPolyDataFilter()
+    smoother.SetInputData(region)
+    smoother.SetNumberOfIterations(numIterations)
+    smoother.SetRelaxationFactor(relaxationFactor)
+    smoother.FeatureEdgeSmoothingOff()
+    smoother.BoundarySmoothingOff()
+    smoother.Update()
+
+    # The smoother keeps the order of the points but not their arrays.
+    regionPointIDs = vtk_to_numpy(region.GetPointData().GetArray("SurfacePointIds"))
+    points = vtk_to_numpy(surface.GetPoints().GetData())
+    points[regionPointIDs] = vtk_to_numpy(smoother.GetOutput().GetPoints().GetData())
+    surface.GetPoints().Modified()
     _removeNormals(surface)
     return surface, faces
 
