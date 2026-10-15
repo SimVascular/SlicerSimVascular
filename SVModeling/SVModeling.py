@@ -21,13 +21,19 @@ from SVModelingLib.model_operations import (
     combine_faces,
     cut_by_box,
     cut_by_plane,
+    decimate,
     delete_faces,
+    densify,
     extract_faces,
+    fill_holes,
     fill_holes_with_ids,
+    keep_largest_region,
     laplacian_smooth,
     local_constrained_smooth,
     local_laplacian_smooth,
+    remesh,
     remesh_faces,
+    transferFaceLabels,
     windowed_sinc_smooth,
 )
 from SVModelingLib.models import (
@@ -240,13 +246,25 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.combinePushButton.clicked.connect(
             lambda: self._applyModelOperation(combine_faces, faceIDs=self._selectedFaceIDs())
         )
-        self.ui.estimateSizePushButton.clicked.connect(self.onEstimateSizeButtonClicked)
+        self.ui.estimateSizePushButton.clicked.connect(lambda: self.onEstimateSizeButtonClicked(self.ui.edgeSizeLineEdit))
         self.ui.remeshPushButton.clicked.connect(self.onRemeshButtonClicked)
         self.ui.extractFacesPushButton.clicked.connect(
             lambda: self._applyModelOperation(extract_faces, angle=self.ui.sepAngleDoubleSpinBox.value)
         )
 
         # Global Ops
+        self.ui.fillHolesWOIDPushButton.clicked.connect(lambda: self._applyModelOperation(fill_holes))
+        self.ui.selLgConnectedPushButton.clicked.connect(lambda: self._applyModelOperation(keep_largest_region))
+        self.ui.estimateSizeGlobalPushButton.clicked.connect(
+            lambda: self.onEstimateSizeButtonClicked(self.ui.targetEdgeSizeLineEdit)
+        )
+        self.ui.remeshGlobalPushButton.clicked.connect(self.onRemeshGlobalButtonClicked)
+        self.ui.decimatePushButton.clicked.connect(
+            lambda: self._applyModelOperation(decimate, targetReduction=self.ui.targetRateDoubleSpinBox.value)
+        )
+        self.ui.subdividePushButton.clicked.connect(
+            lambda: self._applyModelOperation(densify, numSubdivisions=self.ui.numDivisionsSpinBox.value)
+        )
         self.ui.lapSmoothPushButton.clicked.connect(
             lambda: self._applyModelOperation(
                 laplacian_smooth,
@@ -525,21 +543,33 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self.logic.applyModelOperation(self.ui.inputModelSelector.currentNode(), operation, **parameters)
         self._updateModelDetails()
 
-    def onEstimateSizeButtonClicked(self) -> None:
-        """Shows the edge size estimated for remeshing the selected model."""
+    def onEstimateSizeButtonClicked(self, lineEdit) -> None:
+        """Shows in lineEdit the edge size estimated for remeshing the selected model."""
         with slicer.util.tryWithErrorDisplay(_("Failed to estimate the edge size.")):
-            self.ui.edgeSizeLineEdit.text = str(self.logic.estimateEdgeSize(self.ui.inputModelSelector.currentNode()))
+            lineEdit.text = str(self.logic.estimateEdgeSize(self.ui.inputModelSelector.currentNode()))
 
-    def onRemeshButtonClicked(self) -> None:
-        """Remeshes the faces selected in the face list to the edge size entered."""
+    @staticmethod
+    def _readEdgeSize(lineEdit):
+        """Returns the edge size entered in lineEdit, or None after a warning if it is not a positive
+        number."""
         try:
-            edgeSize = float(self.ui.edgeSizeLineEdit.text)
+            edgeSize = float(lineEdit.text)
         except ValueError:
             edgeSize = 0.0
         if edgeSize <= 0:
             slicer.util.warningDisplay(_("The edge size must be a positive number."))
-            return
-        self._applyModelOperation(remesh_faces, faceIDs=self._selectedFaceIDs(), edgeSize=edgeSize)
+            return None
+        return edgeSize
+
+    def onRemeshButtonClicked(self) -> None:
+        """Remeshes the faces selected in the face list to the edge size entered."""
+        if edgeSize := self._readEdgeSize(self.ui.edgeSizeLineEdit):
+            self._applyModelOperation(remesh_faces, faceIDs=self._selectedFaceIDs(), edgeSize=edgeSize)
+
+    def onRemeshGlobalButtonClicked(self) -> None:
+        """Remeshes the whole model to the edge size entered in Global Ops."""
+        if edgeSize := self._readEdgeSize(self.ui.targetEdgeSizeLineEdit):
+            self._applyModelOperation(remesh, edgeSize=edgeSize)
 
     def _updateFaceOpsButtons(self) -> None:
         """Enables each Face Ops button only while it can be applied: Delete and Remesh need a
@@ -556,9 +586,17 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.extractFacesPushButton.enabled = modelNode is not None and modelNode.GetPolyData() is not None
 
     def _updateGlobalOpsButtons(self) -> None:
-        """Enables the Global Ops buttons once a model with a surface is chosen."""
+        """Enables the Global Ops buttons once a model with a surface is chosen. Fill holes w/o ID,
+        Remesh and Estimate size also need faces."""
         modelNode = self.ui.inputModelSelector.currentNode()
         hasSurface = modelNode is not None and modelNode.GetPolyData() is not None
+        hasFaces = self.ui.faceListTableWidget.rowCount > 0
+        self.ui.fillHolesWOIDPushButton.enabled = hasFaces
+        self.ui.selLgConnectedPushButton.enabled = hasSurface
+        self.ui.remeshGlobalPushButton.enabled = hasFaces
+        self.ui.estimateSizeGlobalPushButton.enabled = hasFaces
+        self.ui.decimatePushButton.enabled = hasSurface
+        self.ui.subdividePushButton.enabled = hasSurface
         self.ui.lapSmoothPushButton.enabled = hasSurface
         self.ui.wsSmoothPushButton.enabled = hasSurface
         self.ui.bfSubdividePushButton.enabled = hasSurface
@@ -854,7 +892,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         for surface in surfaces:
             lofted.AddInputData(surface)
         lofted.Update()
-        self.transferFaceLabels(lofted.GetOutput(), unioned, "ModelFaceID")
+        transferFaceLabels(lofted.GetOutput(), unioned, "ModelFaceID")
 
         modelNode.SetAndObservePolyData(unioned)
         modelNode.CreateDefaultDisplayNodes()
@@ -892,6 +930,10 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         surface = vtk.vtkPolyData()
         surface.DeepCopy(modelNode.GetPolyData())
         surface, faces = operation(surface, getModelFaceSettings(modelNode), **parameters)
+        # Faces whose cells the operation removed.
+        if cellFaceIDs := surface.GetCellData().GetArray("ModelFaceID"):
+            remainingFaceIDs = set(np.unique(vtk_to_numpy(cellFaceIDs)).tolist())
+            faces = {faceID: face for faceID, face in faces.items() if faceID in remainingFaceIDs}
         modelNode.SetAndObservePolyData(surface)
         modelNode.CreateDefaultDisplayNodes()
         updateFaceColorTable(modelNode, faces)
@@ -1030,32 +1072,6 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         # Face IDs with no cells have no area.
         minFaceArea = faceAreas[faceAreas > 0].min()
         return round(float(np.sqrt(minFaceArea / np.pi) / 2.5), 4)
-
-    def transferFaceLabels(self, sourcePolyData, targetPolyData, faceIdArrayName: str) -> None:
-        """Give every cell of targetPolyData the face ID of the nearest cell of sourcePolyData, as a
-        cell array named faceIdArrayName. From SlicerExtension-VMTK's ClipVessel module, but nearest
-        to the source cell itself rather than to its center, which holds where the two meshes differ
-        in triangle size."""
-        sourceFaceIds = sourcePolyData.GetCellData().GetArray(faceIdArrayName)
-        locator = vtk.vtkStaticCellLocator()
-        locator.SetDataSet(sourcePolyData)
-        locator.BuildLocator()
-        targetCenters = vtk.vtkCellCenters()
-        targetCenters.SetInputData(targetPolyData)
-        targetCenters.Update()
-        centers = targetCenters.GetOutput().GetPoints()
-
-        faceIdArray = vtk.vtkIntArray()
-        faceIdArray.SetName(faceIdArrayName)
-        faceIdArray.SetNumberOfTuples(targetPolyData.GetNumberOfCells())
-        closestPoint = [0.0] * 3
-        sourceCellId = vtk.reference(0)
-        subId = vtk.reference(0)
-        distance2 = vtk.reference(0.0)
-        for cellIndex in range(targetPolyData.GetNumberOfCells()):
-            locator.FindClosestPoint(centers.GetPoint(cellIndex), closestPoint, sourceCellId, subId, distance2)
-            faceIdArray.SetValue(cellIndex, sourceFaceIds.GetValue(sourceCellId.get()))
-        targetPolyData.GetCellData().AddArray(faceIdArray)
 
     def unionLoftedSurfaces(self, surfaces: list) -> tuple[vtk.vtkPolyData, list[list[int]]]:
         """Boolean union of closed triangulated surfaces into one polydata.

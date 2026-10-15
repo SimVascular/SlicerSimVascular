@@ -8,8 +8,8 @@ Every operation takes a surface it may change in place, the faces and its own pa
 returns the resulting (surface, faces). SVModelingLogic.applyModelOperation applies one to a model
 node.
 
-The operations use VTK and numpy only, except remesh_faces, which remeshes with the sv package, and
-cut_by_plane and cut_by_box, which cut with Slicer's Dynamic Modeler.
+The operations use VTK and numpy only, except remesh_faces and remesh, which remesh with the sv
+package, and cut_by_plane and cut_by_box, which cut with Slicer's Dynamic Modeler.
 """
 
 import numpy as np
@@ -44,6 +44,62 @@ def _cellRegions(surface) -> np.ndarray:
     connectivity.ColorRegionsOn()
     connectivity.Update()
     return vtk_to_numpy(connectivity.GetOutput().GetCellData().GetArray("RegionId"))
+
+
+def _orientOutwards(surface) -> vtk.vtkPolyData:
+    """Returns surface with every cell wound like its neighbors and outwards, and with cell normals."""
+    normals = vtk.vtkPolyDataNormals()
+    normals.SetInputData(surface)
+    normals.SplittingOff()
+    normals.ConsistencyOn()
+    normals.AutoOrientNormalsOn()
+    normals.ComputePointNormalsOff()
+    normals.ComputeCellNormalsOn()
+    normals.Update()
+    return normals.GetOutput()
+
+
+def _fillHoles(surface) -> tuple:
+    """Fills every hole in surface. Returns the filled surface, whose fill triangles come after the
+    existing cells, and the index, from 0, of the hole each fill triangle fills. Returns (None, None)
+    if there is no hole."""
+    numCells = surface.GetNumberOfCells()
+    fillHoles = vtk.vtkFillHolesFilter()
+    fillHoles.SetHoleSize(fillHoles.GetHoleSizeMaxValue())
+    fillHoles.SetInputData(surface)
+    fillHoles.Update()
+    filled = fillHoles.GetOutput()
+    if filled.GetNumberOfCells() == numCells:
+        return None, None
+    # The fill triangles of one hole are connected.
+    return filled, _cellRegions(_extractCells(filled, range(numCells, filled.GetNumberOfCells())))
+
+
+def transferFaceLabels(sourcePolyData, targetPolyData, faceIdArrayName: str) -> None:
+    """Give every cell of targetPolyData the face ID of the nearest cell of sourcePolyData, as a
+    cell array named faceIdArrayName. From SlicerExtension-VMTK's ClipVessel module, but nearest
+    to the source cell itself rather than to its center, which holds where the two meshes differ
+    in triangle size."""
+    sourceFaceIds = sourcePolyData.GetCellData().GetArray(faceIdArrayName)
+    locator = vtk.vtkStaticCellLocator()
+    locator.SetDataSet(sourcePolyData)
+    locator.BuildLocator()
+    targetCenters = vtk.vtkCellCenters()
+    targetCenters.SetInputData(targetPolyData)
+    targetCenters.Update()
+    centers = targetCenters.GetOutput().GetPoints()
+
+    faceIdArray = vtk.vtkIntArray()
+    faceIdArray.SetName(faceIdArrayName)
+    faceIdArray.SetNumberOfTuples(targetPolyData.GetNumberOfCells())
+    closestPoint = [0.0] * 3
+    sourceCellId = vtk.reference(0)
+    subId = vtk.reference(0)
+    distance2 = vtk.reference(0.0)
+    for cellIndex in range(targetPolyData.GetNumberOfCells()):
+        locator.FindClosestPoint(centers.GetPoint(cellIndex), closestPoint, sourceCellId, subId, distance2)
+        faceIdArray.SetValue(cellIndex, sourceFaceIds.GetValue(sourceCellId.get()))
+    targetPolyData.GetCellData().AddArray(faceIdArray)
 
 
 def _extractCells(surface, cellIDs) -> vtk.vtkPolyData:
@@ -112,32 +168,59 @@ def fill_holes_with_ids(surface, faces: dict[int, dict]) -> tuple:
     """Fills every hole in the surface. Each fill becomes a new cap face named noname_<face ID>,
     numbered on from the highest existing face ID."""
     cellFaceIDs = vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID"))
-    numCells = surface.GetNumberOfCells()
-    fillHoles = vtk.vtkFillHolesFilter()
-    fillHoles.SetHoleSize(fillHoles.GetHoleSizeMaxValue())
-    fillHoles.SetInputData(surface)
-    fillHoles.Update()
-    filled = fillHoles.GetOutput()
-    if filled.GetNumberOfCells() == numCells:
+    filled, holes = _fillHoles(surface)
+    if filled is None:
         return surface, faces
-
-    # The fill triangles are appended after the existing cells. Those of one hole are connected.
-    fills = _extractCells(filled, range(numCells, filled.GetNumberOfCells()))
-    fillFaceIDs = max(faces) + 1 + _cellRegions(fills)
+    fillFaceIDs = max(faces) + 1 + holes
     _setFaceIDs(filled, np.concatenate([cellFaceIDs, fillFaceIDs]))
-
-    # The fill triangles are not oriented like their neighbors.
-    normals = vtk.vtkPolyDataNormals()
-    normals.SetInputData(filled)
-    normals.SplittingOff()
-    normals.ConsistencyOn()
-    normals.AutoOrientNormalsOn()
-    normals.ComputePointNormalsOff()
-    normals.ComputeCellNormalsOn()
-    normals.Update()
-
     newFaces = {int(faceID): {"name": f"noname_{faceID}", "type": "cap"} for faceID in np.unique(fillFaceIDs)}
-    return normals.GetOutput(), {**faces, **newFaces}
+    # The fill triangles are not oriented like their neighbors.
+    return _orientOutwards(filled), {**faces, **newFaces}
+
+
+def fill_holes(surface, faces: dict[int, dict]) -> tuple:
+    """Fills every hole in the surface. Each fill joins the face most of the cells around it belong
+    to, rather than becoming a new face."""
+    cellFaceIDs = vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID"))
+    filled, holes = _fillHoles(surface)
+    if filled is None:
+        return surface, faces
+    # The fill triangles only use points of the hole's rim. Each rim point votes with the faces of
+    # the cells that use it.
+    numCells = surface.GetNumberOfCells()
+    polys = filled.GetPolys()
+    connectivity = vtk_to_numpy(polys.GetConnectivityArray())
+    cellOfEntry = np.repeat(np.arange(filled.GetNumberOfCells()), np.diff(vtk_to_numpy(polys.GetOffsetsArray())))
+    pointHole = np.full(filled.GetNumberOfPoints(), -1)
+    isFillEntry = cellOfEntry >= numCells
+    pointHole[connectivity[isFillEntry]] = holes[cellOfEntry[isFillEntry] - numCells]
+    votingEntries = ~isFillEntry & (pointHole[connectivity] >= 0)
+    votes = np.column_stack([pointHole[connectivity[votingEntries]], cellFaceIDs[cellOfEntry[votingEntries]]])
+    votes, counts = np.unique(votes, axis=0, return_counts=True)
+    holeFaceIDs = np.zeros(holes.max() + 1, dtype=int)
+    for hole in range(len(holeFaceIDs)):
+        isHole = votes[:, 0] == hole
+        holeFaceIDs[hole] = votes[isHole][np.argmax(counts[isHole]), 1]
+    _setFaceIDs(filled, np.concatenate([cellFaceIDs, holeFaceIDs[holes]]))
+    # The fill triangles are not oriented like their neighbors.
+    return _orientOutwards(filled), faces
+
+
+def keep_largest_region(surface, faces: dict[int, dict]) -> tuple:
+    """Keeps the largest connected region of the surface, after merging coincident points, and
+    removes the others. Faces left without cells are dropped by SVModelingLogic.applyModelOperation."""
+    clean = vtk.vtkCleanPolyData()
+    clean.SetInputData(surface)
+    clean.SetTolerance(np.finfo(float).eps)
+    connectivity = vtk.vtkPolyDataConnectivityFilter()
+    connectivity.SetInputConnection(clean.GetOutputPort())
+    connectivity.SetExtractionModeToLargestRegion()
+    # The connectivity filter keeps the points of the removed regions.
+    clean2 = vtk.vtkCleanPolyData()
+    clean2.SetInputConnection(connectivity.GetOutputPort())
+    clean2.PointMergingOff()
+    clean2.Update()
+    return clean2.GetOutput(), faces
 
 
 def remesh_faces(surface, faces: dict[int, dict], faceIDs: list[int], edgeSize: float) -> tuple:
@@ -162,15 +245,51 @@ def remesh_faces(surface, faces: dict[int, dict], faceIDs: list[int], edgeSize: 
     )
 
     # The remeshed cells are not wound like their neighbors.
-    normals = vtk.vtkPolyDataNormals()
-    normals.SetInputData(remeshed)
-    normals.SplittingOff()
-    normals.ConsistencyOn()
-    normals.AutoOrientNormalsOn()
-    normals.ComputePointNormalsOff()
-    normals.ComputeCellNormalsOn()
-    normals.Update()
-    surface = normals.GetOutput()
+    surface = _orientOutwards(remeshed)
+    _removeNormals(surface)
+    return surface, faces
+
+
+def remesh(surface, faces: dict[int, dict], edgeSize: float) -> tuple:
+    """Remeshes the whole surface to triangles with edges of about edgeSize with MMG, keeping each
+    face's cells together. The output follows remesh_faces's conventions."""
+    import sv
+
+    triangulate = vtk.vtkTriangleFilter()
+    triangulate.SetInputData(surface)
+    triangulate.PassLinesOff()
+    triangulate.PassVertsOff()
+    triangulate.Update()
+    remeshed = sv.mesh_utils.remesh(
+        triangulate.GetOutput(), hmin=edgeSize, hmax=edgeSize, angle=45.0, hgrad=1.1, hausd=0.01
+    )
+    surface = _orientOutwards(remeshed)
+    _removeNormals(surface)
+    return surface, faces
+
+
+def decimate(surface, faces: dict[int, dict], targetReduction: float) -> tuple:
+    """Removes about targetReduction of the triangles by collapsing edges where the surface changes
+    least. Each new triangle takes the face of the nearest original cell, so face borders can shift
+    by about a triangle."""
+    decimation = vtk.vtkQuadricDecimation()
+    decimation.SetInputData(surface)
+    decimation.SetTargetReduction(targetReduction)
+    decimation.Update()
+    decimated = decimation.GetOutput()
+    transferFaceLabels(surface, decimated, "ModelFaceID")
+    _removeNormals(decimated)
+    return decimated, faces
+
+
+def densify(surface, faces: dict[int, dict], numSubdivisions: int) -> tuple:
+    """Splits every triangle into smaller ones, numSubdivisions times, without moving the surface.
+    Each new triangle keeps the face of the triangle it came from."""
+    densify = vtk.vtkDensifyPolyData()
+    densify.SetInputData(surface)
+    densify.SetNumberOfSubdivisions(numSubdivisions)
+    densify.Update()
+    surface = densify.GetOutput()
     _removeNormals(surface)
     return surface, faces
 
