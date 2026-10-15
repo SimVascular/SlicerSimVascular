@@ -25,6 +25,7 @@ from SVModelingLib.model_operations import (
     extract_faces,
     fill_holes_with_ids,
     laplacian_smooth,
+    local_constrained_smooth,
     local_laplacian_smooth,
     remesh_faces,
     windowed_sinc_smooth,
@@ -276,6 +277,15 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 roiNode=self.logic.getLocalRegionBox() if self.ui.regionBoxCheckBox.checked else None,
                 numIterations=self.ui.numItersLapLocalSpinBox.value,
                 relaxationFactor=self.ui.relaxFactorLapLocalDoubleSpinBox.value,
+            )
+        )
+        self.ui.smoothCstrLocalPushButton.clicked.connect(
+            lambda: self._applyModelOperation(
+                local_constrained_smooth,
+                faceIDs=self._selectedFaceIDs(),
+                roiNode=self.logic.getLocalRegionBox() if self.ui.regionBoxCheckBox.checked else None,
+                numIterations=self.ui.numItersCstrLocalSpinBox.value,
+                constrainFactor=self.ui.constrainFactorLocalDoubleSpinBox.value,
             )
         )
 
@@ -561,6 +571,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         hasRegion = len(self._selectedFaceIDs()) > 0 or self.ui.regionBoxCheckBox.checked
         self.ui.regionBoxCheckBox.enabled = hasSurface
         self.ui.smoothLapLocalPushButton.enabled = hasSurface and hasRegion
+        self.ui.smoothCstrLocalPushButton.enabled = hasSurface and hasRegion
 
     def _trimPathNode(self, comboBox):
         """Returns the path chosen in one of the Trim tab's path combo boxes, or None."""

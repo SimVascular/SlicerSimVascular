@@ -797,6 +797,65 @@
            </widget>
           </item>
           <item>
+           <widget class="ctkCollapsibleGroupBox" name="constrainedSmoothingLocalGroupBox">
+            <property name="toolTip">
+             <string>Local constrained smoothing: smooths the region while pulling points back out as it shrinks, so it shrinks less than Laplacian smoothing. Its rim and the rest of the model stay fixed.</string>
+            </property>
+            <property name="title">
+             <string>Constrained smoothing</string>
+            </property>
+            <layout class="QFormLayout" name="constrainedSmoothingLocalFormLayout">
+             <item row="0" column="0">
+              <widget class="QLabel" name="numItersCstrLocalLabel">
+               <property name="text">
+                <string>Num iters:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="QSpinBox" name="numItersCstrLocalSpinBox">
+               <property name="minimum">
+                <number>1</number>
+               </property>
+               <property name="value">
+                <number>3</number>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0">
+              <widget class="QLabel" name="constrainFactorLocalLabel">
+               <property name="text">
+                <string>Constrain factor:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="1">
+              <widget class="ctkDoubleSpinBox" name="constrainFactorLocalDoubleSpinBox">
+               <property name="decimals">
+                <number>2</number>
+               </property>
+               <property name="maximum">
+                <double>10.000000000000000</double>
+               </property>
+               <property name="singleStep">
+                <double>0.100000000000000</double>
+               </property>
+               <property name="value">
+                <double>0.200000000000000</double>
+               </property>
+              </widget>
+             </item>
+             <item row="2" column="0" colspan="2">
+              <widget class="ctkPushButton" name="smoothCstrLocalPushButton">
+               <property name="text">
+                <string>Smooth local</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
            <widget class="ctkCollapsibleGroupBox" name="linearSubdivLocalGroupBox">
             <property name="toolTip">
              <string>Local linear subdivision: splits the region's triangles into four, the number of subdivisions times, without moving the surface.</string>

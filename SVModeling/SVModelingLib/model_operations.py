@@ -220,22 +220,30 @@ def butterfly_subdivide(surface, faces: dict[int, dict], numSubdivisions: int) -
     return surface, faces
 
 
+def _extractRegion(surface, faceIDs: list[int], roiNode) -> tuple:
+    """Returns the cells of the region given by _regionCells, extracted from surface, and the ID
+    in surface of each of its points. The region's rim, the points it shares with the rest of the
+    surface, is its boundary."""
+    cellIDs = np.flatnonzero(_regionCells(surface, faceIDs, roiNode))
+    if len(cellIDs) == 0:
+        raise ValueError("The region has no cells.")
+    surfacePointIDs = numpy_to_vtk(np.arange(surface.GetNumberOfPoints()), deep=True, array_type=vtk.VTK_ID_TYPE)
+    surfacePointIDs.SetName("SurfacePointIds")
+    surface.GetPointData().AddArray(surfacePointIDs)
+    region = _extractCells(surface, cellIDs)
+    surface.GetPointData().RemoveArray("SurfacePointIds")
+    regionPointIDs = vtk_to_numpy(region.GetPointData().GetArray("SurfacePointIds")).copy()
+    region.GetPointData().RemoveArray("SurfacePointIds")
+    return region, regionPointIDs
+
+
 def local_laplacian_smooth(
     surface, faces: dict[int, dict], faceIDs: list[int], roiNode, numIterations: int, relaxationFactor: float
 ) -> tuple:
     """Smooths the region made of the faces in faceIDs and the cells whose centers are inside
     roiNode, as laplacian_smooth does. The region's rim, the points it shares with the rest of the
     surface, does not move, nor does anything outside it. The cells and faces are unchanged."""
-    cellIDs = np.flatnonzero(_regionCells(surface, faceIDs, roiNode))
-    if len(cellIDs) == 0:
-        raise ValueError("The region has no cells.")
-    # Each point of the region carries its ID in surface, to write the smoothed points back.
-    surfacePointIDs = numpy_to_vtk(np.arange(surface.GetNumberOfPoints()), deep=True, array_type=vtk.VTK_ID_TYPE)
-    surfacePointIDs.SetName("SurfacePointIds")
-    surface.GetPointData().AddArray(surfacePointIDs)
-    region = _extractCells(surface, cellIDs)
-    surface.GetPointData().RemoveArray("SurfacePointIds")
-
+    region, regionPointIDs = _extractRegion(surface, faceIDs, roiNode)
     # The rim is the boundary of the region on its own, which BoundarySmoothingOff keeps in place.
     smoother = vtk.vtkSmoothPolyDataFilter()
     smoother.SetInputData(region)
@@ -245,10 +253,91 @@ def local_laplacian_smooth(
     smoother.BoundarySmoothingOff()
     smoother.Update()
 
-    # The smoother keeps the order of the points but not their arrays.
-    regionPointIDs = vtk_to_numpy(region.GetPointData().GetArray("SurfacePointIds"))
+    # The smoother keeps the order of the points.
     points = vtk_to_numpy(surface.GetPoints().GetData())
     points[regionPointIDs] = vtk_to_numpy(smoother.GetOutput().GetPoints().GetData())
+    surface.GetPoints().Modified()
+    _removeNormals(surface)
+    return surface, faces
+
+
+def local_constrained_smooth(
+    surface, faces: dict[int, dict], faceIDs: list[int], roiNode, numIterations: int, constrainFactor: float
+) -> tuple:
+    """Smooths the region made of the faces in faceIDs and the cells whose centers are inside
+    roiNode, pulling points back out as it shrinks, as vtkSVConstrainedSmoothing does. The region's
+    rim and everything outside it do not move, and the cells and faces are unchanged. The surface
+    must be all triangles, as models made here are.
+
+    Each of the numIterations passes solves, in the least squares sense, for points that sit at the
+    mean of their neighbors and stay where they are, except that a point which has moved inwards
+    from where it started is held constrainFactor times that distance further out along its normal.
+    The solve takes up to 30 conjugate gradient steps on the normal equations, from the current
+    points.
+    """
+    region, regionPointIDs = _extractRegion(surface, faceIDs, roiNode)
+    numPoints = region.GetNumberOfPoints()
+    original = vtk_to_numpy(region.GetPoints().GetData()).astype(np.float64)
+    points = original.copy()
+
+    # Each edge once, and whether it is on the rim: used by one triangle only.
+    triangles = vtk_to_numpy(region.GetPolys().GetConnectivityArray()).reshape(-1, 3)
+    edges = np.sort(np.concatenate([triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]]), axis=1)
+    edges, edgeUses = np.unique(edges, axis=0, return_counts=True)
+    first, second = edges[:, 0], edges[:, 1]
+    numNeighbors = np.bincount(first, minlength=numPoints) + np.bincount(second, minlength=numPoints)
+    free = np.ones(numPoints, dtype=bool)
+    free[edges[edgeUses == 1].ravel()] = False
+
+    def neighborSum(values):
+        return np.column_stack([
+            np.bincount(first, weights=values[second, i], minlength=numPoints)
+            + np.bincount(second, weights=values[first, i], minlength=numPoints)
+            for i in range(3)
+        ])
+
+    def laplacian(values):
+        """Rows of free points: each point less the mean of its neighbors."""
+        return np.where(free[:, None], values - neighborSum(values) / numNeighbors[:, None], 0.0)
+
+    def laplacianTransposed(values):
+        return values - neighborSum(values / numNeighbors[:, None])
+
+    def normalMatrix(values):
+        return values + laplacianTransposed(laplacian(values))
+
+    normals = vtk.vtkPolyDataNormals()
+    normals.SetInputData(region)
+    normals.SplittingOff()
+    for _ in range(numIterations):
+        region.GetPoints().SetData(numpy_to_vtk(points, deep=True))
+        normals.Modified()
+        normals.Update()
+        pointNormals = vtk_to_numpy(normals.GetOutput().GetPointData().GetNormals())
+        displacement = original - points
+        inwards = np.einsum("ij,ij->i", pointNormals, displacement) > 0
+        push = np.where(inwards, constrainFactor * np.linalg.norm(displacement, axis=1), 0.0)
+        target = points + push[:, None] * pointNormals
+
+        # Conjugate gradient on the normal equations, as vtkSVMathUtils::ConjugateGradient does.
+        solution = points.copy()
+        residual = target - normalMatrix(solution)
+        direction = residual.copy()
+        residualNorm = np.sum(residual * residual)
+        for _ in range(30):
+            if np.sqrt(residualNorm) < 1e-8:
+                break
+            product = normalMatrix(direction)
+            step = residualNorm / np.sum(direction * product)
+            solution += step * direction
+            residual -= step * product
+            newResidualNorm = np.sum(residual * residual)
+            direction = residual + (newResidualNorm / residualNorm) * direction
+            residualNorm = newResidualNorm
+        points[free] = solution[free]
+
+    surfacePoints = vtk_to_numpy(surface.GetPoints().GetData())
+    surfacePoints[regionPointIDs] = points
     surface.GetPoints().Modified()
     _removeNormals(surface)
     return surface, faces
