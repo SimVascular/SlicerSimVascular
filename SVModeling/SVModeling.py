@@ -17,6 +17,7 @@ from SVSegmentationLib.lofting import loft_contour_group
 from SVSegmentationLib.lofting_parameters_dialog import LoftingParametersDialog
 from SVModelingLib.model_io import read_legacy_model_file
 from SVModelingLib.model_operations import (
+    blend_faces,
     butterfly_subdivide,
     combine_faces,
     cut_by_box,
@@ -38,6 +39,7 @@ from SVModelingLib.model_operations import (
 )
 from SVModelingLib.models import (
     faceColorTable,
+    get_blend_parameters,
     getModelFaceSettings,
     set_model_node_attributes,
     updateFaceColorTable,
@@ -288,24 +290,28 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # Local Ops
         faceTable.itemSelectionChanged.connect(self._updateLocalOpsButtons)
         self.ui.regionBoxCheckBox.toggled.connect(self.onRegionBoxToggled)
+        self.ui.blendRegionsCheckBox.toggled.connect(self._updateLocalOpsButtons)
         self.ui.smoothLapLocalPushButton.clicked.connect(
-            lambda: self._applyModelOperation(
+            lambda: self._applyLocalOperation(
                 local_laplacian_smooth,
-                faceIDs=self._selectedFaceIDs(),
-                roiNode=self.logic.getLocalRegionBox() if self.ui.regionBoxCheckBox.checked else None,
                 numIterations=self.ui.numItersLapLocalSpinBox.value,
                 relaxationFactor=self.ui.relaxFactorLapLocalDoubleSpinBox.value,
             )
         )
         self.ui.smoothCstrLocalPushButton.clicked.connect(
-            lambda: self._applyModelOperation(
+            lambda: self._applyLocalOperation(
                 local_constrained_smooth,
-                faceIDs=self._selectedFaceIDs(),
-                roiNode=self.logic.getLocalRegionBox() if self.ui.regionBoxCheckBox.checked else None,
                 numIterations=self.ui.numItersCstrLocalSpinBox.value,
                 constrainFactor=self.ui.constrainFactorLocalDoubleSpinBox.value,
             )
         )
+
+        # Blend. Each row's two face IDs are kept as the Face 1 and Face 2 items' user data.
+        blendTable = self.ui.blendTableWidget
+        blendTable.horizontalHeader().setSectionResizeMode(0, qt.QHeaderView.ResizeToContents)
+        for column in (1, 2, 3):
+            blendTable.horizontalHeader().setSectionResizeMode(column, qt.QHeaderView.Stretch)
+        self.ui.blendFacesPushButton.clicked.connect(self.onBlendFacesButtonClicked)
 
         # Trim. Each path combo box item's node ID is kept as its item data.
         self.ui.inputModelSelector.currentNodeChanged.connect(self._hideHelperNodes)
@@ -543,6 +549,102 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self.logic.applyModelOperation(self.ui.inputModelSelector.currentNode(), operation, **parameters)
         self._updateModelDetails()
 
+    def _applyLocalOperation(self, operation, **parameters) -> None:
+        """Applies a Local Ops operation to its region: the faces selected in the face list, or the
+        blend regions of the blend table's usable pairs if Blend Regions is ticked, and the box if
+        Box is ticked. Warns instead if Blend Regions is ticked with no usable pair."""
+        blendRadii = None
+        if self.ui.blendRegionsCheckBox.checked:
+            blendRadii = self._usableBlendRadii()
+            if not blendRadii:
+                slicer.util.warningDisplay(
+                    _("Blend Regions is checked, but no face pair in the Blend table is checked with a radius.")
+                )
+                return
+        self._applyModelOperation(
+            operation,
+            faceIDs=self._selectedFaceIDs(),
+            roiNode=self.logic.getLocalRegionBox() if self.ui.regionBoxCheckBox.checked else None,
+            blendRadii=blendRadii,
+            **parameters,
+        )
+
+    def _blendParameterSpinBoxes(self) -> dict:
+        """The Blend panel's spin box for each BLEND_PARAMETER_DEFAULTS name."""
+        return {
+            "blend_iters": self.ui.blendItersSpinBox,
+            "sub_blend_iters": self.ui.subBlendItersSpinBox,
+            "cstr_smooth_iters": self.ui.cstrSmoothItersSpinBox,
+            "lap_smooth_iters": self.ui.lapSmoothItersSpinBox,
+            "subdivision_iters": self.ui.subdivisionItersSpinBox,
+            "decimation": self.ui.decimationDoubleSpinBox,
+        }
+
+    def _populateBlendTable(self) -> None:
+        """Rebuilds the blend table from the selected model's faces: a row for every pair of faces
+        that are not caps. A pair blended before starts unchecked with its radius, as in SimVascular.
+        Also shows the model's blend parameters."""
+        blendTable = self.ui.blendTableWidget
+        blendTable.setRowCount(0)
+        modelNode = self.ui.inputModelSelector.currentNode()
+        faces = getModelFaceSettings(modelNode) if modelNode else {}
+        self.ui.blendFacesPushButton.enabled = bool(faces)
+        if not faces:
+            return
+        radii = {
+            (faceID1, faceID2): radius
+            for faceID1, faceID2, radius in json.loads(modelNode.GetAttribute("SVModeling.BlendRadii") or "[]")
+        }
+        faceIDs = [faceID for faceID, face in faces.items() if face["type"] != "cap"]
+        for i, faceID1 in enumerate(faceIDs):
+            for faceID2 in faceIDs[i + 1 :]:
+                row = blendTable.rowCount
+                blendTable.insertRow(row)
+                useItem = qt.QTableWidgetItem()
+                useItem.setFlags(qt.Qt.ItemIsEnabled | qt.Qt.ItemIsUserCheckable)
+                useItem.setCheckState(qt.Qt.Unchecked if (faceID1, faceID2) in radii else qt.Qt.Checked)
+                blendTable.setItem(row, 0, useItem)
+                for column, faceID in ((1, faceID1), (2, faceID2)):
+                    faceItem = qt.QTableWidgetItem(faces[faceID]["name"])
+                    faceItem.setFlags(qt.Qt.ItemIsEnabled)
+                    faceItem.setData(qt.Qt.UserRole, faceID)
+                    blendTable.setItem(row, column, faceItem)
+                radius = radii.get((faceID1, faceID2))
+                blendTable.setItem(row, 3, qt.QTableWidgetItem("" if radius is None else str(radius)))
+        spinBoxes = self._blendParameterSpinBoxes()
+        for name, value in get_blend_parameters(modelNode).items():
+            spinBoxes[name].value = float(value) if name == "decimation" else int(float(value))
+
+    def _usableBlendRadii(self) -> list:
+        """Returns [face ID 1, face ID 2, radius] for each blend table row that is checked and has a
+        radius greater than 0."""
+        blendTable = self.ui.blendTableWidget
+        blendRadii = []
+        for row in range(blendTable.rowCount):
+            if blendTable.item(row, 0).checkState() != qt.Qt.Checked:
+                continue
+            try:
+                radius = float(blendTable.item(row, 3).text())
+            except ValueError:
+                continue
+            if radius > 0:
+                faceIDs = [blendTable.item(row, column).data(qt.Qt.UserRole) for column in (1, 2)]
+                blendRadii.append([*faceIDs, radius])
+        return blendRadii
+
+    def onBlendFacesButtonClicked(self) -> None:
+        """Blends the blend table's usable pairs with the parameters shown, or warns if there are none."""
+        blendRadii = self._usableBlendRadii()
+        if not blendRadii:
+            slicer.util.warningDisplay(_("Check a face pair in the Blend table and give it a radius."))
+            return
+        blendParameters = {name: spinBox.value for name, spinBox in self._blendParameterSpinBoxes().items()}
+        # Highlighted faces get their own colors back before the blend reads the faces.
+        self.ui.faceListTableWidget.clearSelection()
+        with slicer.util.tryWithErrorDisplay(_("Failed to blend the model."), waitCursor=True):
+            self.logic.blendModel(self.ui.inputModelSelector.currentNode(), blendRadii, blendParameters)
+        self._updateModelDetails()
+
     def onEstimateSizeButtonClicked(self, lineEdit) -> None:
         """Shows in lineEdit the edge size estimated for remeshing the selected model."""
         with slicer.util.tryWithErrorDisplay(_("Failed to estimate the edge size.")):
@@ -602,12 +704,16 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.bfSubdividePushButton.enabled = hasSurface
 
     def _updateLocalOpsButtons(self) -> None:
-        """Enables Box once a model with a surface is chosen, and the Local Ops buttons while there is
-        a region: faces selected in the face list or Box ticked."""
+        """Enables Box and Blend Regions once a model with a surface is chosen, and the Local Ops
+        buttons while there is a region: faces selected in the face list, Blend Regions ticked or Box
+        ticked."""
         modelNode = self.ui.inputModelSelector.currentNode()
         hasSurface = modelNode is not None and modelNode.GetPolyData() is not None
-        hasRegion = len(self._selectedFaceIDs()) > 0 or self.ui.regionBoxCheckBox.checked
+        hasRegion = (
+            len(self._selectedFaceIDs()) > 0 or self.ui.blendRegionsCheckBox.checked or self.ui.regionBoxCheckBox.checked
+        )
         self.ui.regionBoxCheckBox.enabled = hasSurface
+        self.ui.blendRegionsCheckBox.enabled = hasSurface
         self.ui.smoothLapLocalPushButton.enabled = hasSurface and hasRegion
         self.ui.smoothCstrLocalPushButton.enabled = hasSurface and hasRegion
 
@@ -759,6 +865,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 colorItem.setBackground(qt.QBrush(qt.QColor.fromRgbF(rgba[0], rgba[1], rgba[2])))
                 faceTable.setItem(row, 3, colorItem)
         faceTable.blockSignals(wasBlocked)
+        self._populateBlendTable()
 
     def onFaceItemChanged(self, item) -> None:
         """Applies an edited face name or a toggled visibility checkbox to the selected model's
@@ -774,11 +881,13 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             colorTableNode.SetColor(faceID, rgba[0], rgba[1], rgba[2], alpha)
 
     def onFaceTypeChanged(self, faceID: int, faceType: str) -> None:
-        """Records a face type picked in the face list in the selected model's SVModeling.FaceTypes."""
+        """Records a face type picked in the face list in the selected model's SVModeling.FaceTypes,
+        and rebuilds the blend table, which leaves out caps."""
         modelNode = self.ui.inputModelSelector.currentNode()
         faceTypes = json.loads(modelNode.GetAttribute("SVModeling.FaceTypes"))
         faceTypes[str(faceID)] = faceType
         modelNode.SetAttribute("SVModeling.FaceTypes", json.dumps(faceTypes))
+        self._populateBlendTable()
 
     def onFaceCellDoubleClicked(self, row: int, column: int) -> None:
         """Picks a new color for a face when its color swatch is double-clicked. A highlighted face
@@ -949,6 +1058,23 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         modelNode.SetAndObservePolyData(surface)
         modelNode.CreateDefaultDisplayNodes()
         updateFaceColorTable(modelNode, faces)
+
+    def blendModel(self, modelNode, blendRadii: list, blendParameters: dict) -> None:
+        """Blends modelNode's faces with blend_faces and records what was used as SimVascular does:
+        each [face ID 1, face ID 2, radius] of blendRadii is merged into SVModeling.BlendRadii,
+        replacing the radius of a pair already there, and each of blendParameters is set as an
+        SVModeling.Blend.<name> attribute."""
+        self.applyModelOperation(modelNode, blend_faces, blendRadii=blendRadii, blendParameters=blendParameters)
+        radii = {
+            (faceID1, faceID2): radius
+            for faceID1, faceID2, radius in json.loads(modelNode.GetAttribute("SVModeling.BlendRadii") or "[]")
+        }
+        radii.update({(faceID1, faceID2): radius for faceID1, faceID2, radius in blendRadii})
+        modelNode.SetAttribute(
+            "SVModeling.BlendRadii", json.dumps([[faceID1, faceID2, radius] for (faceID1, faceID2), radius in radii.items()])
+        )
+        for name, value in blendParameters.items():
+            modelNode.SetAttribute(f"SVModeling.Blend.{name}", str(value))
 
     def getTrimNode(self, className: str):
         """Returns the Trim tab's plane (vtkMRMLMarkupsPlaneNode) or box (vtkMRMLMarkupsROINode), or

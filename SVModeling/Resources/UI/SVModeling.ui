@@ -1101,113 +1101,181 @@
      <property name="contentsFrameShape">
       <enum>QFrame::StyledPanel</enum>
      </property>
-     <layout class="QFormLayout" name="formLayout_3">
-      <item row="1" column="0" colspan="2">
-       <widget class="ctkPushButton" name="blendFacesPushButton">
-        <property name="text">
-         <string>Blend Faces</string>
+     <layout class="QHBoxLayout" name="horizontalLayout_3">
+      <item>
+       <widget class="QTableWidget" name="blendTableWidget">
+        <property name="toolTip">
+         <string>Pairs of faces that are not caps. Tick Use and enter a radius, measured from the center of the junction between the two faces, to blend a pair.</string>
         </property>
+        <property name="selectionMode">
+         <enum>QAbstractItemView::SingleSelection</enum>
+        </property>
+        <column>
+         <property name="text">
+          <string>Use</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>Face 1</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>Face 2</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>Radius</string>
+         </property>
+        </column>
        </widget>
       </item>
-      <item row="2" column="0" colspan="2">
-       <widget class="qMRMLSubjectHierarchyTreeView" name="facesSubjectHierarchyTreeView">
-        <property name="levelFilter">
-         <stringlist notr="true"/>
-        </property>
-        <property name="nodeTypes">
-         <stringlist notr="true"/>
-        </property>
-        <property name="hideChildNodeTypes">
-         <stringlist notr="true"/>
-        </property>
-        <property name="pluginAllowList">
-         <stringlist notr="true"/>
-        </property>
-        <property name="pluginBlockList">
-         <stringlist notr="true"/>
-        </property>
-        <property name="includeItemAttributeNamesFilter">
-         <stringlist notr="true"/>
-        </property>
-        <property name="includeNodeAttributeNamesFilter">
-         <stringlist notr="true"/>
-        </property>
-        <property name="excludeItemAttributeNamesFilter">
-         <stringlist notr="true"/>
-        </property>
-        <property name="excludeNodeAttributeNamesFilter">
-         <stringlist notr="true"/>
-        </property>
-       </widget>
-      </item>
-      <item row="3" column="0">
-       <widget class="QLabel" name="decimationLabel">
-        <property name="text">
-         <string>Decimation:</string>
-        </property>
-       </widget>
-      </item>
-      <item row="3" column="1">
-       <widget class="QDoubleSpinBox" name="decimationDoubleSpinBox"/>
-      </item>
-      <item row="4" column="0" colspan="2">
-       <widget class="QGroupBox" name="IterationsBlendGroupBox">
-        <property name="title">
-         <string>Iterations</string>
-        </property>
-        <layout class="QVBoxLayout" name="verticalLayout_6">
-         <item>
-          <widget class="QLabel" name="blendLabel">
-           <property name="text">
-            <string>Blend:</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="ctkDoubleSpinBox" name="blendDoubleSpinBox"/>
-         </item>
-         <item>
-          <widget class="QLabel" name="subBlendLabel">
-           <property name="text">
-            <string>Sub. Blend:</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="ctkDoubleSpinBox" name="subBlendDoubleSpinBox"/>
-         </item>
-         <item>
-          <widget class="QLabel" name="ctrSmoothBlendLabel">
-           <property name="text">
-            <string>Cstr. Smooth:</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="ctkDoubleSpinBox" name="CstrSmoothBlendDoubleSpinBox"/>
-         </item>
-         <item>
-          <widget class="QLabel" name="lapSmoothBlendLabel">
-           <property name="text">
-            <string>Lap. Smooth:</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="ctkDoubleSpinBox" name="lapSmoothBlendDoubleSpinBox"/>
-         </item>
-         <item>
-          <widget class="QLabel" name="subdivLabel">
-           <property name="text">
-            <string>Subdivision:</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="ctkDoubleSpinBox" name="subdivBlendDoubleSpinBox"/>
-         </item>
-        </layout>
-       </widget>
+      <item>
+       <layout class="QVBoxLayout" name="blendControlsLayout">
+        <item>
+         <layout class="QFormLayout" name="formLayout_2">
+          <item row="0" column="0">
+           <widget class="QLabel" name="decimationLabel">
+            <property name="text">
+             <string>Decimation:</string>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QDoubleSpinBox" name="decimationDoubleSpinBox">
+            <property name="toolTip">
+             <string>Fraction of the blend region's triangles each decimation removes.</string>
+            </property>
+            <property name="decimals">
+             <number>3</number>
+            </property>
+            <property name="maximum">
+             <double>1.000000000000000</double>
+            </property>
+            <property name="singleStep">
+             <double>0.010000000000000</double>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <widget class="QGroupBox" name="IterationsBlendGroupBox">
+          <property name="title">
+           <string>Iterations</string>
+          </property>
+          <layout class="QVBoxLayout" name="verticalLayout_6">
+           <item>
+            <widget class="QLabel" name="blendLabel">
+             <property name="text">
+              <string>Blend:</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QSpinBox" name="blendItersSpinBox">
+             <property name="minimum">
+              <number>1</number>
+             </property>
+             <property name="maximum">
+              <number>1000</number>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QLabel" name="subBlendLabel">
+             <property name="text">
+              <string>Sub. Blend:</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QSpinBox" name="subBlendItersSpinBox">
+             <property name="minimum">
+              <number>1</number>
+             </property>
+             <property name="maximum">
+              <number>1000</number>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QLabel" name="ctrSmoothBlendLabel">
+             <property name="text">
+              <string>Cstr. Smooth:</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QSpinBox" name="cstrSmoothItersSpinBox">
+             <property name="minimum">
+              <number>0</number>
+             </property>
+             <property name="maximum">
+              <number>1000</number>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QLabel" name="lapSmoothBlendLabel">
+             <property name="text">
+              <string>Lap. Smooth:</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QSpinBox" name="lapSmoothItersSpinBox">
+             <property name="minimum">
+              <number>1</number>
+             </property>
+             <property name="maximum">
+              <number>1000</number>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QLabel" name="subdivLabel">
+             <property name="text">
+              <string>Subdivision:</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QSpinBox" name="subdivisionItersSpinBox">
+             <property name="minimum">
+              <number>0</number>
+             </property>
+             <property name="maximum">
+              <number>1000</number>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </item>
+        <item>
+         <widget class="ctkPushButton" name="blendFacesPushButton">
+          <property name="text">
+           <string>Blend Faces</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <spacer name="verticalSpacer_7">
+          <property name="orientation">
+           <enum>Qt::Vertical</enum>
+          </property>
+          <property name="sizeHint" stdset="0">
+           <size>
+            <width>20</width>
+            <height>40</height>
+           </size>
+          </property>
+         </spacer>
+        </item>
+       </layout>
       </item>
      </layout>
     </widget>
@@ -1238,11 +1306,6 @@
    <extends>QWidget</extends>
    <header>qMRMLWidget.h</header>
    <container>1</container>
-  </customwidget>
-  <customwidget>
-   <class>qMRMLSubjectHierarchyTreeView</class>
-   <extends>QTreeView</extends>
-   <header>qMRMLSubjectHierarchyTreeView.h</header>
   </customwidget>
   <customwidget>
    <class>ctkCheckBox</class>

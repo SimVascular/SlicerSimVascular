@@ -4,6 +4,21 @@ import vtk
 import slicer
 
 
+BLEND_PARAMETER_DEFAULTS = {
+    "blend_iters": "2", "sub_blend_iters": "3", "cstr_smooth_iters": "2", "lap_smooth_iters": "50",
+    "subdivision_iters": "1", "decimation": "0.01",
+}
+
+
+def get_blend_parameters(modelNode) -> dict[str, str]:
+    """A model's blend parameters as strings keyed by BLEND_PARAMETER_DEFAULTS name, with the
+    default filled in for any the model does not set."""
+    return {
+        name: modelNode.GetAttribute(f"SVModeling.Blend.{name}") or default
+        for name, default in BLEND_PARAMETER_DEFAULTS.items()
+    }
+
+
 def set_model_project(modelNode, projectItemID: int) -> None:
     """Marks modelNode as a Models-folder model of the project at projectItemID. The SVModeling
     attribute holds the project folder's SVProjectID, which stays valid across project renames."""

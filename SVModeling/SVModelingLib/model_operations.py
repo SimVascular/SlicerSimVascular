@@ -8,8 +8,8 @@ Every operation takes a surface it may change in place, the faces and its own pa
 returns the resulting (surface, faces). SVModelingLogic.applyModelOperation applies one to a model
 node.
 
-The operations use VTK and numpy only, except remesh_faces and remesh, which remesh with the sv
-package, and cut_by_plane and cut_by_box, which cut with Slicer's Dynamic Modeler.
+The operations use VTK and numpy only, except remesh_faces, remesh and blend_faces, which use the
+sv package, and cut_by_plane and cut_by_box, which cut with Slicer's Dynamic Modeler.
 """
 
 import numpy as np
@@ -126,12 +126,57 @@ def _extractCells(surface, cellIDs) -> vtk.vtkPolyData:
     return extracted
 
 
-def _regionCells(surface, faceIDs: list[int], roiNode) -> np.ndarray:
+def _blendRegionCells(surface, faceID1: int, faceID2: int, radius: float) -> np.ndarray:
+    """Returns a boolean mask of the cells around the junction of two faces, as SimVascular's
+    sys_geom_set_array_for_local_op_face_blend marks them: the cells with a point closer than
+    radius to the length-weighted centroid of a loop of edges between the two faces. The surface
+    must be all triangles."""
+    cellFaceIDs = vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID"))
+    triangles = vtk_to_numpy(surface.GetPolys().GetConnectivityArray()).reshape(-1, 3)
+    points = vtk_to_numpy(surface.GetPoints().GetData())
+
+    # Each edge with the cell using it; sorted, the two uses of an inner edge are next to each other.
+    edges = np.sort(np.concatenate([triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]]), axis=1)
+    edgeCells = np.tile(np.arange(len(triangles)), 3)
+    order = np.lexsort((edges[:, 1], edges[:, 0]))
+    edges, edgeCells = edges[order], edgeCells[order]
+    firstUses = np.flatnonzero(np.all(edges[1:] == edges[:-1], axis=1))
+    faceIDPairs = np.sort(np.column_stack([cellFaceIDs[edgeCells[firstUses]], cellFaceIDs[edgeCells[firstUses + 1]]]))
+    junctionEdges = edges[firstUses[np.all(faceIDPairs == sorted((faceID1, faceID2)), axis=1)]]
+    if len(junctionEdges) == 0:
+        return np.zeros(len(triangles), dtype=bool)
+
+    lines = vtk.vtkCellArray()
+    for pointID1, pointID2 in junctionEdges.tolist():
+        lines.InsertNextCell(2, (pointID1, pointID2))
+    junction = vtk.vtkPolyData()
+    junction.SetPoints(surface.GetPoints())
+    junction.SetLines(lines)
+    loops = _cellRegions(junction)
+
+    middles = points[junctionEdges].mean(axis=1)
+    lengths = np.linalg.norm(points[junctionEdges[:, 1]] - points[junctionEdges[:, 0]], axis=1)
+    loopLengths = np.bincount(loops, weights=lengths)
+    centroids = np.column_stack(
+        [np.bincount(loops, weights=middles[:, i] * lengths) for i in range(3)]
+    ) / loopLengths[:, None]
+
+    nearPoints = np.zeros(len(points), dtype=bool)
+    for centroid in centroids:
+        nearPoints |= np.linalg.norm(points - centroid, axis=1) < radius
+    return nearPoints[triangles].any(axis=1)
+
+
+def _regionCells(surface, faceIDs: list[int], roiNode, blendRadii: list | None = None) -> np.ndarray:
     """Returns a boolean mask of the cells in the region a local operation works on: the cells of
-    the faces in faceIDs and, if roiNode is given, the cells whose centers are inside that
-    vtkMRMLMarkupsROINode."""
+    the faces in faceIDs, or instead those around the junction of each [face ID 1, face ID 2,
+    radius] in blendRadii (see _blendRegionCells), and, if roiNode is given, the cells whose
+    centers are inside that vtkMRMLMarkupsROINode."""
     region = np.zeros(surface.GetNumberOfCells(), dtype=bool)
-    if faceIDs:
+    if blendRadii:
+        for faceID1, faceID2, radius in blendRadii:
+            region |= _blendRegionCells(surface, faceID1, faceID2, radius)
+    elif faceIDs:
         region |= np.isin(vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID")), faceIDs)
     if roiNode:
         cellCenters = vtk.vtkCellCenters()
@@ -268,6 +313,34 @@ def remesh(surface, faces: dict[int, dict], edgeSize: float) -> tuple:
     return surface, faces
 
 
+def blend_faces(surface, faces: dict[int, dict], blendRadii: list, blendParameters: dict) -> tuple:
+    """Rounds the junction of each [face ID 1, face ID 2, radius] in blendRadii, one pair after
+    another, with sv.geometry.local_blend, which runs SimVascular's own blend. The cells around a
+    junction (see _blendRegionCells) are smoothed, decimated and subdivided; the rest of the
+    surface and the faces are unchanged.
+
+    blendParameters holds the .mdl blend_param values: blend_iters, sub_blend_iters,
+    cstr_smooth_iters, lap_smooth_iters, subdivision_iters and decimation, the fraction of the
+    region's triangles each decimation removes.
+    """
+    import sv
+
+    options = sv.geometry.BlendOptions()
+    options.num_blend_operations = int(blendParameters["blend_iters"])
+    options.num_subblend_operations = int(blendParameters["sub_blend_iters"])
+    options.num_cgsmooth_iterations = int(blendParameters["cstr_smooth_iters"])
+    options.num_lapsmooth_operations = int(blendParameters["lap_smooth_iters"])
+    options.num_subdivision_operations = int(blendParameters["subdivision_iters"])
+    # local_blend takes the decimation as a percent.
+    options.target_decimation = 100.0 * float(blendParameters["decimation"])
+    surface = sv.geometry.local_blend(
+        surface,
+        [{"face1": int(faceID1), "face2": int(faceID2), "radius": float(radius)} for faceID1, faceID2, radius in blendRadii],
+        options,
+    )
+    return surface, faces
+
+
 def decimate(surface, faces: dict[int, dict], targetReduction: float) -> tuple:
     """Removes about targetReduction of the triangles by collapsing edges where the surface changes
     least. Each new triangle takes the face of the nearest original cell, so face borders can shift
@@ -339,11 +412,11 @@ def butterfly_subdivide(surface, faces: dict[int, dict], numSubdivisions: int) -
     return surface, faces
 
 
-def _extractRegion(surface, faceIDs: list[int], roiNode) -> tuple:
+def _extractRegion(surface, faceIDs: list[int], roiNode, blendRadii: list | None) -> tuple:
     """Returns the cells of the region given by _regionCells, extracted from surface, and the ID
     in surface of each of its points. The region's rim, the points it shares with the rest of the
     surface, is its boundary."""
-    cellIDs = np.flatnonzero(_regionCells(surface, faceIDs, roiNode))
+    cellIDs = np.flatnonzero(_regionCells(surface, faceIDs, roiNode, blendRadii))
     if len(cellIDs) == 0:
         raise ValueError("The region has no cells.")
     surfacePointIDs = numpy_to_vtk(np.arange(surface.GetNumberOfPoints()), deep=True, array_type=vtk.VTK_ID_TYPE)
@@ -357,12 +430,18 @@ def _extractRegion(surface, faceIDs: list[int], roiNode) -> tuple:
 
 
 def local_laplacian_smooth(
-    surface, faces: dict[int, dict], faceIDs: list[int], roiNode, numIterations: int, relaxationFactor: float
+    surface,
+    faces: dict[int, dict],
+    faceIDs: list[int],
+    roiNode,
+    blendRadii: list | None,
+    numIterations: int,
+    relaxationFactor: float,
 ) -> tuple:
-    """Smooths the region made of the faces in faceIDs and the cells whose centers are inside
-    roiNode, as laplacian_smooth does. The region's rim, the points it shares with the rest of the
-    surface, does not move, nor does anything outside it. The cells and faces are unchanged."""
-    region, regionPointIDs = _extractRegion(surface, faceIDs, roiNode)
+    """Smooths the region given by faceIDs, roiNode and blendRadii (see _regionCells), as
+    laplacian_smooth does. The region's rim, the points it shares with the rest of the surface,
+    does not move, nor does anything outside it. The cells and faces are unchanged."""
+    region, regionPointIDs = _extractRegion(surface, faceIDs, roiNode, blendRadii)
     # The rim is the boundary of the region on its own, which BoundarySmoothingOff keeps in place.
     smoother = vtk.vtkSmoothPolyDataFilter()
     smoother.SetInputData(region)
@@ -381,12 +460,18 @@ def local_laplacian_smooth(
 
 
 def local_constrained_smooth(
-    surface, faces: dict[int, dict], faceIDs: list[int], roiNode, numIterations: int, constrainFactor: float
+    surface,
+    faces: dict[int, dict],
+    faceIDs: list[int],
+    roiNode,
+    blendRadii: list | None,
+    numIterations: int,
+    constrainFactor: float,
 ) -> tuple:
-    """Smooths the region made of the faces in faceIDs and the cells whose centers are inside
-    roiNode, pulling points back out as it shrinks, as vtkSVConstrainedSmoothing does. The region's
-    rim and everything outside it do not move, and the cells and faces are unchanged. The surface
-    must be all triangles, as models made here are.
+    """Smooths the region given by faceIDs, roiNode and blendRadii (see _regionCells), pulling
+    points back out as it shrinks, as vtkSVConstrainedSmoothing does. The region's rim and
+    everything outside it do not move, and the cells and faces are unchanged. The surface must be
+    all triangles, as models made here are.
 
     Each of the numIterations passes solves, in the least squares sense, for points that sit at the
     mean of their neighbors and stay where they are, except that a point which has moved inwards
@@ -394,7 +479,7 @@ def local_constrained_smooth(
     The solve takes up to 30 conjugate gradient steps on the normal equations, from the current
     points.
     """
-    region, regionPointIDs = _extractRegion(surface, faceIDs, roiNode)
+    region, regionPointIDs = _extractRegion(surface, faceIDs, roiNode, blendRadii)
     numPoints = region.GetNumberOfPoints()
     original = vtk_to_numpy(region.GetPoints().GetData()).astype(np.float64)
     points = original.copy()
