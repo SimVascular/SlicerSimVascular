@@ -1,4 +1,3 @@
-import colorsys
 import json
 
 import vtk
@@ -42,14 +41,6 @@ def set_model_node_attributes(
         modelNode.SetAttribute("SVModeling.BlendRadii", json.dumps(blendRadii))
 
 
-def _faceColor(faceId, isWall):
-    """Color for a face id: neutral grey for a wall, otherwise a hue spaced by the golden angle so
-    that any number of faces stay far apart. From SlicerExtension-VMTK's ClipVessel module."""
-    if isWall:
-        return (0.78, 0.78, 0.81)
-    return colorsys.hsv_to_rgb((faceId * 0.6180339887498949) % 1.0, 0.62, 0.95)
-
-
 def faceColorTable(modelNode) -> "slicer.vtkMRMLColorTableNode | None":
     """Returns the color table holding the name and color of each of a model's faces, or None if the
     model has no faces defined. It is the color node of the model's display node, told apart
@@ -86,8 +77,8 @@ def updateFaceColorTable(modelNode, faces: dict[int, dict]) -> None:
     """Define a model's faces and color the model by them.
 
     faces maps each ModelFaceID value in the model's surface to a dict describing the face:
-    "name", "type" ("wall" or "cap"), and optionally "color" as (r, g, b), "visible" and
-    "opacity". A face without a color gets one from _faceColor.
+    "name", "type" ("wall", "cap", or "" if unknown), and optionally "color" as (r, g, b),
+    "visible" and "opacity". A face without a color is white.
 
     Names and colors go in the model's face color table, indexed by face ID, which the model is
     then displayed with. The table's alpha is the face's opacity, or zero for a hidden face.
@@ -108,7 +99,7 @@ def updateFaceColorTable(modelNode, faces: dict[int, dict]) -> None:
     for faceID in range(numberOfColors):
         if faceID in faces:
             face = faces[faceID]
-            color = face.get("color") or _faceColor(faceID, face["type"] == "wall")
+            color = face.get("color") or (1.0, 1.0, 1.0)
             alpha = face.get("opacity", 1.0) if face.get("visible", True) else 0.0
             colorTableNode.SetColor(faceID, face["name"], *color, alpha)
         else:

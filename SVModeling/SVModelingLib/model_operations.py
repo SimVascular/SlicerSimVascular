@@ -165,15 +165,15 @@ def combine_faces(surface, faces: dict[int, dict], faceIDs: list[int]) -> tuple:
 
 
 def fill_holes_with_ids(surface, faces: dict[int, dict]) -> tuple:
-    """Fills every hole in the surface. Each fill becomes a new cap face named noname_<face ID>,
-    numbered on from the highest existing face ID."""
+    """Fills every hole in the surface. Each fill becomes a new face named noname_<face ID>, with no
+    type, numbered on from the highest existing face ID."""
     cellFaceIDs = vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID"))
     filled, holes = _fillHoles(surface)
     if filled is None:
         return surface, faces
     fillFaceIDs = max(faces) + 1 + holes
     _setFaceIDs(filled, np.concatenate([cellFaceIDs, fillFaceIDs]))
-    newFaces = {int(faceID): {"name": f"noname_{faceID}", "type": "cap"} for faceID in np.unique(fillFaceIDs)}
+    newFaces = {int(faceID): {"name": f"noname_{faceID}", "type": ""} for faceID in np.unique(fillFaceIDs)}
     # The fill triangles are not oriented like their neighbors.
     return _orientOutwards(filled), {**faces, **newFaces}
 
@@ -529,8 +529,7 @@ def cut_by_box(surface, faces: dict[int, dict], roiNode) -> tuple:
 
 def extract_faces(surface, faces: dict[int, dict], angle: float) -> tuple:
     """Replaces the faces with the regions the surface divides into where neighboring cells meet at
-    more than angle degrees. Faces are numbered from 1 and named noname_<face ID>. The region with
-    the most cells is the wall and the others are caps."""
+    more than angle degrees. Faces are numbered from 1, named noname_<face ID> and have no type."""
     # Splitting gives each side of a sharp edge its own points, which disconnects the regions.
     # The cells stay in order.
     split = vtk.vtkPolyDataNormals()
@@ -542,9 +541,4 @@ def extract_faces(surface, faces: dict[int, dict], angle: float) -> tuple:
     cellFaceIDs = _cellRegions(split.GetOutput()) + 1
     _setFaceIDs(surface, cellFaceIDs)
 
-    faceIDs, cellCounts = np.unique(cellFaceIDs, return_counts=True)
-    wallID = faceIDs[np.argmax(cellCounts)]
-    return surface, {
-        int(faceID): {"name": f"noname_{faceID}", "type": "wall" if faceID == wallID else "cap"}
-        for faceID in faceIDs
-    }
+    return surface, {int(faceID): {"name": f"noname_{faceID}", "type": ""} for faceID in np.unique(cellFaceIDs)}

@@ -740,9 +740,14 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 nameItem.setData(qt.Qt.UserRole, faceID)
                 faceTable.setItem(row, 0, nameItem)
 
-                typeItem = qt.QTableWidgetItem(faceType)
-                typeItem.setFlags(qt.Qt.ItemIsEnabled | qt.Qt.ItemIsSelectable)
-                faceTable.setItem(row, 1, typeItem)
+                # An untyped face shows no type until one is picked.
+                typeComboBox = qt.QComboBox()
+                typeComboBox.addItems(["wall", "cap"])
+                typeComboBox.setCurrentIndex(typeComboBox.findText(faceType))
+                typeComboBox.currentTextChanged.connect(
+                    lambda faceType, faceID=faceID: self.onFaceTypeChanged(faceID, faceType)
+                )
+                faceTable.setCellWidget(row, 1, typeComboBox)
 
                 visibleItem = qt.QTableWidgetItem()
                 visibleItem.setFlags(qt.Qt.ItemIsEnabled | qt.Qt.ItemIsUserCheckable)
@@ -767,6 +772,13 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             colorTableNode.GetColor(faceID, rgba)
             alpha = 1.0 if item.checkState() == qt.Qt.Checked else 0.0
             colorTableNode.SetColor(faceID, rgba[0], rgba[1], rgba[2], alpha)
+
+    def onFaceTypeChanged(self, faceID: int, faceType: str) -> None:
+        """Records a face type picked in the face list in the selected model's SVModeling.FaceTypes."""
+        modelNode = self.ui.inputModelSelector.currentNode()
+        faceTypes = json.loads(modelNode.GetAttribute("SVModeling.FaceTypes"))
+        faceTypes[str(faceID)] = faceType
+        modelNode.SetAttribute("SVModeling.FaceTypes", json.dumps(faceTypes))
 
     def onFaceCellDoubleClicked(self, row: int, column: int) -> None:
         """Picks a new color for a face when its color swatch is double-clicked. A highlighted face
