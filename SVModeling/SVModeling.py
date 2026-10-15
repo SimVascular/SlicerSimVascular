@@ -18,6 +18,8 @@ from SVSegmentationLib.lofting_parameters_dialog import LoftingParametersDialog
 from SVModelingLib.model_io import read_legacy_model_file
 from SVModelingLib.model_operations import (
     combine_faces,
+    cut_by_box,
+    cut_by_plane,
     delete_faces,
     extract_faces,
     fill_holes_with_ids,
@@ -46,7 +48,7 @@ class SVModeling(ScriptedLoadableModule):
         self.parent.title = _("SVModeling")  # TODO: make this more human readable by adding spaces
         # TODO: set categories (folders where the module shows up in the module selector)
         self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular-Kitware")]
-        self.parent.dependencies = ["SVHome", "SVSegmentation"]
+        self.parent.dependencies = ["SVHome", "SVPathPlanning", "SVSegmentation", "DynamicModeler"]
         self.parent.contributors = ["John Doe (AnyWare Corp.)"]  # TODO: replace with "Firstname Lastname (Organization)"
         # TODO: update with short description of the module and a link to online module documentation
         # _() function marks text as translatable to other languages
@@ -239,6 +241,32 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             lambda: self._applyModelOperation(extract_faces, angle=self.ui.sepAngleDoubleSpinBox.value)
         )
 
+        # Trim. Each path combo box item's node ID is kept as its item data.
+        self.ui.inputModelSelector.currentNodeChanged.connect(self._hideTrimNodes)
+        self.ui.selectPathByPlaneComboBox.currentIndexChanged.connect(
+            lambda: self._onTrimPathChanged(self.ui.selectPathByPlaneComboBox, self.ui.pathByPlaneSliderWidget)
+        )
+        self.ui.selectPathByBoxComboBox.currentIndexChanged.connect(
+            lambda: self._onTrimPathChanged(self.ui.selectPathByBoxComboBox, self.ui.pathByBoxSliderWidget)
+        )
+        self.ui.showPlaneCheckBox.toggled.connect(self.onShowPlaneToggled)
+        self.ui.showBoxCheckBox.toggled.connect(self.onShowBoxToggled)
+        self.ui.pathByPlaneSliderWidget.valueChanged.connect(self._placeTrimPlane)
+        self.ui.pathByBoxSliderWidget.valueChanged.connect(self._placeTrimBox)
+        self.ui.cutAbovePushButton.clicked.connect(
+            lambda: self._applyModelOperation(
+                cut_by_plane, planeNode=self.logic.getTrimNode("vtkMRMLMarkupsPlaneNode"), above=True
+            )
+        )
+        self.ui.cutBelowPushButton.clicked.connect(
+            lambda: self._applyModelOperation(
+                cut_by_plane, planeNode=self.logic.getTrimNode("vtkMRMLMarkupsPlaneNode"), above=False
+            )
+        )
+        self.ui.cutBoxPushButton.clicked.connect(
+            lambda: self._applyModelOperation(cut_by_box, roiNode=self.logic.getTrimNode("vtkMRMLMarkupsROINode"))
+        )
+
         # Make sure parameter node is initialized (needed for module reload)
         self.initializeParameterNode()
 
@@ -253,8 +281,9 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def exit(self) -> None:
         """Called each time the user opens a different module."""
-        # Faces are highlighted only while this module is shown.
+        # Faces are highlighted, and the trim plane and box shown, only while this module is shown.
         self.ui.faceListTableWidget.clearSelection()
+        self._hideTrimNodes()
         # Do not react to parameter node changes (GUI will be updated when the user enters into the module)
         if self._parameterNode:
             self._parameterNode.disconnectGui(self._parameterNodeGuiTag)
@@ -262,6 +291,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onSceneStartClose(self, caller, event) -> None:
         """Called just before the scene is closed."""
+        self._hideTrimNodes()
         # Parameter node will be reset, do not use it anymore
         self.setParameterNode(None)
 
@@ -292,12 +322,26 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def onSVHomeParameterNodeModified(self, caller=None, event=None) -> None:
         """Called when the active SimVascular project changes. Limits inputModelSelector to model nodes
         whose SVModeling attribute is the active project's SVProjectID (see set_model_project). Models
-        created from the selector get the same attribute."""
+        created from the selector get the same attribute. The Trim tab's path combo boxes list the
+        project's paths."""
         svHomeLogic = slicer.util.getModuleLogic("SVHome")
         projectItemID = svHomeLogic.get_active_project_item_id()
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         projectID = shNode.GetItemAttribute(projectItemID, "SVProjectID") if projectItemID else ""
         self.ui.inputModelSelector.addAttribute("vtkMRMLModelNode", "SVModeling", projectID)
+
+        pathNodes = svHomeLogic.list_project_paths(projectItemID) if projectItemID else []
+        for comboBox in (self.ui.selectPathByPlaneComboBox, self.ui.selectPathByBoxComboBox):
+            # Keep the chosen path if it is still listed. No path is chosen at first.
+            currentNodeID = comboBox.itemData(comboBox.currentIndex) if comboBox.currentIndex >= 0 else None
+            wasBlocked = comboBox.blockSignals(True)
+            comboBox.clear()
+            for pathNode in pathNodes:
+                comboBox.addItem(pathNode.GetName(), pathNode.GetID())
+            comboBox.setCurrentIndex(comboBox.findData(currentNodeID) if currentNodeID else -1)
+            comboBox.blockSignals(wasBlocked)
+        self._onTrimPathChanged(self.ui.selectPathByPlaneComboBox, self.ui.pathByPlaneSliderWidget)
+        self._onTrimPathChanged(self.ui.selectPathByBoxComboBox, self.ui.pathByBoxSliderWidget)
 
     def onModelNodeAddedByUser(self, modelNode) -> None:
         """Places a model created from inputModelSelector directly under the active project's Models
@@ -324,6 +368,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.modelSegmentationsLabel.text = ", ".join(segmentationNames)
         self._populateFaceTable()
         self._updateFaceOpsButtons()
+        self._updateTrimControls()
 
     def onModelDisplayNodeModified(self, caller=None, event=None) -> None:
         self._updateModelDisplayControls()
@@ -460,6 +505,82 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.fillHoleswIDsPushButton.enabled = hasFaces
         self.ui.extractFacesPushButton.enabled = modelNode is not None and modelNode.GetPolyData() is not None
 
+    def _trimPathNode(self, comboBox):
+        """Returns the path chosen in one of the Trim tab's path combo boxes, or None."""
+        nodeID = comboBox.itemData(comboBox.currentIndex) if comboBox.currentIndex >= 0 else None
+        return slicer.mrmlScene.GetNodeByID(nodeID) if nodeID else None
+
+    def _onTrimPathChanged(self, comboBox, slider) -> None:
+        """Lets slider step through the points of the path chosen in comboBox, and places the shown
+        plane and box again."""
+        pathNode = self._trimPathNode(comboBox)
+        slider.enabled = pathNode is not None
+        if pathNode:
+            wasBlocked = slider.blockSignals(True)
+            slider.maximum = pathNode.GetCurve().GetNumberOfPoints() - 1
+            slider.blockSignals(wasBlocked)
+        self._updateTrimControls()
+        self._placeTrimPlane()
+        self._placeTrimBox()
+
+    def _hideTrimNodes(self, *args) -> None:
+        """Hides the trim plane and box."""
+        self.ui.showPlaneCheckBox.checked = False
+        self.ui.showBoxCheckBox.checked = False
+
+    def onShowPlaneToggled(self, checked: bool) -> None:
+        """Shows or hides the trim plane."""
+        if checked:
+            self.logic.showTrimPlane(
+                self.ui.inputModelSelector.currentNode(),
+                self._trimPathNode(self.ui.selectPathByPlaneComboBox),
+                int(self.ui.pathByPlaneSliderWidget.value),
+            )
+        else:
+            self.logic.hideTrimPlane()
+        self._updateTrimControls()
+
+    def onShowBoxToggled(self, checked: bool) -> None:
+        """Shows or hides the trim box."""
+        if checked:
+            self.logic.showTrimBox(
+                self.ui.inputModelSelector.currentNode(),
+                self._trimPathNode(self.ui.selectPathByBoxComboBox),
+                int(self.ui.pathByBoxSliderWidget.value),
+            )
+        else:
+            self.logic.hideTrimBox()
+        self._updateTrimControls()
+
+    def _placeTrimPlane(self, *args) -> None:
+        """Places the trim plane, while shown, on the path point at the slider."""
+        if self.ui.showPlaneCheckBox.checked:
+            self.logic.placeTrimPlane(
+                self.ui.inputModelSelector.currentNode(),
+                self._trimPathNode(self.ui.selectPathByPlaneComboBox),
+                int(self.ui.pathByPlaneSliderWidget.value),
+            )
+
+    def _placeTrimBox(self, *args) -> None:
+        """Places the trim box, while shown, on the path point at the slider."""
+        if self.ui.showBoxCheckBox.checked:
+            self.logic.placeTrimBox(
+                self.ui.inputModelSelector.currentNode(),
+                self._trimPathNode(self.ui.selectPathByBoxComboBox),
+                int(self.ui.pathByBoxSliderWidget.value),
+            )
+
+    def _updateTrimControls(self) -> None:
+        """Enables Show plane and Show box once a model with a surface is chosen, and the cut buttons
+        while their plane or box is shown."""
+        modelNode = self.ui.inputModelSelector.currentNode()
+        hasSurface = modelNode is not None and modelNode.GetPolyData() is not None
+        self.ui.showPlaneCheckBox.enabled = hasSurface
+        self.ui.showBoxCheckBox.enabled = hasSurface
+        self.ui.cutAbovePushButton.enabled = self.ui.showPlaneCheckBox.checked
+        self.ui.cutBelowPushButton.enabled = self.ui.showPlaneCheckBox.checked
+        self.ui.cutBoxPushButton.enabled = self.ui.showBoxCheckBox.checked
+
     def _updateFaceHighlight(self) -> None:
         """Shows the faces selected in the face list yellow on the model.
 
@@ -583,6 +704,9 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
     def __init__(self) -> None:
         """Called when the logic class is instantiated. Can be used for initializing member variables."""
         ScriptedLoadableModuleLogic.__init__(self)
+        # The Trim tab's plane and box, added the first time they are shown.
+        self.trimPlaneNode = None
+        self.trimROINode = None
 
     def getParameterNode(self):
         return SVModelingParameterNode(super().getParameterNode())
@@ -693,6 +817,96 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         modelNode.SetAndObservePolyData(surface)
         modelNode.CreateDefaultDisplayNodes()
         updateFaceColorTable(modelNode, faces)
+
+    def getTrimNode(self, className: str):
+        """Returns the Trim tab's plane (vtkMRMLMarkupsPlaneNode) or box (vtkMRMLMarkupsROINode), or
+        None if it has not been added or was removed with the scene."""
+        node = self.trimPlaneNode if className == "vtkMRMLMarkupsPlaneNode" else self.trimROINode
+        return node if node is not None and slicer.mrmlScene.IsNodePresent(node) else None
+
+    def showTrimPlane(self, modelNode, pathNode, pointIndex: int) -> None:
+        """Shows the trim plane, placed by placeTrimPlane, adding it the first time. The user can
+        move, rotate and resize it. It is not saved with the scene or listed in the data tree."""
+        if self.getTrimNode("vtkMRMLMarkupsPlaneNode") is None:
+            self.trimPlaneNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsPlaneNode", "Trim plane")
+            self.trimPlaneNode.SetSaveWithScene(False)
+            self.trimPlaneNode.SetHideFromEditors(True)
+            self.trimPlaneNode.SetSizeMode(slicer.vtkMRMLMarkupsPlaneNode.SizeModeAbsolute)
+            self.trimPlaneNode.CreateDefaultDisplayNodes()
+            self.trimPlaneNode.GetDisplayNode().SetHandlesInteractive(True)
+        # Placed before it is shown, so that it is not first drawn where it was.
+        self.trimPlaneNode.GetDisplayNode().SetVisibility(False)
+        self.placeTrimPlane(modelNode, pathNode, pointIndex)
+        self.trimPlaneNode.GetDisplayNode().SetVisibility(True)
+
+    def showTrimBox(self, modelNode, pathNode, pointIndex: int) -> None:
+        """Shows the trim box, placed by placeTrimBox, adding it the first time. The user can move,
+        rotate and resize it. It is not saved with the scene or listed in the data tree."""
+        if self.getTrimNode("vtkMRMLMarkupsROINode") is None:
+            self.trimROINode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsROINode", "Trim box")
+            self.trimROINode.SetSaveWithScene(False)
+            self.trimROINode.SetHideFromEditors(True)
+            self.trimROINode.CreateDefaultDisplayNodes()
+            self.trimROINode.GetDisplayNode().SetHandlesInteractive(True)
+        # Placed before it is shown, so that it is not first drawn where it was.
+        self.trimROINode.GetDisplayNode().SetVisibility(False)
+        self.placeTrimBox(modelNode, pathNode, pointIndex)
+        self.trimROINode.GetDisplayNode().SetVisibility(True)
+
+    def hideTrimPlane(self) -> None:
+        if node := self.getTrimNode("vtkMRMLMarkupsPlaneNode"):
+            node.GetDisplayNode().SetVisibility(False)
+
+    def hideTrimBox(self) -> None:
+        if node := self.getTrimNode("vtkMRMLMarkupsROINode"):
+            node.GetDisplayNode().SetVisibility(False)
+
+    def placeTrimPlane(self, modelNode, pathNode, pointIndex: int) -> None:
+        """Centers the trim plane on the path point at pointIndex with the path's tangent as its
+        normal, or with no path at the center of modelNode's bounding box, facing +z. It is half as wide as the model's largest extent. Any
+        change the user made to the plane is discarded."""
+        planeNode = self.getTrimNode("vtkMRMLMarkupsPlaneNode")
+        if planeNode is None:
+            return
+        bounds = [0.0] * 6
+        modelNode.GetRASBounds(bounds)
+        bounds = np.reshape(bounds, (3, 2))
+        center, normal = bounds.mean(axis=1), (0.0, 0.0, 1.0)
+        if pathNode:
+            pathPoint = slicer.util.getModuleLogic("SVPathPlanning").get_path_point(pathNode, pointIndex)
+            center, normal = pathPoint.pos, pathPoint.tangent
+        size = 0.5 * (bounds[:, 1] - bounds[:, 0]).max()
+        planeNode.SetCenter(*center)
+        planeNode.SetNormal(*normal)
+        planeNode.SetSize(size, size)
+
+    def placeTrimBox(self, modelNode, pathNode, pointIndex: int) -> None:
+        """Places the trim box as a 3 x 3 x 3 cube aligned with the path's frame, spanning 0 to 3
+        along the tangent from the path point at pointIndex, or with no path as a box aligned with
+        the axes at the center of modelNode's bounding box, half its size. Any change the user made
+        to the box is discarded."""
+        roiNode = self.getTrimNode("vtkMRMLMarkupsROINode")
+        if roiNode is None:
+            return
+        if pathNode:
+            pathPoint = slicer.util.getModuleLogic("SVPathPlanning").get_path_point(pathNode, pointIndex)
+            xAxis, zAxis = pathPoint.rotation, pathPoint.tangent
+            axes = np.column_stack([xAxis, np.cross(zAxis, xAxis), zAxis])
+            center = pathPoint.pos + 1.5 * zAxis
+            size = (3.0, 3.0, 3.0)
+        else:
+            bounds = [0.0] * 6
+            modelNode.GetRASBounds(bounds)
+            bounds = np.reshape(bounds, (3, 2))
+            axes = np.eye(3)
+            center = bounds.mean(axis=1)
+            size = 0.5 * (bounds[:, 1] - bounds[:, 0])
+        objectToNode = vtk.vtkMatrix4x4()
+        for row in range(3):
+            for column, value in enumerate((*axes[row], center[row])):
+                objectToNode.SetElement(row, column, value)
+        roiNode.GetObjectToNodeMatrix().DeepCopy(objectToNode)
+        roiNode.SetSize(*size)
 
     def estimateEdgeSize(self, modelNode) -> float:
         """Returns the edge size for remeshing modelNode, suited to its smallest face. As in

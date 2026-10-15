@@ -8,12 +8,15 @@ Every operation takes a surface it may change in place, the faces and its own pa
 returns the resulting (surface, faces). SVModelingLogic.applyModelOperation applies one to a model
 node.
 
-The operations use VTK and numpy only, except remesh_faces, which remeshes with the sv package.
+The operations use VTK and numpy only, except remesh_faces, which remeshes with the sv package, and
+cut_by_plane and cut_by_box, which cut with Slicer's Dynamic Modeler.
 """
 
 import numpy as np
 import vtk
 from vtk.util.numpy_support import numpy_to_vtk, vtk_to_numpy
+
+import slicer
 
 
 def _setFaceIDs(surface, faceIDs) -> None:
@@ -142,6 +145,71 @@ def remesh_faces(surface, faces: dict[int, dict], faceIDs: list[int], edgeSize: 
         attributes.SetNormals(None)
         attributes.RemoveArray("Normals")
     return surface, faces
+
+
+def _runDynamicModelerCut(surface, toolName: str, inputRoles: dict, attributes: dict, outputRole: str):
+    """Runs the Dynamic Modeler tool toolName once on surface and returns its output at outputRole.
+
+    inputRoles maps the tool's input roles to their nodes, the surface's own role being given as
+    None. attributes are the tool's parameters. The scene nodes this needs are removed afterwards.
+    """
+    inputModelNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode")
+    outputModelNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode")
+    dynamicModelerNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLDynamicModelerNode")
+    try:
+        inputModelNode.SetAndObservePolyData(surface)
+        dynamicModelerNode.SetToolName(toolName)
+        for role, node in inputRoles.items():
+            dynamicModelerNode.SetNodeReferenceID(role, (node or inputModelNode).GetID())
+        for name, value in attributes.items():
+            dynamicModelerNode.SetAttribute(name, value)
+        dynamicModelerNode.SetNodeReferenceID(outputRole, outputModelNode.GetID())
+        slicer.modules.dynamicmodeler.logic().RunDynamicModelerTool(dynamicModelerNode)
+        result = vtk.vtkPolyData()
+        result.DeepCopy(outputModelNode.GetPolyData())
+        return result
+    finally:
+        for node in (dynamicModelerNode, inputModelNode, outputModelNode):
+            slicer.mrmlScene.RemoveNode(node)
+
+
+def cut_by_plane(surface, faces: dict[int, dict], planeNode, above: bool) -> tuple:
+    """Keeps the part of the surface behind planeNode's normal (above) or in front of it, then fills
+    the openings smaller than vtkFillHolesFilter's default hole size. The faces are cleared, so they
+    are extracted again afterwards."""
+    cut = _runDynamicModelerCut(
+        surface,
+        "Plane cut",
+        {"PlaneCut.InputModel": None, "PlaneCut.InputPlane": planeNode},
+        {"CapSurface": "0"},
+        "PlaneCut.OutputNegativeModel" if above else "PlaneCut.OutputPositiveModel",
+    )
+    fillHoles = vtk.vtkFillHolesFilter()
+    fillHoles.SetInputData(cut)
+    fillHoles.Update()
+    surface = fillHoles.GetOutput()
+    # The face IDs left on the cells no longer name any face.
+    surface.GetCellData().RemoveArray("ModelFaceID")
+    return surface, {}
+
+
+def cut_by_box(surface, faces: dict[int, dict], roiNode) -> tuple:
+    """Removes the part of the surface inside roiNode, leaving the openings. The faces are cleared,
+    so they are extracted again afterwards."""
+    cut = _runDynamicModelerCut(
+        surface,
+        "ROI cut",
+        {"ROICut.InputModel": None, "ROICut.InputROI": roiNode},
+        {"ROICut.CapSurface": "0"},
+        "ROICut.OutputNegativeModel",
+    )
+    triangulate = vtk.vtkTriangleFilter()
+    triangulate.SetInputData(cut)
+    triangulate.Update()
+    surface = triangulate.GetOutput()
+    # The face IDs left on the cells no longer name any face.
+    surface.GetCellData().RemoveArray("ModelFaceID")
+    return surface, {}
 
 
 def extract_faces(surface, faces: dict[int, dict], angle: float) -> tuple:

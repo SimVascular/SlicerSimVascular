@@ -210,7 +210,7 @@
       <item>
        <widget class="QTabWidget" name="faceListOperationsTabWidget">
         <property name="currentIndex">
-         <number>0</number>
+         <number>3</number>
         </property>
         <widget class="QWidget" name="faceOpsTab">
          <attribute name="title">
@@ -342,7 +342,7 @@
           <item>
            <widget class="ctkPushButton" name="selLgConnectedPushButton">
             <property name="text">
-             <string>Sel Lg Connected</string>
+             <string>Select Largest Connected Component</string>
             </property>
            </widget>
           </item>
@@ -672,7 +672,7 @@
          </attribute>
          <layout class="QVBoxLayout" name="verticalLayout_4">
           <item>
-           <widget class="QGroupBox" name="byPlaneGroupBox">
+           <widget class="ctkCollapsibleGroupBox" name="byPlaneGroupBox">
             <property name="title">
              <string>By Plane</string>
             </property>
@@ -695,7 +695,17 @@
               <widget class="ctkComboBox" name="selectPathByPlaneComboBox"/>
              </item>
              <item row="2" column="0" colspan="2">
-              <widget class="ctkSliderWidget" name="pathByPlaneSliderWidget"/>
+              <widget class="ctkSliderWidget" name="pathByPlaneSliderWidget">
+               <property name="enabled">
+                <bool>false</bool>
+               </property>
+               <property name="decimals">
+                <number>0</number>
+               </property>
+               <property name="singleStep">
+                <double>1.000000000000000</double>
+               </property>
+              </widget>
              </item>
              <item row="3" column="0" colspan="2">
               <widget class="ctkPushButton" name="cutAbovePushButton">
@@ -715,9 +725,9 @@
            </widget>
           </item>
           <item>
-           <widget class="QGroupBox" name="byBoxGroupBox">
+           <widget class="ctkCollapsibleGroupBox" name="byBoxGroupBox">
             <property name="title">
-             <string>By box</string>
+             <string>By Box</string>
             </property>
             <layout class="QFormLayout" name="formLayout_22">
              <item row="0" column="0">
@@ -738,7 +748,17 @@
               <widget class="ctkComboBox" name="selectPathByBoxComboBox"/>
              </item>
              <item row="2" column="0" colspan="2">
-              <widget class="ctkSliderWidget" name="pathByBoxSliderWidget"/>
+              <widget class="ctkSliderWidget" name="pathByBoxSliderWidget">
+               <property name="enabled">
+                <bool>false</bool>
+               </property>
+               <property name="decimals">
+                <number>0</number>
+               </property>
+               <property name="singleStep">
+                <double>1.000000000000000</double>
+               </property>
+              </widget>
              </item>
              <item row="3" column="0" colspan="2">
               <widget class="ctkPushButton" name="cutBoxPushButton">
@@ -749,6 +769,19 @@
              </item>
             </layout>
            </widget>
+          </item>
+          <item>
+           <spacer name="verticalSpacer_2">
+            <property name="orientation">
+             <enum>Qt::Vertical</enum>
+            </property>
+            <property name="sizeHint" stdset="0">
+             <size>
+              <width>20</width>
+              <height>40</height>
+             </size>
+            </property>
+           </spacer>
           </item>
          </layout>
         </widget>
@@ -931,6 +964,12 @@
    <class>ctkCollapsibleButton</class>
    <extends>QWidget</extends>
    <header>ctkCollapsibleButton.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>ctkCollapsibleGroupBox</class>
+   <extends>QGroupBox</extends>
+   <header>ctkCollapsibleGroupBox.h</header>
    <container>1</container>
   </customwidget>
   <customwidget>
