@@ -408,7 +408,7 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             )
 
     def onSaveLegacyProjPushButton(self) -> None:
-        """Saves the current paths to a legacy SimVascular project directory."""
+        """Saves the current paths, segmentations and models to a legacy SimVascular project directory."""
         folder_path: str = qt.QFileDialog.getExistingDirectory(
             slicer.util.mainWindow(),
             'Save Legacy Project',
@@ -636,6 +636,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         pdir = Path(project_dir)
         self._save_legacy_paths_folder(pdir / "Paths")
         self._save_legacy_segmentations_folder(pdir / "Segmentations")
+        self._save_legacy_models_folder(pdir / "Models")
 
     def _save_legacy_paths_folder(self, folder_dir: Path) -> None:
         """Writes every SVPath-tagged markups curve node in the scene out as a
@@ -683,6 +684,34 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                 raise RuntimeError(f"Failed to save contour group '{groupName}' to {file_path}: {e}")
 
         message = f"Saved {len(group_item_ids)} segmentation(s) to {folder_dir}"
+        logging.info(message)
+        slicer.util.showStatusMessage(message, 3000)
+
+    def _save_legacy_models_folder(self, folder_dir: Path) -> None:
+        """Writes every model of the active project out as a legacy .vtp + .mdl pair (see
+        SVModelingLogic.writeLegacyModel)."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        projectItemID = self.get_active_project_item_id()
+        if not projectItemID:
+            return
+        projectID = shNode.GetItemAttribute(projectItemID, "SVProjectID")
+        model_nodes = [
+            node for node in slicer.util.getNodesByClass("vtkMRMLModelNode")
+            if node.GetAttribute("SVModeling") == projectID
+        ]
+        if not model_nodes:
+            return
+
+        folder_dir.mkdir(parents=True, exist_ok=True)
+        modelingLogic = slicer.util.getModuleLogic("SVModeling")
+        for node in model_nodes:
+            file_path = folder_dir / f"{node.GetName()}.vtp"
+            try:
+                modelingLogic.writeLegacyModel(node, file_path)
+            except Exception as e:
+                raise RuntimeError(f"Failed to save model '{node.GetName()}' to {file_path}: {e}")
+
+        message = f"Saved {len(model_nodes)} model(s) to {folder_dir}"
         logging.info(message)
         slicer.util.showStatusMessage(message, 3000)
 

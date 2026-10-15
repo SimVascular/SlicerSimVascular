@@ -15,7 +15,7 @@ from slicer.parameterNodeWrapper import parameterNodeWrapper
 from SVSegmentationLib.contours import LOFTING_PARAMETER_DEFAULTS, get_lofting_parameters
 from SVSegmentationLib.lofting import loft_contour_group
 from SVSegmentationLib.lofting_parameters_dialog import LoftingParametersDialog
-from SVModelingLib.model_io import read_legacy_model_file
+from SVModelingLib.model_io import read_legacy_model_file, write_legacy_model_file
 from SVModelingLib.model_operations import (
     blend_faces,
     butterfly_subdivide,
@@ -953,6 +953,11 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         node of the project at projectItemID, returning the node. SVHome calls this while loading a
         legacy project."""
         return read_legacy_model_file(vtpPath, projectItemID)
+
+    def writeLegacyModel(self, modelNode, vtpPath) -> None:
+        """Write a model node out as a SimVascular .vtp surface with the .mdl file next to it. SVHome
+        calls this while saving a legacy project."""
+        write_legacy_model_file(modelNode, vtpPath)
 
     def generatePolydataModel(
         self, modelNode, groupItemIDs: list[int], numSamplingPts: int, uniformParameters: dict[str, str] | None = None

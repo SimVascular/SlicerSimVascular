@@ -1,9 +1,16 @@
+import json
 import xml.etree.ElementTree as ET
 
 import slicer
 
 from SVSegmentationLib.contours import LOFTING_PARAMETER_DEFAULTS
-from SVModelingLib.models import set_model_node_attributes, set_model_project, updateFaceColorTable
+from SVModelingLib.models import (
+    get_blend_parameters,
+    getModelFaceSettings,
+    set_model_node_attributes,
+    set_model_project,
+    updateFaceColorTable,
+)
 
 
 def read_legacy_model_file(vtpPath, projectItemID: int) -> "slicer.vtkMRMLModelNode":
@@ -80,3 +87,56 @@ def read_legacy_mdl_file(filePath) -> dict:
         ],
         "blend_param": dict(blendParamElement.attrib) if blendParamElement is not None else {},
     }
+
+
+def write_legacy_model_file(modelNode, vtpPath) -> None:
+    """Write a model node out as a SimVascular PolyData model: its surface to vtpPath and the .mdl
+    file describing it next to it. Inverse of read_legacy_model_file.
+
+    The .mdl lists the model's faces and the SVModeling.* node attributes recording how it was made
+    (see set_model_node_attributes), with blend parameters from get_blend_parameters."""
+    slicer.util.saveNode(modelNode, str(vtpPath))
+
+    useUniform = modelNode.GetAttribute("SVModeling.UseUniform") == "1"
+    modelElementAttributes = {
+        "type": "PolyData",
+        "num_sampling": modelNode.GetAttribute("SVModeling.NumSampling") or "0",
+        "use_uniform": "1" if useUniform else "0",
+    }
+    if useUniform:
+        for name in LOFTING_PARAMETER_DEFAULTS:
+            if (value := modelNode.GetAttribute(f"SVModeling.Lofting.{name}")) is not None:
+                modelElementAttributes[name] = value
+
+    modelElement = ET.Element("model", {"type": "PolyData", "version": "1.0"})
+    timestepElement = ET.SubElement(modelElement, "timestep", {"id": "0"})
+    meElement = ET.SubElement(timestepElement, "model_element", modelElementAttributes)
+
+    segsElement = ET.SubElement(meElement, "segmentations")
+    for name in json.loads(modelNode.GetAttribute("SVModeling.Segmentations") or "[]"):
+        ET.SubElement(segsElement, "seg", {"name": name})
+
+    facesElement = ET.SubElement(meElement, "faces")
+    for faceID, face in getModelFaceSettings(modelNode).items():
+        ET.SubElement(facesElement, "face", {
+            "id": str(faceID),
+            "name": face["name"],
+            "type": face["type"],
+            "visible": "true" if face["visible"] else "false",
+            "opacity": str(face["opacity"]),
+            **{f"color{i + 1}": str(c) for i, c in enumerate(face["color"])},
+        })
+
+    blendRadiiElement = ET.SubElement(meElement, "blend_radii")
+    for faceID1, faceID2, radius in json.loads(modelNode.GetAttribute("SVModeling.BlendRadii") or "[]"):
+        ET.SubElement(blendRadiiElement, "face_pair", {
+            "face_id1": str(faceID1), "face_id2": str(faceID2), "radius": str(radius),
+        })
+
+    ET.SubElement(meElement, "blend_param", get_blend_parameters(modelNode))
+
+    ET.indent(modelElement, space="    ")
+    vtpPath.with_suffix(".mdl").write_text(
+        f'<?xml version="1.0" encoding="UTF-8" ?>\n{ET.tostring(modelElement, encoding="unicode")}\n',
+        encoding="utf-8",
+    )
