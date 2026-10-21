@@ -877,18 +877,20 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._updateUndoRedoButtonStates()
 
     def _updateContourVisibility(self, groupItemID: int) -> None:
-        """Shows the contour markups nodes belonging to the selected contour group, and hides
-        every other contour group's."""
-        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        selectedGroupName = shNode.GetItemName(groupItemID) if groupItemID else None
+        """Shows the selected contour group's folder and hides every other group's folder. The contour
+        markups nodes themselves are kept visible   ."""
         for contourNode in slicer.util.getNodesByClass("vtkMRMLMarkupsNode"):
-            if contourNode.GetAttribute("SVContour") != "1":
-                continue
             displayNode = contourNode.GetDisplayNode()
-            if displayNode is not None:
-                displayNode.SetVisibility(
-                    contourNode.GetAttribute("SVSegmentation.ContourGroupName") == selectedGroupName
-                )
+            if contourNode.GetAttribute("SVContour") == "1" and displayNode is not None:
+                displayNode.SetVisibility(True)
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        folderPlugin = slicer.qSlicerSubjectHierarchyPluginHandler.instance().pluginByName("Folder")
+        itemIDs = vtk.vtkIdList()
+        shNode.GetItemChildren(shNode.GetSceneItemID(), itemIDs, True)
+        for i in range(itemIDs.GetNumberOfIds()):
+            itemID = itemIDs.GetId(i)
+            if shNode.GetItemAttribute(itemID, "SVContourGroup") == "1":
+                folderPlugin.setDisplayVisibility(itemID, itemID == groupItemID)
 
     def _updateContourGroupTreeRoot(self, groupItemID: int) -> None:
         """Roots contourGroupSHTreeView at the selected contour group's folder so it shows only that
