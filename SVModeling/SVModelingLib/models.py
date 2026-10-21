@@ -58,13 +58,9 @@ def set_model_node_attributes(
 
 def faceColorTable(modelNode) -> "slicer.vtkMRMLColorTableNode | None":
     """Returns the color table holding the name and color of each of a model's faces, or None if the
-    model has no faces defined. It is the color node of the model's display node, told apart
-    from Slicer's default color nodes by its SVModelFaces attribute."""
-    displayNode = modelNode.GetDisplayNode()
-    colorNode = displayNode.GetColorNode() if displayNode else None
-    if colorNode is None or colorNode.GetAttribute("SVModelFaces") != "1":
-        return None
-    return colorNode
+    model has no faces defined. It is the model's SVModelFaceColors node reference, which stays the
+    face table while the model is displayed with another one, such as the face highlight."""
+    return modelNode.GetNodeReference("SVModelFaceColors")
 
 
 def getModelFaceSettings(modelNode) -> dict[int, dict]:
@@ -95,8 +91,9 @@ def updateFaceColorTable(modelNode, faces: dict[int, dict]) -> None:
     "name", "type" ("wall", "cap", or "" if unknown), and optionally "color" as (r, g, b),
     "visible" and "opacity". A face without a color is white.
 
-    Names and colors go in the model's face color table, indexed by face ID, which the model is
-    then displayed with. The table's alpha is the face's opacity, or zero for a hidden face.
+    Names and colors go in the model's face color table (see faceColorTable), indexed by face ID,
+    which the model is then displayed with. The table's alpha is the face's opacity, or zero for a
+    hidden face.
     Types are stored on the model node as its SVModeling.FaceTypes attribute, since a face's
     name can be edited.
     """
@@ -106,7 +103,7 @@ def updateFaceColorTable(modelNode, faces: dict[int, dict]) -> None:
             "vtkMRMLColorTableNode", f"{modelNode.GetName()} faces"
         )
         colorTableNode.SetTypeToUser()
-        colorTableNode.SetAttribute("SVModelFaces", "1")
+        modelNode.SetNodeReferenceID("SVModelFaceColors", colorTableNode.GetID())
 
     numberOfColors = max(faces, default=0) + 1
     wasModifying = colorTableNode.StartModify()

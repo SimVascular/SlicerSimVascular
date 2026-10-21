@@ -16,27 +16,6 @@ from SVSegmentationLib.contours import LOFTING_PARAMETER_DEFAULTS, get_lofting_p
 from SVSegmentationLib.lofting import loft_contour_group
 from SVSegmentationLib.lofting_parameters_dialog import LoftingParametersDialog
 from SVModelingLib.model_io import read_legacy_model_file, write_legacy_model_file
-from SVModelingLib.model_operations import (
-    blend_faces,
-    butterfly_subdivide,
-    combine_faces,
-    cut_by_box,
-    cut_by_plane,
-    decimate,
-    delete_faces,
-    densify,
-    extract_faces,
-    fill_holes,
-    fill_holes_with_ids,
-    keep_largest_region,
-    laplacian_smooth,
-    local_constrained_smooth,
-    local_laplacian_smooth,
-    remesh,
-    remesh_faces,
-    transferFaceLabels,
-    windowed_sinc_smooth,
-)
 from SVModelingLib.models import (
     faceColorTable,
     get_blend_parameters,
@@ -194,9 +173,8 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic = None
         self._parameterNode = None
         self._parameterNodeGuiTag = None
-        # Own (r, g, b) of each face shown yellow, by face ID, and the color table they belong to.
-        self._highlightedFaceColors = {}
-        self._highlightedColorTableNode = None
+        # Whether a refresh of the model's details is already scheduled.
+        self._modelDetailsRefreshScheduled = False
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -241,70 +219,32 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         # Buttons
         self.ui.createModelPushButton.clicked.connect(self.onCreateModelButtonClicked)
-        self.ui.deletePushButton.clicked.connect(
-            lambda: self._applyModelOperation(delete_faces, faceIDs=self._selectedFaceIDs())
-        )
-        self.ui.fillHoleswIDsPushButton.clicked.connect(lambda: self._applyModelOperation(fill_holes_with_ids))
-        self.ui.combinePushButton.clicked.connect(
-            lambda: self._applyModelOperation(combine_faces, faceIDs=self._selectedFaceIDs())
-        )
+        self.ui.deletePushButton.clicked.connect(self.onDeleteFacesButtonClicked)
+        self.ui.fillHoleswIDsPushButton.clicked.connect(self.onFillHolesWithIDsButtonClicked)
+        self.ui.combinePushButton.clicked.connect(self.onCombineFacesButtonClicked)
         self.ui.estimateSizePushButton.clicked.connect(lambda: self.onEstimateSizeButtonClicked(self.ui.edgeSizeLineEdit))
         self.ui.remeshPushButton.clicked.connect(self.onRemeshButtonClicked)
-        self.ui.extractFacesPushButton.clicked.connect(
-            lambda: self._applyModelOperation(extract_faces, angle=self.ui.sepAngleDoubleSpinBox.value)
-        )
+        self.ui.extractFacesPushButton.clicked.connect(self.onExtractFacesButtonClicked)
 
         # Global Ops
-        self.ui.fillHolesWOIDPushButton.clicked.connect(lambda: self._applyModelOperation(fill_holes))
-        self.ui.selLgConnectedPushButton.clicked.connect(lambda: self._applyModelOperation(keep_largest_region))
+        self.ui.fillHolesWOIDPushButton.clicked.connect(self.onFillHolesButtonClicked)
+        self.ui.selLgConnectedPushButton.clicked.connect(self.onKeepLargestRegionButtonClicked)
         self.ui.estimateSizeGlobalPushButton.clicked.connect(
             lambda: self.onEstimateSizeButtonClicked(self.ui.targetEdgeSizeLineEdit)
         )
         self.ui.remeshGlobalPushButton.clicked.connect(self.onRemeshGlobalButtonClicked)
-        self.ui.decimatePushButton.clicked.connect(
-            lambda: self._applyModelOperation(decimate, targetReduction=self.ui.targetRateDoubleSpinBox.value)
-        )
-        self.ui.subdividePushButton.clicked.connect(
-            lambda: self._applyModelOperation(densify, numSubdivisions=self.ui.numDivisionsSpinBox.value)
-        )
-        self.ui.lapSmoothPushButton.clicked.connect(
-            lambda: self._applyModelOperation(
-                laplacian_smooth,
-                numIterations=self.ui.numItersSpinBox.value,
-                relaxationFactor=self.ui.relaxFactorDoubleSpinBox.value,
-            )
-        )
-        self.ui.wsSmoothPushButton.clicked.connect(
-            lambda: self._applyModelOperation(
-                windowed_sinc_smooth,
-                numIterations=self.ui.numItersWsSmoothSpinBox.value,
-                passBand=self.ui.bandsDoubleSpinBox.value,
-            )
-        )
-        self.ui.bfSubdividePushButton.clicked.connect(
-            lambda: self._applyModelOperation(
-                butterfly_subdivide, numSubdivisions=self.ui.numBfSubdivisionsSpinBox.value
-            )
-        )
+        self.ui.decimatePushButton.clicked.connect(self.onDecimateButtonClicked)
+        self.ui.subdividePushButton.clicked.connect(self.onDensifyButtonClicked)
+        self.ui.lapSmoothPushButton.clicked.connect(self.onLaplacianSmoothButtonClicked)
+        self.ui.wsSmoothPushButton.clicked.connect(self.onWindowedSincSmoothButtonClicked)
+        self.ui.bfSubdividePushButton.clicked.connect(self.onButterflySubdivideButtonClicked)
 
         # Local Ops
         faceTable.itemSelectionChanged.connect(self._updateLocalOpsButtons)
         self.ui.regionBoxCheckBox.toggled.connect(self.onRegionBoxToggled)
         self.ui.blendRegionsCheckBox.toggled.connect(self._updateLocalOpsButtons)
-        self.ui.smoothLapLocalPushButton.clicked.connect(
-            lambda: self._applyLocalOperation(
-                local_laplacian_smooth,
-                numIterations=self.ui.numItersLapLocalSpinBox.value,
-                relaxationFactor=self.ui.relaxFactorLapLocalDoubleSpinBox.value,
-            )
-        )
-        self.ui.smoothCstrLocalPushButton.clicked.connect(
-            lambda: self._applyLocalOperation(
-                local_constrained_smooth,
-                numIterations=self.ui.numItersCstrLocalSpinBox.value,
-                constrainFactor=self.ui.constrainFactorLocalDoubleSpinBox.value,
-            )
-        )
+        self.ui.smoothLapLocalPushButton.clicked.connect(self.onLocalLaplacianSmoothButtonClicked)
+        self.ui.smoothCstrLocalPushButton.clicked.connect(self.onLocalConstrainedSmoothButtonClicked)
 
         # Blend. Each row's two face IDs are kept as the Face 1 and Face 2 items' user data.
         blendTable = self.ui.blendTableWidget
@@ -325,19 +265,9 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.showBoxCheckBox.toggled.connect(self.onShowBoxToggled)
         self.ui.pathByPlaneSliderWidget.valueChanged.connect(self._placeTrimPlane)
         self.ui.pathByBoxSliderWidget.valueChanged.connect(self._placeTrimBox)
-        self.ui.cutAbovePushButton.clicked.connect(
-            lambda: self._applyModelOperation(
-                cut_by_plane, planeNode=self.logic.getTrimNode("vtkMRMLMarkupsPlaneNode"), above=True
-            )
-        )
-        self.ui.cutBelowPushButton.clicked.connect(
-            lambda: self._applyModelOperation(
-                cut_by_plane, planeNode=self.logic.getTrimNode("vtkMRMLMarkupsPlaneNode"), above=False
-            )
-        )
-        self.ui.cutBoxPushButton.clicked.connect(
-            lambda: self._applyModelOperation(cut_by_box, roiNode=self.logic.getTrimNode("vtkMRMLMarkupsROINode"))
-        )
+        self.ui.cutAbovePushButton.clicked.connect(lambda: self.onCutByPlaneButtonClicked(above=True))
+        self.ui.cutBelowPushButton.clicked.connect(lambda: self.onCutByPlaneButtonClicked(above=False))
+        self.ui.cutBoxPushButton.clicked.connect(self.onCutByBoxButtonClicked)
 
         # Make sure parameter node is initialized (needed for module reload)
         self.initializeParameterNode()
@@ -435,6 +365,10 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.removeObservers(self.onModelDisplayNodeModified)
         if displayNode:
             self.addObserver(displayNode, vtk.vtkCommand.ModifiedEvent, self.onModelDisplayNodeModified)
+        # The faces follow the model's surface, which operations change, from this panel or not.
+        self.removeObservers(self.onModelMeshModified)
+        if modelNode:
+            self.addObserver(modelNode, slicer.vtkMRMLModelNode.MeshModifiedEvent, self.onModelMeshModified)
         self._updateModelDisplayControls()
         segmentationNames = json.loads(modelNode.GetAttribute("SVModeling.Segmentations") or "[]") if modelNode else []
         self.ui.modelSegmentationsLabel.text = ", ".join(segmentationNames)
@@ -446,6 +380,17 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onModelDisplayNodeModified(self, caller=None, event=None) -> None:
         self._updateModelDisplayControls()
+
+    def onModelMeshModified(self, caller=None, event=None) -> None:
+        """Refreshes the model's details once the change to its surface is complete: an operation sets
+        the faces and attributes that go with a surface after the surface itself."""
+        if not self._modelDetailsRefreshScheduled:
+            self._modelDetailsRefreshScheduled = True
+            qt.QTimer.singleShot(0, self._refreshModelDetails)
+
+    def _refreshModelDetails(self) -> None:
+        self._modelDetailsRefreshScheduled = False
+        self._updateModelDetails()
 
     def _updateModelDisplayControls(self) -> None:
         """Shows the selected model's visibility, opacity and representation in the Display controls.
@@ -495,15 +440,18 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         returncode, usedGroupItemIDs, numSamplingPts, uniformParameters = dlg.customexec_()
         if not returncode:
             return
-        faceTable = self.ui.faceListTableWidget
-        # Highlighted faces get their own colors back before the faces are redefined.
-        faceTable.clearSelection()
         check = None
         with slicer.util.tryWithErrorDisplay(_("Failed to create model."), waitCursor=True):
             check = self.logic.generatePolydataModel(modelNode, usedGroupItemIDs, numSamplingPts, uniformParameters)
-        self._updateModelDetails()
         if check is None or not (check["pieces"] or check["capFaceIDs"]):
             return
+        # After the face list is rebuilt for the new surface.
+        qt.QTimer.singleShot(0, lambda: self._showModelProblems(modelNode, check))
+
+    def _showModelProblems(self, modelNode, check: dict) -> None:
+        """Selects the faces to check that generatePolydataModel returned in check, and lists them in a
+        warning."""
+        faceTable = self.ui.faceListTableWidget
 
         # Populate warning message if the unioned model is in separate pieces or has more caps than expected.
         # Select the faces to check in the face list.
@@ -540,19 +488,65 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         rows = sorted({item.row() for item in faceTable.selectedItems()})
         return [faceTable.item(row, 0).data(qt.Qt.UserRole) for row in rows]
 
-    def _applyModelOperation(self, operation, **parameters) -> None:
-        """Applies a model operation (see SVModelingLib/model_operations.py) to the selected model
-        and shows the resulting faces."""
-        # Highlighted faces get their own colors back before the operation reads the faces.
-        self.ui.faceListTableWidget.clearSelection()
-        with slicer.util.tryWithErrorDisplay(_("Failed to apply the operation to the model."), waitCursor=True):
-            self.logic.applyModelOperation(self.ui.inputModelSelector.currentNode(), operation, **parameters)
-        self._updateModelDetails()
+    def onDeleteFacesButtonClicked(self) -> None:
+        with slicer.util.tryWithErrorDisplay(_("Failed to delete the faces."), waitCursor=True):
+            self.logic.delete_faces(self.ui.inputModelSelector.currentNode(), self._selectedFaceIDs())
 
-    def _applyLocalOperation(self, operation, **parameters) -> None:
-        """Applies a Local Ops operation to its region: the faces selected in the face list, or the
-        blend regions of the blend table's usable pairs if Blend Regions is ticked, and the box if
-        Box is ticked. Warns instead if Blend Regions is ticked with no usable pair."""
+    def onCombineFacesButtonClicked(self) -> None:
+        with slicer.util.tryWithErrorDisplay(_("Failed to combine the faces."), waitCursor=True):
+            self.logic.combine_faces(self.ui.inputModelSelector.currentNode(), self._selectedFaceIDs())
+
+    def onFillHolesWithIDsButtonClicked(self) -> None:
+        with slicer.util.tryWithErrorDisplay(_("Failed to fill the holes."), waitCursor=True):
+            self.logic.fill_holes_with_ids(self.ui.inputModelSelector.currentNode())
+
+    def onExtractFacesButtonClicked(self) -> None:
+        with slicer.util.tryWithErrorDisplay(_("Failed to extract the faces."), waitCursor=True):
+            self.logic.extract_faces(self.ui.inputModelSelector.currentNode(), self.ui.sepAngleDoubleSpinBox.value)
+
+    def onFillHolesButtonClicked(self) -> None:
+        with slicer.util.tryWithErrorDisplay(_("Failed to fill the holes."), waitCursor=True):
+            self.logic.fill_holes(self.ui.inputModelSelector.currentNode())
+
+    def onKeepLargestRegionButtonClicked(self) -> None:
+        with slicer.util.tryWithErrorDisplay(_("Failed to select the largest connected region."), waitCursor=True):
+            self.logic.keep_largest_region(self.ui.inputModelSelector.currentNode())
+
+    def onDecimateButtonClicked(self) -> None:
+        with slicer.util.tryWithErrorDisplay(_("Failed to decimate the model."), waitCursor=True):
+            self.logic.decimate(self.ui.inputModelSelector.currentNode(), self.ui.targetRateDoubleSpinBox.value)
+
+    def onDensifyButtonClicked(self) -> None:
+        with slicer.util.tryWithErrorDisplay(_("Failed to subdivide the model."), waitCursor=True):
+            self.logic.densify(self.ui.inputModelSelector.currentNode(), self.ui.numDivisionsSpinBox.value)
+
+    def onLaplacianSmoothButtonClicked(self) -> None:
+        with slicer.util.tryWithErrorDisplay(_("Failed to smooth the model."), waitCursor=True):
+            self.logic.laplacian_smooth(
+                self.ui.inputModelSelector.currentNode(),
+                self.ui.numItersSpinBox.value,
+                self.ui.relaxFactorDoubleSpinBox.value,
+            )
+
+    def onWindowedSincSmoothButtonClicked(self) -> None:
+        with slicer.util.tryWithErrorDisplay(_("Failed to smooth the model."), waitCursor=True):
+            self.logic.windowed_sinc_smooth(
+                self.ui.inputModelSelector.currentNode(),
+                self.ui.numItersWsSmoothSpinBox.value,
+                self.ui.bandsDoubleSpinBox.value,
+            )
+
+    def onButterflySubdivideButtonClicked(self) -> None:
+        with slicer.util.tryWithErrorDisplay(_("Failed to subdivide the model."), waitCursor=True):
+            self.logic.butterfly_subdivide(
+                self.ui.inputModelSelector.currentNode(), self.ui.numBfSubdivisionsSpinBox.value
+            )
+
+    def _getLocalRegion(self) -> dict | None:
+        """Returns the Local Ops region as the faceIDs, roiNode and blendRadii arguments of the local
+        operations: the faces selected in the face list, or instead the blend table's usable pairs if
+        Blend Regions is ticked, and the box if Box is ticked. Returns None after a warning if Blend
+        Regions is ticked with no usable pair."""
         blendRadii = None
         if self.ui.blendRegionsCheckBox.checked:
             blendRadii = self._usableBlendRadii()
@@ -560,14 +554,44 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 slicer.util.warningDisplay(
                     _("Blend Regions is checked, but no face pair in the Blend table is checked with a radius.")
                 )
-                return
-        self._applyModelOperation(
-            operation,
-            faceIDs=self._selectedFaceIDs(),
-            roiNode=self.logic.getLocalRegionBox() if self.ui.regionBoxCheckBox.checked else None,
-            blendRadii=blendRadii,
-            **parameters,
-        )
+                return None
+        return {
+            "faceIDs": self._selectedFaceIDs(),
+            "roiNode": self.logic.getLocalRegionBox() if self.ui.regionBoxCheckBox.checked else None,
+            "blendRadii": blendRadii,
+        }
+
+    def onLocalLaplacianSmoothButtonClicked(self) -> None:
+        if (region := self._getLocalRegion()) is None:
+            return
+        with slicer.util.tryWithErrorDisplay(_("Failed to smooth the region."), waitCursor=True):
+            self.logic.local_laplacian_smooth(
+                self.ui.inputModelSelector.currentNode(),
+                self.ui.numItersLapLocalSpinBox.value,
+                self.ui.relaxFactorLapLocalDoubleSpinBox.value,
+                **region,
+            )
+
+    def onLocalConstrainedSmoothButtonClicked(self) -> None:
+        if (region := self._getLocalRegion()) is None:
+            return
+        with slicer.util.tryWithErrorDisplay(_("Failed to smooth the region."), waitCursor=True):
+            self.logic.local_constrained_smooth(
+                self.ui.inputModelSelector.currentNode(),
+                self.ui.numItersCstrLocalSpinBox.value,
+                self.ui.constrainFactorLocalDoubleSpinBox.value,
+                **region,
+            )
+
+    def onCutByPlaneButtonClicked(self, above: bool) -> None:
+        with slicer.util.tryWithErrorDisplay(_("Failed to cut the model."), waitCursor=True):
+            self.logic.cut_by_plane(
+                self.ui.inputModelSelector.currentNode(), self.logic.getTrimNode("vtkMRMLMarkupsPlaneNode"), above
+            )
+
+    def onCutByBoxButtonClicked(self) -> None:
+        with slicer.util.tryWithErrorDisplay(_("Failed to cut the model."), waitCursor=True):
+            self.logic.cut_by_box(self.ui.inputModelSelector.currentNode(), self.logic.getTrimNode("vtkMRMLMarkupsROINode"))
 
     def _blendParameterSpinBoxes(self) -> dict:
         """The Blend panel's spin box for each BLEND_PARAMETER_DEFAULTS name."""
@@ -639,16 +663,13 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             slicer.util.warningDisplay(_("Check a face pair in the Blend table and give it a radius."))
             return
         blendParameters = {name: spinBox.value for name, spinBox in self._blendParameterSpinBoxes().items()}
-        # Highlighted faces get their own colors back before the blend reads the faces.
-        self.ui.faceListTableWidget.clearSelection()
         with slicer.util.tryWithErrorDisplay(_("Failed to blend the model."), waitCursor=True):
-            self.logic.blendModel(self.ui.inputModelSelector.currentNode(), blendRadii, blendParameters)
-        self._updateModelDetails()
+            self.logic.blend_faces(self.ui.inputModelSelector.currentNode(), blendRadii, blendParameters)
 
     def onEstimateSizeButtonClicked(self, lineEdit) -> None:
         """Shows in lineEdit the edge size estimated for remeshing the selected model."""
         with slicer.util.tryWithErrorDisplay(_("Failed to estimate the edge size.")):
-            lineEdit.text = str(self.logic.estimateEdgeSize(self.ui.inputModelSelector.currentNode()))
+            lineEdit.text = str(self.logic.estimate_edge_size(self.ui.inputModelSelector.currentNode()))
 
     @staticmethod
     def _readEdgeSize(lineEdit):
@@ -666,12 +687,14 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def onRemeshButtonClicked(self) -> None:
         """Remeshes the faces selected in the face list to the edge size entered."""
         if edgeSize := self._readEdgeSize(self.ui.edgeSizeLineEdit):
-            self._applyModelOperation(remesh_faces, faceIDs=self._selectedFaceIDs(), edgeSize=edgeSize)
+            with slicer.util.tryWithErrorDisplay(_("Failed to remesh the faces."), waitCursor=True):
+                self.logic.remesh_faces(self.ui.inputModelSelector.currentNode(), self._selectedFaceIDs(), edgeSize)
 
     def onRemeshGlobalButtonClicked(self) -> None:
         """Remeshes the whole model to the edge size entered in Global Ops."""
         if edgeSize := self._readEdgeSize(self.ui.targetEdgeSizeLineEdit):
-            self._applyModelOperation(remesh, edgeSize=edgeSize)
+            with slicer.util.tryWithErrorDisplay(_("Failed to remesh the model."), waitCursor=True):
+                self.logic.remesh(self.ui.inputModelSelector.currentNode(), edgeSize)
 
     def _updateFaceOpsButtons(self) -> None:
         """Enables each Face Ops button only while it can be applied: Delete and Remesh need a
@@ -803,32 +826,18 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.cutBoxPushButton.enabled = self.ui.showBoxCheckBox.checked
 
     def _updateFaceHighlight(self) -> None:
-        """Shows the faces selected in the face list yellow on the model.
-
-        A highlighted face is yellow in the face color table, so its own color is kept in
-        _highlightedFaceColors and put back once it is no longer selected."""
-
-        # Reset the colors of previously highlighted faces
-        rgba = [0.0] * 4
-        for faceID, color in self._highlightedFaceColors.items():
-            self._highlightedColorTableNode.GetColor(faceID, rgba)
-            self._highlightedColorTableNode.SetColor(faceID, *color, rgba[3])
-        self._highlightedFaceColors = {}
-
+        """Shows the faces selected in the face list yellow on the model."""
         modelNode = self.ui.inputModelSelector.currentNode()
-        self._highlightedColorTableNode = faceColorTable(modelNode) if modelNode else None
-
-        # Highlight the newly selected faces. Their own colors are kept in _highlightedFaceColors
-        for faceID in self._selectedFaceIDs():
-            self._highlightedColorTableNode.GetColor(faceID, rgba)
-            self._highlightedFaceColors[faceID] = tuple(rgba[:3])
-            self._highlightedColorTableNode.SetColor(faceID, 1.0, 1.0, 0.0, rgba[3])
+        faceIDs = self._selectedFaceIDs()
+        if faceIDs:
+            self.logic.show_face_highlight(modelNode, faceIDs)
+        else:
+            self.logic.hide_face_highlight()
 
     def _populateFaceTable(self, *args) -> None:
         """Rebuilds the face list from the selected model's faces: name, type, a visibility checkbox
         and a color swatch per face. Empty if no model is selected or the model has no faces."""
         faceTable = self.ui.faceListTableWidget
-        # Highlighted faces get their own colors back, which the swatches show.
         faceTable.clearSelection()
         modelNode = self.ui.inputModelSelector.currentNode()
         colorTableNode = faceColorTable(modelNode) if modelNode else None
@@ -879,6 +888,8 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             colorTableNode.GetColor(faceID, rgba)
             alpha = 1.0 if item.checkState() == qt.Qt.Checked else 0.0
             colorTableNode.SetColor(faceID, rgba[0], rgba[1], rgba[2], alpha)
+            # The highlight shows a copy of the face colors.
+            self._updateFaceHighlight()
 
     def onFaceTypeChanged(self, faceID: int, faceType: str) -> None:
         """Records a face type picked in the face list in the selected model's SVModeling.FaceTypes,
@@ -891,21 +902,17 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onFaceCellDoubleClicked(self, row: int, column: int) -> None:
         """Picks a new color for a face when its color swatch is double-clicked. A highlighted face
-        stays yellow on the model and takes the new color once it is no longer selected."""
+        stays yellow on the model and shows the new color once it is no longer selected."""
         if column != 3:
             return
         colorTableNode = faceColorTable(self.ui.inputModelSelector.currentNode())
         faceID = self.ui.faceListTableWidget.item(row, 0).data(qt.Qt.UserRole)
         rgba = [0.0] * 4
         colorTableNode.GetColor(faceID, rgba)
-        rgb = self._highlightedFaceColors.get(faceID, rgba[:3])
-        color = qt.QColorDialog.getColor(qt.QColor.fromRgbF(*rgb), slicer.util.mainWindow())
+        color = qt.QColorDialog.getColor(qt.QColor.fromRgbF(*rgba[:3]), slicer.util.mainWindow())
         if not color.isValid():
             return
-        if faceID in self._highlightedFaceColors:
-            self._highlightedFaceColors[faceID] = (color.redF(), color.greenF(), color.blueF())
-        else:
-            colorTableNode.SetColor(faceID, color.redF(), color.greenF(), color.blueF(), rgba[3])
+        colorTableNode.SetColor(faceID, color.redF(), color.greenF(), color.blueF(), rgba[3])
         self.ui.faceListTableWidget.item(row, 3).setBackground(qt.QBrush(color))
 
     def setParameterNode(self, inputParameterNode: SVModelingParameterNode | None) -> None:
@@ -944,6 +951,10 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         self.trimPlaneNode = None
         self.trimROINode = None
         self.localRegionROINode = None
+        # The helper color table showing the selected faces yellow, added the first time, and the
+        # model it is shown on.
+        self.highlightColorTableNode = None
+        self.highlightedModelNode = None
 
     def getParameterNode(self):
         return SVModelingParameterNode(super().getParameterNode())
@@ -1018,7 +1029,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         for surface in surfaces:
             lofted.AddInputData(surface)
         lofted.Update()
-        transferFaceLabels(lofted.GetOutput(), unioned, "ModelFaceID")
+        self._transfer_face_labels(lofted.GetOutput(), unioned, "ModelFaceID")
 
         modelNode.SetAndObservePolyData(unioned)
         modelNode.CreateDefaultDisplayNodes()
@@ -1049,14 +1060,20 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
             "capFaceIDs": capFaceIDs,
         }
 
-    def applyModelOperation(self, modelNode, operation, **parameters) -> None:
-        """Replaces modelNode's surface and faces with the result of operation, one of the functions
-        of SVModelingLib/model_operations.py, called with parameters. The operation works on a copy
-        of the surface, so the model is unchanged if it raises."""
+    # Model operations. Each works on a copy of the model's surface from _get_surface_and_faces and
+    # writes the result back with _set_surface_and_faces, so the model is unchanged if it raises.
+
+    @staticmethod
+    def _get_surface_and_faces(modelNode) -> tuple:
+        """Returns a copy of modelNode's surface and its faces, as getModelFaceSettings gives them."""
         surface = vtk.vtkPolyData()
         surface.DeepCopy(modelNode.GetPolyData())
-        surface, faces = operation(surface, getModelFaceSettings(modelNode), **parameters)
-        # Faces whose cells the operation removed.
+        return surface, getModelFaceSettings(modelNode)
+
+    @staticmethod
+    def _set_surface_and_faces(modelNode, surface, faces: dict[int, dict]) -> None:
+        """Sets surface as modelNode's surface and faces as its faces, dropping the faces left without
+        cells."""
         if cellFaceIDs := surface.GetCellData().GetArray("ModelFaceID"):
             remainingFaceIDs = set(np.unique(vtk_to_numpy(cellFaceIDs)).tolist())
             faces = {faceID: face for faceID, face in faces.items() if faceID in remainingFaceIDs}
@@ -1064,12 +1081,424 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         modelNode.CreateDefaultDisplayNodes()
         updateFaceColorTable(modelNode, faces)
 
-    def blendModel(self, modelNode, blendRadii: list, blendParameters: dict) -> None:
-        """Blends modelNode's faces with blend_faces and records what was used as SimVascular does:
-        each [face ID 1, face ID 2, radius] of blendRadii is merged into SVModeling.BlendRadii,
-        replacing the radius of a pair already there, and each of blendParameters is set as an
-        SVModeling.Blend.<name> attribute."""
-        self.applyModelOperation(modelNode, blend_faces, blendRadii=blendRadii, blendParameters=blendParameters)
+    def delete_faces(self, modelNode, faceIDs: list[int]) -> None:
+        """Removes the cells of the faces in faceIDs, leaving holes in the model."""
+        surface, faces = self._get_surface_and_faces(modelNode)
+        cellFaceIDs = vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID"))
+        surface = self._extract_cells(surface, np.flatnonzero(~np.isin(cellFaceIDs, faceIDs)))
+        self._set_surface_and_faces(modelNode, surface, faces)
+
+    def combine_faces(self, modelNode, faceIDs: list[int]) -> None:
+        """Merges the faces in faceIDs into the first of them, which keeps its name, type and color."""
+        surface, faces = self._get_surface_and_faces(modelNode)
+        targetID, otherIDs = faceIDs[0], faceIDs[1:]
+        cellFaceIDs = vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID"))
+        self._set_face_ids(surface, np.where(np.isin(cellFaceIDs, otherIDs), targetID, cellFaceIDs))
+        self._set_surface_and_faces(modelNode, surface, faces)
+
+    def fill_holes_with_ids(self, modelNode) -> None:
+        """Fills every hole in the model. Each fill becomes a new face named noname_<face ID>, with no
+        type, numbered on from the highest existing face ID."""
+        surface, faces = self._get_surface_and_faces(modelNode)
+        cellFaceIDs = vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID"))
+        filled, holes = self._fill_holes_and_number_them(surface)
+        if filled is None:
+            return
+        fillFaceIDs = max(faces) + 1 + holes
+        self._set_face_ids(filled, np.concatenate([cellFaceIDs, fillFaceIDs]))
+        newFaces = {int(faceID): {"name": f"noname_{faceID}", "type": ""} for faceID in np.unique(fillFaceIDs)}
+        # The fill triangles are not oriented like their neighbors.
+        self._set_surface_and_faces(modelNode, self._orient_outwards(filled), {**faces, **newFaces})
+
+    def extract_faces(self, modelNode, angle: float) -> None:
+        """Replaces the faces with the regions the model divides into where neighboring cells meet at
+        more than angle degrees. Faces are numbered from 1, named noname_<face ID> and have no type."""
+        surface, _faces = self._get_surface_and_faces(modelNode)
+        # Splitting gives each side of a sharp edge its own points, which disconnects the regions.
+        # The cells stay in order.
+        split = vtk.vtkPolyDataNormals()
+        split.SetInputData(surface)
+        split.SplittingOn()
+        split.SetFeatureAngle(angle)
+        split.ConsistencyOff()
+        split.Update()
+        cellFaceIDs = self._label_connected_regions(split.GetOutput()) + 1
+        self._set_face_ids(surface, cellFaceIDs)
+        faces = {int(faceID): {"name": f"noname_{faceID}", "type": ""} for faceID in np.unique(cellFaceIDs)}
+        self._set_surface_and_faces(modelNode, surface, faces)
+
+    def estimate_edge_size(self, modelNode) -> float:
+        """Returns the edge size for remeshing modelNode, suited to its smallest face. As in
+        SimVascular, it is sqrt(smallest face area / pi) / 2.5, rounded to four decimals."""
+        cellSize = vtk.vtkCellSizeFilter()
+        cellSize.SetInputData(modelNode.GetPolyData())
+        cellSize.ComputeVertexCountOff()
+        cellSize.ComputeLengthOff()
+        cellSize.ComputeVolumeOff()
+        cellSize.Update()
+        cellData = cellSize.GetOutput().GetCellData()
+        faceAreas = np.bincount(
+            vtk_to_numpy(cellData.GetArray("ModelFaceID")), weights=vtk_to_numpy(cellData.GetArray("Area"))
+        )
+        # Face IDs with no cells have no area.
+        minFaceArea = faceAreas[faceAreas > 0].min()
+        return round(float(np.sqrt(minFaceArea / np.pi) / 2.5), 4)
+
+    def remesh_faces(self, modelNode, faceIDs: list[int], edgeSize: float) -> None:
+        """Remeshes the faces in faceIDs to triangles with edges of about edgeSize, leaving the other
+        faces as they are. The cells of the other faces and the points they share with the remeshed
+        faces do not move, so a closed model stays closed. Of the surface's arrays, only ModelFaceID
+        is kept.
+
+        The result follows SlicerExtension-VMTK's ClipVessel module, so that either module can take the
+        other's surfaces: all triangles, wound outwards, without normals arrays."""
+        import sv
+
+        surface, faces = self._get_surface_and_faces(modelNode)
+        # The remesher reads triangles only. Each triangle keeps the face ID of the cell it was cut from.
+        triangulate = vtk.vtkTriangleFilter()
+        triangulate.SetInputData(surface)
+        triangulate.PassLinesOff()
+        triangulate.PassVertsOff()
+        triangulate.Update()
+        remeshed = sv.mesh_utils.remesh_faces(
+            surface=triangulate.GetOutput(), face_ids=[int(faceID) for faceID in faceIDs], edge_size=edgeSize
+        )
+        # The remeshed cells are not wound like their neighbors.
+        surface = self._orient_outwards(remeshed)
+        self._remove_normals(surface)
+        self._set_surface_and_faces(modelNode, surface, faces)
+
+    def fill_holes(self, modelNode) -> None:
+        """Fills every hole in the model. Each fill joins the face most of the cells around it belong
+        to, rather than becoming a new face."""
+        surface, faces = self._get_surface_and_faces(modelNode)
+        cellFaceIDs = vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID"))
+        filled, holes = self._fill_holes_and_number_them(surface)
+        if filled is None:
+            return
+        # The fill triangles only use points of the hole's rim. Each rim point votes with the faces of
+        # the cells that use it.
+        numCells = surface.GetNumberOfCells()
+        polys = filled.GetPolys()
+        connectivity = vtk_to_numpy(polys.GetConnectivityArray())
+        cellOfEntry = np.repeat(np.arange(filled.GetNumberOfCells()), np.diff(vtk_to_numpy(polys.GetOffsetsArray())))
+        pointHole = np.full(filled.GetNumberOfPoints(), -1)
+        isFillEntry = cellOfEntry >= numCells
+        pointHole[connectivity[isFillEntry]] = holes[cellOfEntry[isFillEntry] - numCells]
+        votingEntries = ~isFillEntry & (pointHole[connectivity] >= 0)
+        votes = np.column_stack([pointHole[connectivity[votingEntries]], cellFaceIDs[cellOfEntry[votingEntries]]])
+        votes, counts = np.unique(votes, axis=0, return_counts=True)
+        holeFaceIDs = np.zeros(holes.max() + 1, dtype=int)
+        for hole in range(len(holeFaceIDs)):
+            isHole = votes[:, 0] == hole
+            holeFaceIDs[hole] = votes[isHole][np.argmax(counts[isHole]), 1]
+        self._set_face_ids(filled, np.concatenate([cellFaceIDs, holeFaceIDs[holes]]))
+        # The fill triangles are not oriented like their neighbors.
+        self._set_surface_and_faces(modelNode, self._orient_outwards(filled), faces)
+
+    def keep_largest_region(self, modelNode) -> None:
+        """Keeps the largest connected region of the model, after merging coincident points, and
+        removes the others, with the faces left without cells."""
+        surface, faces = self._get_surface_and_faces(modelNode)
+        clean = vtk.vtkCleanPolyData()
+        clean.SetInputData(surface)
+        clean.SetTolerance(np.finfo(float).eps)
+        connectivity = vtk.vtkPolyDataConnectivityFilter()
+        connectivity.SetInputConnection(clean.GetOutputPort())
+        connectivity.SetExtractionModeToLargestRegion()
+        # The connectivity filter keeps the points of the removed regions.
+        clean2 = vtk.vtkCleanPolyData()
+        clean2.SetInputConnection(connectivity.GetOutputPort())
+        clean2.PointMergingOff()
+        clean2.Update()
+        self._set_surface_and_faces(modelNode, clean2.GetOutput(), faces)
+
+    def remesh(self, modelNode, edgeSize: float) -> None:
+        """Remeshes the whole model to triangles with edges of about edgeSize with MMG, keeping each
+        face's cells together. The output follows remesh_faces's conventions."""
+        import sv
+
+        surface, faces = self._get_surface_and_faces(modelNode)
+        triangulate = vtk.vtkTriangleFilter()
+        triangulate.SetInputData(surface)
+        triangulate.PassLinesOff()
+        triangulate.PassVertsOff()
+        triangulate.Update()
+        remeshed = sv.mesh_utils.remesh(
+            triangulate.GetOutput(), hmin=edgeSize, hmax=edgeSize, angle=45.0, hgrad=1.1, hausd=0.01
+        )
+        surface = self._orient_outwards(remeshed)
+        self._remove_normals(surface)
+        self._set_surface_and_faces(modelNode, surface, faces)
+
+    def decimate(self, modelNode, targetReduction: float) -> None:
+        """Removes about targetReduction of the model's triangles by collapsing edges where the surface
+        changes least. Each new triangle takes the face of the nearest original cell, so face borders
+        can shift by about a triangle."""
+        surface, faces = self._get_surface_and_faces(modelNode)
+        decimation = vtk.vtkQuadricDecimation()
+        decimation.SetInputData(surface)
+        decimation.SetTargetReduction(targetReduction)
+        decimation.Update()
+        decimated = decimation.GetOutput()
+        self._transfer_face_labels(surface, decimated, "ModelFaceID")
+        self._remove_normals(decimated)
+        self._set_surface_and_faces(modelNode, decimated, faces)
+
+    def densify(self, modelNode, numSubdivisions: int) -> None:
+        """Splits every triangle into smaller ones, numSubdivisions times, without moving the surface.
+        Each new triangle keeps the face of the triangle it came from."""
+        surface, faces = self._get_surface_and_faces(modelNode)
+        densify = vtk.vtkDensifyPolyData()
+        densify.SetInputData(surface)
+        densify.SetNumberOfSubdivisions(numSubdivisions)
+        densify.Update()
+        surface = densify.GetOutput()
+        self._remove_normals(surface)
+        self._set_surface_and_faces(modelNode, surface, faces)
+
+    def laplacian_smooth(self, modelNode, numIterations: int, relaxationFactor: float) -> None:
+        """Moves each point towards the mean of its neighbors, numIterations times by relaxationFactor
+        of the distance. Edges between faces are smoothed like any other point, and the rims of an open
+        model stay where they are."""
+        surface, faces = self._get_surface_and_faces(modelNode)
+        smoother = vtk.vtkSmoothPolyDataFilter()
+        smoother.SetInputData(surface)
+        smoother.SetNumberOfIterations(numIterations)
+        smoother.SetRelaxationFactor(relaxationFactor)
+        smoother.FeatureEdgeSmoothingOff()
+        smoother.BoundarySmoothingOff()
+        smoother.Update()
+        surface = smoother.GetOutput()
+        self._remove_normals(surface)
+        self._set_surface_and_faces(modelNode, surface, faces)
+
+    def windowed_sinc_smooth(self, modelNode, numIterations: int, passBand: float) -> None:
+        """Smooths the model with a windowed sinc filter, which shrinks it less than Laplacian
+        smoothing. A lower passBand smooths more. Edges between faces are smoothed like any other
+        point, and the rims of an open model stay where they are."""
+        surface, faces = self._get_surface_and_faces(modelNode)
+        smoother = vtk.vtkWindowedSincPolyDataFilter()
+        smoother.SetInputData(surface)
+        smoother.SetNumberOfIterations(numIterations)
+        smoother.SetPassBand(passBand)
+        smoother.FeatureEdgeSmoothingOff()
+        smoother.BoundarySmoothingOff()
+        smoother.Update()
+        surface = smoother.GetOutput()
+        self._remove_normals(surface)
+        self._set_surface_and_faces(modelNode, surface, faces)
+
+    def butterfly_subdivide(self, modelNode, numSubdivisions: int) -> None:
+        """Splits every triangle into four, numSubdivisions times. The new points lie on a smooth
+        surface through the old ones, and each new triangle keeps the face of the triangle it came
+        from. The model must be all triangles, as models made here are."""
+        surface, faces = self._get_surface_and_faces(modelNode)
+        subdivide = vtk.vtkButterflySubdivisionFilter()
+        subdivide.SetInputData(surface)
+        subdivide.SetNumberOfSubdivisions(numSubdivisions)
+        subdivide.Update()
+        surface = subdivide.GetOutput()
+        self._remove_normals(surface)
+        self._set_surface_and_faces(modelNode, surface, faces)
+
+    def local_laplacian_smooth(
+        self,
+        modelNode,
+        numIterations: int,
+        relaxationFactor: float,
+        faceIDs: list[int] | None = None,
+        roiNode=None,
+        blendRadii: list | None = None,
+    ) -> None:
+        """Smooths the region given by faceIDs, roiNode and blendRadii (see _mark_region), as
+        laplacian_smooth does. The region's rim, the points it shares with the rest of the model,
+        does not move, nor does anything outside it. The cells and faces are unchanged."""
+        surface, faces = self._get_surface_and_faces(modelNode)
+        region, regionPointIDs = self._extract_region(surface, faceIDs, roiNode, blendRadii)
+        # The rim is the boundary of the region on its own, which BoundarySmoothingOff keeps in place.
+        smoother = vtk.vtkSmoothPolyDataFilter()
+        smoother.SetInputData(region)
+        smoother.SetNumberOfIterations(numIterations)
+        smoother.SetRelaxationFactor(relaxationFactor)
+        smoother.FeatureEdgeSmoothingOff()
+        smoother.BoundarySmoothingOff()
+        smoother.Update()
+
+        # The smoother keeps the order of the points.
+        points = vtk_to_numpy(surface.GetPoints().GetData())
+        points[regionPointIDs] = vtk_to_numpy(smoother.GetOutput().GetPoints().GetData())
+        surface.GetPoints().Modified()
+        self._remove_normals(surface)
+        self._set_surface_and_faces(modelNode, surface, faces)
+
+    def local_constrained_smooth(
+        self,
+        modelNode,
+        numIterations: int,
+        constrainFactor: float,
+        faceIDs: list[int] | None = None,
+        roiNode=None,
+        blendRadii: list | None = None,
+    ) -> None:
+        """Smooths the region given by faceIDs, roiNode and blendRadii (see _mark_region), pulling
+        points back out as it shrinks, as vtkSVConstrainedSmoothing does. The region's rim and
+        everything outside it do not move, and the cells and faces are unchanged. The model must be
+        all triangles, as models made here are.
+
+        Each of the numIterations passes solves, in the least squares sense, for points that sit at the
+        mean of their neighbors and stay where they are, except that a point which has moved inwards
+        from where it started is held constrainFactor times that distance further out along its normal.
+        The solve takes up to 30 conjugate gradient steps on the normal equations, from the current
+        points.
+        """
+        surface, faces = self._get_surface_and_faces(modelNode)
+        region, regionPointIDs = self._extract_region(surface, faceIDs, roiNode, blendRadii)
+        numPoints = region.GetNumberOfPoints()
+        original = vtk_to_numpy(region.GetPoints().GetData()).astype(np.float64)
+        points = original.copy()
+
+        # Each edge once, and whether it is on the rim: used by one triangle only.
+        triangles = vtk_to_numpy(region.GetPolys().GetConnectivityArray()).reshape(-1, 3)
+        edges = np.sort(np.concatenate([triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]]), axis=1)
+        edges, edgeUses = np.unique(edges, axis=0, return_counts=True)
+        first, second = edges[:, 0], edges[:, 1]
+        numNeighbors = np.bincount(first, minlength=numPoints) + np.bincount(second, minlength=numPoints)
+        free = np.ones(numPoints, dtype=bool)
+        free[edges[edgeUses == 1].ravel()] = False
+
+        def neighborSum(values):
+            return np.column_stack([
+                np.bincount(first, weights=values[second, i], minlength=numPoints)
+                + np.bincount(second, weights=values[first, i], minlength=numPoints)
+                for i in range(3)
+            ])
+
+        def laplacian(values):
+            """Rows of free points: each point less the mean of its neighbors."""
+            return np.where(free[:, None], values - neighborSum(values) / numNeighbors[:, None], 0.0)
+
+        def laplacianTransposed(values):
+            return values - neighborSum(values / numNeighbors[:, None])
+
+        def normalMatrix(values):
+            return values + laplacianTransposed(laplacian(values))
+
+        normals = vtk.vtkPolyDataNormals()
+        normals.SetInputData(region)
+        normals.SplittingOff()
+        for _iteration in range(numIterations):
+            region.GetPoints().SetData(numpy_to_vtk(points, deep=True))
+            normals.Modified()
+            normals.Update()
+            pointNormals = vtk_to_numpy(normals.GetOutput().GetPointData().GetNormals())
+            displacement = original - points
+            inwards = np.einsum("ij,ij->i", pointNormals, displacement) > 0
+            push = np.where(inwards, constrainFactor * np.linalg.norm(displacement, axis=1), 0.0)
+            target = points + push[:, None] * pointNormals
+
+            # Conjugate gradient on the normal equations, as vtkSVMathUtils::ConjugateGradient does.
+            solution = points.copy()
+            residual = target - normalMatrix(solution)
+            direction = residual.copy()
+            residualNorm = np.sum(residual * residual)
+            for _cgStep in range(30):
+                if np.sqrt(residualNorm) < 1e-8:
+                    break
+                product = normalMatrix(direction)
+                step = residualNorm / np.sum(direction * product)
+                solution += step * direction
+                residual -= step * product
+                newResidualNorm = np.sum(residual * residual)
+                direction = residual + (newResidualNorm / residualNorm) * direction
+                residualNorm = newResidualNorm
+            points[free] = solution[free]
+
+        surfacePoints = vtk_to_numpy(surface.GetPoints().GetData())
+        surfacePoints[regionPointIDs] = points
+        surface.GetPoints().Modified()
+        self._remove_normals(surface)
+        self._set_surface_and_faces(modelNode, surface, faces)
+
+    def cut_by_plane(self, modelNode, planeNode, above: bool) -> None:
+        """Keeps the part of the model behind planeNode's normal (above) or in front of it, then fills
+        the openings smaller than vtkFillHolesFilter's default hole size. The faces are cleared, so they
+        are extracted again afterwards."""
+        surface, _faces = self._get_surface_and_faces(modelNode)
+        cut = self._run_dynamic_modeler_cut(
+            surface,
+            "Plane cut",
+            {"PlaneCut.InputModel": None, "PlaneCut.InputPlane": planeNode},
+            {"CapSurface": "0"},
+            "PlaneCut.OutputNegativeModel" if above else "PlaneCut.OutputPositiveModel",
+        )
+        fillHoles = vtk.vtkFillHolesFilter()
+        fillHoles.SetInputData(cut)
+        fillHoles.Update()
+        surface = fillHoles.GetOutput()
+        # The face IDs left on the cells no longer name any face.
+        surface.GetCellData().RemoveArray("ModelFaceID")
+        self._set_surface_and_faces(modelNode, surface, {})
+
+    def cut_by_box(self, modelNode, roiNode) -> None:
+        """Removes the part of the model inside roiNode, leaving the openings. The faces are cleared,
+        so they are extracted again afterwards."""
+        surface, _faces = self._get_surface_and_faces(modelNode)
+        cut = self._run_dynamic_modeler_cut(
+            surface,
+            "ROI cut",
+            {"ROICut.InputModel": None, "ROICut.InputROI": roiNode},
+            {"ROICut.CapSurface": "0"},
+            "ROICut.OutputNegativeModel",
+        )
+        triangulate = vtk.vtkTriangleFilter()
+        triangulate.SetInputData(cut)
+        triangulate.Update()
+        surface = triangulate.GetOutput()
+        # The face IDs left on the cells no longer name any face.
+        surface.GetCellData().RemoveArray("ModelFaceID")
+        self._set_surface_and_faces(modelNode, surface, {})
+
+    def get_blend_parameters(self, modelNode) -> dict[str, str]:
+        """Returns modelNode's blend parameters, with SimVascular's defaults for any it does not set
+        (see models.get_blend_parameters)."""
+        return get_blend_parameters(modelNode)
+
+    def blend_faces(self, modelNode, blendRadii: list, blendParameters: dict) -> None:
+        """Rounds the junction of each [face ID 1, face ID 2, radius] in blendRadii, one pair after
+        another, with sv.geometry.local_blend, which runs SimVascular's own blend. The cells around a
+        junction (see _mark_blend_region) are smoothed, decimated and subdivided; the rest of the
+        model and the faces are unchanged.
+
+        blendParameters holds the .mdl blend_param values: blend_iters, sub_blend_iters,
+        cstr_smooth_iters, lap_smooth_iters, subdivision_iters and decimation, the fraction of the
+        region's triangles each decimation removes.
+
+        What was used is recorded as SimVascular does: each pair's radius is merged into
+        SVModeling.BlendRadii, replacing the radius of a pair already there, and each of
+        blendParameters is set as an SVModeling.Blend.<name> attribute.
+        """
+        import sv
+
+        surface, faces = self._get_surface_and_faces(modelNode)
+        options = sv.geometry.BlendOptions()
+        options.num_blend_operations = int(blendParameters["blend_iters"])
+        options.num_subblend_operations = int(blendParameters["sub_blend_iters"])
+        options.num_cgsmooth_iterations = int(blendParameters["cstr_smooth_iters"])
+        options.num_lapsmooth_operations = int(blendParameters["lap_smooth_iters"])
+        options.num_subdivision_operations = int(blendParameters["subdivision_iters"])
+        # local_blend takes the decimation as a percent.
+        options.target_decimation = 100.0 * float(blendParameters["decimation"])
+        surface = sv.geometry.local_blend(
+            surface,
+            [
+                {"face1": int(faceID1), "face2": int(faceID2), "radius": float(radius)}
+                for faceID1, faceID2, radius in blendRadii
+            ],
+            options,
+        )
+
         radii = {
             (faceID1, faceID2): radius
             for faceID1, faceID2, radius in json.loads(modelNode.GetAttribute("SVModeling.BlendRadii") or "[]")
@@ -1080,6 +1509,262 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         )
         for name, value in blendParameters.items():
             modelNode.SetAttribute(f"SVModeling.Blend.{name}", str(value))
+        self._set_surface_and_faces(modelNode, surface, faces)
+
+    # Geometry helpers of the model operations.
+
+    @staticmethod
+    def _set_face_ids(surface, faceIDs) -> None:
+        """Sets a numpy array of each cell's face ID as surface's ModelFaceID cell array."""
+        faceIDArray = numpy_to_vtk(np.asarray(faceIDs, dtype=np.int32), deep=True, array_type=vtk.VTK_INT)
+        faceIDArray.SetName("ModelFaceID")
+        surface.GetCellData().RemoveArray("ModelFaceID")
+        surface.GetCellData().AddArray(faceIDArray)
+
+    @staticmethod
+    def _remove_normals(surface) -> None:
+        """Removes surface's point and cell normals, which no longer fit once points have moved or
+        been added."""
+        for attributes in (surface.GetPointData(), surface.GetCellData()):
+            attributes.SetNormals(None)
+            attributes.RemoveArray("Normals")
+
+    @staticmethod
+    def _label_connected_regions(surface) -> np.ndarray:
+        """Returns the index, from 0, of the connected region each cell of surface is in. Cells are
+        connected when they share a point."""
+        connectivity = vtk.vtkConnectivityFilter()
+        connectivity.SetInputData(surface)
+        connectivity.SetExtractionModeToAllRegions()
+        connectivity.ColorRegionsOn()
+        connectivity.Update()
+        return vtk_to_numpy(connectivity.GetOutput().GetCellData().GetArray("RegionId"))
+
+    @staticmethod
+    def _orient_outwards(surface) -> vtk.vtkPolyData:
+        """Returns surface with every cell wound like its neighbors and outwards, and with cell normals."""
+        normals = vtk.vtkPolyDataNormals()
+        normals.SetInputData(surface)
+        normals.SplittingOff()
+        normals.ConsistencyOn()
+        normals.AutoOrientNormalsOn()
+        normals.ComputePointNormalsOff()
+        normals.ComputeCellNormalsOn()
+        normals.Update()
+        return normals.GetOutput()
+
+    @classmethod
+    def _fill_holes_and_number_them(cls, surface) -> tuple:
+        """Fills every hole in surface. Returns the filled surface, whose fill triangles come after the
+        existing cells, and the index, from 0, of the hole each fill triangle fills. Returns (None, None)
+        if there is no hole."""
+        numCells = surface.GetNumberOfCells()
+        fillHoles = vtk.vtkFillHolesFilter()
+        fillHoles.SetHoleSize(fillHoles.GetHoleSizeMaxValue())
+        fillHoles.SetInputData(surface)
+        fillHoles.Update()
+        filled = fillHoles.GetOutput()
+        if filled.GetNumberOfCells() == numCells:
+            return None, None
+        # The fill triangles of one hole are connected.
+        return filled, cls._label_connected_regions(cls._extract_cells(filled, range(numCells, filled.GetNumberOfCells())))
+
+    @staticmethod
+    def _transfer_face_labels(sourcePolyData, targetPolyData, faceIdArrayName: str) -> None:
+        """Gives every cell of targetPolyData the face ID of the nearest cell of sourcePolyData, as a
+        cell array named faceIdArrayName. From SlicerExtension-VMTK's ClipVessel module, but nearest
+        to the source cell itself rather than to its center, which holds where the two meshes differ
+        in triangle size."""
+        sourceFaceIds = sourcePolyData.GetCellData().GetArray(faceIdArrayName)
+        locator = vtk.vtkStaticCellLocator()
+        locator.SetDataSet(sourcePolyData)
+        locator.BuildLocator()
+        targetCenters = vtk.vtkCellCenters()
+        targetCenters.SetInputData(targetPolyData)
+        targetCenters.Update()
+        centers = targetCenters.GetOutput().GetPoints()
+
+        faceIdArray = vtk.vtkIntArray()
+        faceIdArray.SetName(faceIdArrayName)
+        faceIdArray.SetNumberOfTuples(targetPolyData.GetNumberOfCells())
+        closestPoint = [0.0] * 3
+        sourceCellId = vtk.reference(0)
+        subId = vtk.reference(0)
+        distance2 = vtk.reference(0.0)
+        for cellIndex in range(targetPolyData.GetNumberOfCells()):
+            locator.FindClosestPoint(centers.GetPoint(cellIndex), closestPoint, sourceCellId, subId, distance2)
+            faceIdArray.SetValue(cellIndex, sourceFaceIds.GetValue(sourceCellId.get()))
+        targetPolyData.GetCellData().AddArray(faceIdArray)
+
+    @staticmethod
+    def _extract_cells(surface, cellIDs) -> vtk.vtkPolyData:
+        """Returns the cells of surface listed in cellIDs, in that order, with their cell data and the
+        points they use.
+
+        vtkPolyData.DeleteCell and RemoveDeletedCells are not used for this: in some VTK versions they
+        leave the cell normals array at its old length, which shades the remaining cells wrongly.
+        """
+        cellList = vtk.vtkIdList()
+        for cellID in cellIDs:
+            cellList.InsertNextId(int(cellID))
+        extract = vtk.vtkExtractCells()
+        extract.SetInputData(surface)
+        extract.SetCellList(cellList)
+        geometry = vtk.vtkGeometryFilter()
+        geometry.SetInputConnection(extract.GetOutputPort())
+        geometry.MergingOff()
+        geometry.Update()
+        extracted = geometry.GetOutput()
+        # Arrays added by vtkExtractCells.
+        extracted.GetCellData().RemoveArray("vtkOriginalCellIds")
+        extracted.GetPointData().RemoveArray("vtkOriginalPointIds")
+        return extracted
+
+    @classmethod
+    def _mark_blend_region(cls, surface, faceID1: int, faceID2: int, radius: float) -> np.ndarray:
+        """Returns a boolean mask of the cells around the junction of two faces, as SimVascular's
+        sys_geom_set_array_for_local_op_face_blend marks them: the cells with a point closer than
+        radius to the length-weighted centroid of a loop of edges between the two faces. The surface
+        must be all triangles."""
+        cellFaceIDs = vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID"))
+        triangles = vtk_to_numpy(surface.GetPolys().GetConnectivityArray()).reshape(-1, 3)
+        points = vtk_to_numpy(surface.GetPoints().GetData())
+
+        # Each edge with the cell using it; sorted, the two uses of an inner edge are next to each other.
+        edges = np.sort(np.concatenate([triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]]), axis=1)
+        edgeCells = np.tile(np.arange(len(triangles)), 3)
+        order = np.lexsort((edges[:, 1], edges[:, 0]))
+        edges, edgeCells = edges[order], edgeCells[order]
+        firstUses = np.flatnonzero(np.all(edges[1:] == edges[:-1], axis=1))
+        faceIDPairs = np.sort(np.column_stack([cellFaceIDs[edgeCells[firstUses]], cellFaceIDs[edgeCells[firstUses + 1]]]))
+        junctionEdges = edges[firstUses[np.all(faceIDPairs == sorted((faceID1, faceID2)), axis=1)]]
+        if len(junctionEdges) == 0:
+            return np.zeros(len(triangles), dtype=bool)
+
+        lines = vtk.vtkCellArray()
+        for pointID1, pointID2 in junctionEdges.tolist():
+            lines.InsertNextCell(2, (pointID1, pointID2))
+        junction = vtk.vtkPolyData()
+        junction.SetPoints(surface.GetPoints())
+        junction.SetLines(lines)
+        loops = cls._label_connected_regions(junction)
+
+        middles = points[junctionEdges].mean(axis=1)
+        lengths = np.linalg.norm(points[junctionEdges[:, 1]] - points[junctionEdges[:, 0]], axis=1)
+        loopLengths = np.bincount(loops, weights=lengths)
+        centroids = np.column_stack(
+            [np.bincount(loops, weights=middles[:, i] * lengths) for i in range(3)]
+        ) / loopLengths[:, None]
+
+        nearPoints = np.zeros(len(points), dtype=bool)
+        for centroid in centroids:
+            nearPoints |= np.linalg.norm(points - centroid, axis=1) < radius
+        return nearPoints[triangles].any(axis=1)
+
+    @classmethod
+    def _mark_region(cls, surface, faceIDs: list[int] | None, roiNode, blendRadii: list | None) -> np.ndarray:
+        """Returns a boolean mask of the cells in the region a local operation works on: the cells of
+        the faces in faceIDs, or instead those around the junction of each [face ID 1, face ID 2,
+        radius] in blendRadii (see _mark_blend_region), and, if roiNode is given, the cells whose
+        centers are inside that vtkMRMLMarkupsROINode."""
+        region = np.zeros(surface.GetNumberOfCells(), dtype=bool)
+        if blendRadii:
+            for faceID1, faceID2, radius in blendRadii:
+                region |= cls._mark_blend_region(surface, faceID1, faceID2, radius)
+        elif faceIDs:
+            region |= np.isin(vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID")), faceIDs)
+        if roiNode:
+            cellCenters = vtk.vtkCellCenters()
+            cellCenters.SetInputData(surface)
+            cellCenters.VertexCellsOff()
+            cellCenters.Update()
+            centers = vtk_to_numpy(cellCenters.GetOutput().GetPoints().GetData())
+            # The ROI's object frame has the box center at its origin and the box axes as its axes.
+            worldToObject = vtk.vtkMatrix4x4()
+            vtk.vtkMatrix4x4.Invert(roiNode.GetObjectToWorldMatrix(), worldToObject)
+            worldToObject = slicer.util.arrayFromVTKMatrix(worldToObject)
+            localCenters = centers @ worldToObject[:3, :3].T + worldToObject[:3, 3]
+            halfSize = 0.5 * np.array(roiNode.GetSize())
+            region |= np.all(np.abs(localCenters) <= halfSize, axis=1)
+        return region
+
+    @classmethod
+    def _extract_region(cls, surface, faceIDs: list[int] | None, roiNode, blendRadii: list | None) -> tuple:
+        """Returns the cells of the region given by _mark_region, extracted from surface, and the ID
+        in surface of each of its points. The region's rim, the points it shares with the rest of the
+        surface, is its boundary."""
+        cellIDs = np.flatnonzero(cls._mark_region(surface, faceIDs, roiNode, blendRadii))
+        if len(cellIDs) == 0:
+            raise ValueError("The region has no cells.")
+        surfacePointIDs = numpy_to_vtk(np.arange(surface.GetNumberOfPoints()), deep=True, array_type=vtk.VTK_ID_TYPE)
+        surfacePointIDs.SetName("SurfacePointIds")
+        surface.GetPointData().AddArray(surfacePointIDs)
+        region = cls._extract_cells(surface, cellIDs)
+        surface.GetPointData().RemoveArray("SurfacePointIds")
+        regionPointIDs = vtk_to_numpy(region.GetPointData().GetArray("SurfacePointIds")).copy()
+        region.GetPointData().RemoveArray("SurfacePointIds")
+        return region, regionPointIDs
+
+    @staticmethod
+    def _run_dynamic_modeler_cut(surface, toolName: str, inputRoles: dict, attributes: dict, outputRole: str):
+        """Runs the Dynamic Modeler tool toolName once on surface and returns its output at outputRole.
+
+        inputRoles maps the tool's input roles to their nodes, the surface's own role being given as
+        None. attributes are the tool's parameters. The scene nodes this needs are removed afterwards.
+        """
+        inputModelNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode")
+        outputModelNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode")
+        dynamicModelerNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLDynamicModelerNode")
+        try:
+            inputModelNode.SetAndObservePolyData(surface)
+            dynamicModelerNode.SetToolName(toolName)
+            for role, node in inputRoles.items():
+                dynamicModelerNode.SetNodeReferenceID(role, (node or inputModelNode).GetID())
+            for name, value in attributes.items():
+                dynamicModelerNode.SetAttribute(name, value)
+            dynamicModelerNode.SetNodeReferenceID(outputRole, outputModelNode.GetID())
+            slicer.modules.dynamicmodeler.logic().RunDynamicModelerTool(dynamicModelerNode)
+            result = vtk.vtkPolyData()
+            result.DeepCopy(outputModelNode.GetPolyData())
+            return result
+        finally:
+            for node in (dynamicModelerNode, inputModelNode, outputModelNode):
+                slicer.mrmlScene.RemoveNode(node)
+
+    # Face highlight. The selected faces are shown yellow through a helper copy of the model's face
+    # color table, so the face table itself always holds the faces' own colors.
+
+    def show_face_highlight(self, modelNode, faceIDs: list[int]) -> None:
+        """Shows the faces in faceIDs yellow on modelNode, and any face highlighted before on any model
+        in its own color again. The helper color table is added the first time."""
+        self.hide_face_highlight()
+        if self.highlightColorTableNode is None or not slicer.mrmlScene.IsNodePresent(self.highlightColorTableNode):
+            self.highlightColorTableNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLColorTableNode", "Face highlight")
+            self.highlightColorTableNode.SetSaveWithScene(False)
+            self.highlightColorTableNode.SetHideFromEditors(True)
+            self.highlightColorTableNode.SetTypeToUser()
+        faceTable = faceColorTable(modelNode)
+        numberOfColors = faceTable.GetNumberOfColors()
+        wasModifying = self.highlightColorTableNode.StartModify()
+        self.highlightColorTableNode.SetNumberOfColors(numberOfColors)
+        rgba = [0.0] * 4
+        for faceID in range(numberOfColors):
+            faceTable.GetColor(faceID, rgba)
+            rgb = (1.0, 1.0, 0.0) if faceID in faceIDs else rgba[:3]
+            self.highlightColorTableNode.SetColor(faceID, faceTable.GetColorName(faceID), *rgb, rgba[3])
+        self.highlightColorTableNode.GetLookupTable().SetTableRange(0, numberOfColors)
+        self.highlightColorTableNode.EndModify(wasModifying)
+        modelNode.GetDisplayNode().SetAndObserveColorNodeID(self.highlightColorTableNode.GetID())
+        self.highlightedModelNode = modelNode
+
+    def hide_face_highlight(self) -> None:
+        """Shows the highlighted model, if any, in its faces' own colors again."""
+        modelNode = self.highlightedModelNode
+        self.highlightedModelNode = None
+        if modelNode is None or not slicer.mrmlScene.IsNodePresent(modelNode):
+            return
+        if (colorTableNode := faceColorTable(modelNode)) and (displayNode := modelNode.GetDisplayNode()):
+            displayNode.SetAndObserveColorNodeID(colorTableNode.GetID())
 
     def getTrimNode(self, className: str):
         """Returns the Trim tab's plane (vtkMRMLMarkupsPlaneNode) or box (vtkMRMLMarkupsROINode), or
@@ -1198,23 +1883,6 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
     def hideLocalRegionBox(self) -> None:
         if node := self.getLocalRegionBox():
             node.GetDisplayNode().SetVisibility(False)
-
-    def estimateEdgeSize(self, modelNode) -> float:
-        """Returns the edge size for remeshing modelNode, suited to its smallest face. As in
-        SimVascular, it is sqrt(smallest face area / pi) / 2.5, rounded to four decimals."""
-        cellSize = vtk.vtkCellSizeFilter()
-        cellSize.SetInputData(modelNode.GetPolyData())
-        cellSize.ComputeVertexCountOff()
-        cellSize.ComputeLengthOff()
-        cellSize.ComputeVolumeOff()
-        cellSize.Update()
-        cellData = cellSize.GetOutput().GetCellData()
-        faceAreas = np.bincount(
-            vtk_to_numpy(cellData.GetArray("ModelFaceID")), weights=vtk_to_numpy(cellData.GetArray("Area"))
-        )
-        # Face IDs with no cells have no area.
-        minFaceArea = faceAreas[faceAreas > 0].min()
-        return round(float(np.sqrt(minFaceArea / np.pi) / 2.5), 4)
 
     def unionLoftedSurfaces(self, surfaces: list) -> tuple[vtk.vtkPolyData, list[list[int]]]:
         """Boolean union of closed triangulated surfaces into one polydata.

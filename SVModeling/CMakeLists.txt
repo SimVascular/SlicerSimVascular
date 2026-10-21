@@ -6,7 +6,6 @@ set(MODULE_PYTHON_SCRIPTS
   ${MODULE_NAME}.py
   SVModelingLib/__init__.py
   SVModelingLib/model_io.py
-  SVModelingLib/model_operations.py
   SVModelingLib/models.py
   )
 
