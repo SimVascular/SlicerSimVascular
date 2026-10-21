@@ -1,4 +1,5 @@
 import json
+import logging
 
 import numpy as np
 import qt
@@ -74,8 +75,7 @@ class SVModelingParameterNode:
 class SegmentationSelectionDialog(qt.QDialog):
     """Dialog for choosing what a model is generated from: which of the project's contour groups to
     use, the number of sampling points, and whether every group is lofted with the same parameters.
-    Opens with the choices modelNode was last generated with. From SimVascular's
-    sv4guiSegSelectionWidget."""
+    Opens with the choices modelNode was last generated with."""
 
     def __init__(self, modelNode, groupItemIDs: list[int], parent="mainWindow"):
         super().__init__(slicer.util.mainWindow() if parent == "mainWindow" else parent)
@@ -403,14 +403,9 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         representation = displayNode.GetRepresentation()
         if representation == slicer.vtkMRMLDisplayNode.SurfaceRepresentation and displayNode.GetEdgeVisibility():
             representation = 3
-        for control, name, value in (
-            (self.ui.modelVisibilityCheckBox, "checked", bool(displayNode.GetVisibility())),
-            (self.ui.modelOpacitySliderWidget, "value", displayNode.GetOpacity()),
-            (self.ui.modelRepresentationComboBox, "currentIndex", representation),
-        ):
-            wasBlocked = control.blockSignals(True)
-            setattr(control, name, value)
-            control.blockSignals(wasBlocked)
+        self.ui.modelVisibilityCheckBox.checked = bool(displayNode.GetVisibility())
+        self.ui.modelOpacitySliderWidget.value = displayNode.GetOpacity()
+        self.ui.modelRepresentationComboBox.currentIndex = representation
 
     def onModelVisibilityToggled(self, visible: bool) -> None:
         self.ui.inputModelSelector.currentNode().GetDisplayNode().SetVisibility(visible)
@@ -562,7 +557,8 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         }
 
     def onLocalLaplacianSmoothButtonClicked(self) -> None:
-        if (region := self._getLocalRegion()) is None:
+        region = self._getLocalRegion()
+        if region is None:
             return
         with slicer.util.tryWithErrorDisplay(_("Failed to smooth the region."), waitCursor=True):
             self.logic.local_laplacian_smooth(
@@ -573,7 +569,8 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             )
 
     def onLocalConstrainedSmoothButtonClicked(self) -> None:
-        if (region := self._getLocalRegion()) is None:
+        region = self._getLocalRegion()
+        if region is None:
             return
         with slicer.util.tryWithErrorDisplay(_("Failed to smooth the region."), waitCursor=True):
             self.logic.local_constrained_smooth(
@@ -686,13 +683,15 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onRemeshButtonClicked(self) -> None:
         """Remeshes the faces selected in the face list to the edge size entered."""
-        if edgeSize := self._readEdgeSize(self.ui.edgeSizeLineEdit):
+        edgeSize = self._readEdgeSize(self.ui.edgeSizeLineEdit)
+        if edgeSize:
             with slicer.util.tryWithErrorDisplay(_("Failed to remesh the faces."), waitCursor=True):
                 self.logic.remesh_faces(self.ui.inputModelSelector.currentNode(), self._selectedFaceIDs(), edgeSize)
 
     def onRemeshGlobalButtonClicked(self) -> None:
         """Remeshes the whole model to the edge size entered in Global Ops."""
-        if edgeSize := self._readEdgeSize(self.ui.targetEdgeSizeLineEdit):
+        edgeSize = self._readEdgeSize(self.ui.targetEdgeSizeLineEdit)
+        if edgeSize:
             with slicer.util.tryWithErrorDisplay(_("Failed to remesh the model."), waitCursor=True):
                 self.logic.remesh(self.ui.inputModelSelector.currentNode(), edgeSize)
 
@@ -1061,7 +1060,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         }
 
     # Model operations. Each works on a copy of the model's surface from _get_surface_and_faces and
-    # writes the result back with _set_surface_and_faces, so the model is unchanged if it raises.
+    # writes the result back with _update_model_node_surface, so the model is unchanged if it raises.
 
     @staticmethod
     def _get_surface_and_faces(modelNode) -> tuple:
@@ -1071,10 +1070,11 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         return surface, getModelFaceSettings(modelNode)
 
     @staticmethod
-    def _set_surface_and_faces(modelNode, surface, faces: dict[int, dict]) -> None:
+    def _update_model_node_surface(modelNode, surface, faces: dict[int, dict]) -> None:
         """Sets surface as modelNode's surface and faces as its faces, dropping the faces left without
         cells."""
-        if cellFaceIDs := surface.GetCellData().GetArray("ModelFaceID"):
+        cellFaceIDs = surface.GetCellData().GetArray("ModelFaceID")
+        if cellFaceIDs:
             remainingFaceIDs = set(np.unique(vtk_to_numpy(cellFaceIDs)).tolist())
             faces = {faceID: face for faceID, face in faces.items() if faceID in remainingFaceIDs}
         modelNode.SetAndObservePolyData(surface)
@@ -1086,7 +1086,8 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         surface, faces = self._get_surface_and_faces(modelNode)
         cellFaceIDs = vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID"))
         surface = self._extract_cells(surface, np.flatnonzero(~np.isin(cellFaceIDs, faceIDs)))
-        self._set_surface_and_faces(modelNode, surface, faces)
+        self._update_model_node_surface(modelNode, surface, faces)
+        logging.info(f"delete_faces: {modelNode.GetName()}, faceIDs={faceIDs}")
 
     def combine_faces(self, modelNode, faceIDs: list[int]) -> None:
         """Merges the faces in faceIDs into the first of them, which keeps its name, type and color."""
@@ -1094,7 +1095,8 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         targetID, otherIDs = faceIDs[0], faceIDs[1:]
         cellFaceIDs = vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID"))
         self._set_face_ids(surface, np.where(np.isin(cellFaceIDs, otherIDs), targetID, cellFaceIDs))
-        self._set_surface_and_faces(modelNode, surface, faces)
+        self._update_model_node_surface(modelNode, surface, faces)
+        logging.info(f"combine_faces: {modelNode.GetName()}, faceIDs={faceIDs}")
 
     def fill_holes_with_ids(self, modelNode) -> None:
         """Fills every hole in the model. Each fill becomes a new face named noname_<face ID>, with no
@@ -1108,7 +1110,8 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         self._set_face_ids(filled, np.concatenate([cellFaceIDs, fillFaceIDs]))
         newFaces = {int(faceID): {"name": f"noname_{faceID}", "type": ""} for faceID in np.unique(fillFaceIDs)}
         # The fill triangles are not oriented like their neighbors.
-        self._set_surface_and_faces(modelNode, self._orient_outwards(filled), {**faces, **newFaces})
+        self._update_model_node_surface(modelNode, self._orient_outwards(filled), {**faces, **newFaces})
+        logging.info(f"fill_holes_with_ids: {modelNode.GetName()}")
 
     def extract_faces(self, modelNode, angle: float) -> None:
         """Replaces the faces with the regions the model divides into where neighboring cells meet at
@@ -1125,7 +1128,8 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         cellFaceIDs = self._label_connected_regions(split.GetOutput()) + 1
         self._set_face_ids(surface, cellFaceIDs)
         faces = {int(faceID): {"name": f"noname_{faceID}", "type": ""} for faceID in np.unique(cellFaceIDs)}
-        self._set_surface_and_faces(modelNode, surface, faces)
+        self._update_model_node_surface(modelNode, surface, faces)
+        logging.info(f"extract_faces: {modelNode.GetName()}, angle={angle}")
 
     def estimate_edge_size(self, modelNode) -> float:
         """Returns the edge size for remeshing modelNode, suited to its smallest face. As in
@@ -1167,7 +1171,8 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         # The remeshed cells are not wound like their neighbors.
         surface = self._orient_outwards(remeshed)
         self._remove_normals(surface)
-        self._set_surface_and_faces(modelNode, surface, faces)
+        self._update_model_node_surface(modelNode, surface, faces)
+        logging.info(f"remesh_faces: {modelNode.GetName()}, faceIDs={faceIDs}, edgeSize={edgeSize}")
 
     def fill_holes(self, modelNode) -> None:
         """Fills every hole in the model. Each fill joins the face most of the cells around it belong
@@ -1195,7 +1200,8 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
             holeFaceIDs[hole] = votes[isHole][np.argmax(counts[isHole]), 1]
         self._set_face_ids(filled, np.concatenate([cellFaceIDs, holeFaceIDs[holes]]))
         # The fill triangles are not oriented like their neighbors.
-        self._set_surface_and_faces(modelNode, self._orient_outwards(filled), faces)
+        self._update_model_node_surface(modelNode, self._orient_outwards(filled), faces)
+        logging.info(f"fill_holes: {modelNode.GetName()}")
 
     def keep_largest_region(self, modelNode) -> None:
         """Keeps the largest connected region of the model, after merging coincident points, and
@@ -1212,7 +1218,8 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         clean2.SetInputConnection(connectivity.GetOutputPort())
         clean2.PointMergingOff()
         clean2.Update()
-        self._set_surface_and_faces(modelNode, clean2.GetOutput(), faces)
+        self._update_model_node_surface(modelNode, clean2.GetOutput(), faces)
+        logging.info(f"keep_largest_region: {modelNode.GetName()}")
 
     def remesh(self, modelNode, edgeSize: float) -> None:
         """Remeshes the whole model to triangles with edges of about edgeSize with MMG, keeping each
@@ -1230,7 +1237,8 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         )
         surface = self._orient_outwards(remeshed)
         self._remove_normals(surface)
-        self._set_surface_and_faces(modelNode, surface, faces)
+        self._update_model_node_surface(modelNode, surface, faces)
+        logging.info(f"remesh: {modelNode.GetName()}, edgeSize={edgeSize}")
 
     def decimate(self, modelNode, targetReduction: float) -> None:
         """Removes about targetReduction of the model's triangles by collapsing edges where the surface
@@ -1244,7 +1252,8 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         decimated = decimation.GetOutput()
         self._transfer_face_labels(surface, decimated, "ModelFaceID")
         self._remove_normals(decimated)
-        self._set_surface_and_faces(modelNode, decimated, faces)
+        self._update_model_node_surface(modelNode, decimated, faces)
+        logging.info(f"decimate: {modelNode.GetName()}, targetReduction={targetReduction}")
 
     def densify(self, modelNode, numSubdivisions: int) -> None:
         """Splits every triangle into smaller ones, numSubdivisions times, without moving the surface.
@@ -1256,7 +1265,8 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         densify.Update()
         surface = densify.GetOutput()
         self._remove_normals(surface)
-        self._set_surface_and_faces(modelNode, surface, faces)
+        self._update_model_node_surface(modelNode, surface, faces)
+        logging.info(f"densify: {modelNode.GetName()}, numSubdivisions={numSubdivisions}")
 
     def laplacian_smooth(self, modelNode, numIterations: int, relaxationFactor: float) -> None:
         """Moves each point towards the mean of its neighbors, numIterations times by relaxationFactor
@@ -1272,7 +1282,11 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         smoother.Update()
         surface = smoother.GetOutput()
         self._remove_normals(surface)
-        self._set_surface_and_faces(modelNode, surface, faces)
+        self._update_model_node_surface(modelNode, surface, faces)
+        logging.info(
+            f"laplacian_smooth: {modelNode.GetName()}, "
+            f"numIterations={numIterations}, relaxationFactor={relaxationFactor}"
+        )
 
     def windowed_sinc_smooth(self, modelNode, numIterations: int, passBand: float) -> None:
         """Smooths the model with a windowed sinc filter, which shrinks it less than Laplacian
@@ -1288,7 +1302,11 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         smoother.Update()
         surface = smoother.GetOutput()
         self._remove_normals(surface)
-        self._set_surface_and_faces(modelNode, surface, faces)
+        self._update_model_node_surface(modelNode, surface, faces)
+        logging.info(
+            f"windowed_sinc_smooth: {modelNode.GetName()}, "
+            f"numIterations={numIterations}, passBand={passBand}"
+        )
 
     def butterfly_subdivide(self, modelNode, numSubdivisions: int) -> None:
         """Splits every triangle into four, numSubdivisions times. The new points lie on a smooth
@@ -1301,7 +1319,8 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         subdivide.Update()
         surface = subdivide.GetOutput()
         self._remove_normals(surface)
-        self._set_surface_and_faces(modelNode, surface, faces)
+        self._update_model_node_surface(modelNode, surface, faces)
+        logging.info(f"butterfly_subdivide: {modelNode.GetName()}, numSubdivisions={numSubdivisions}")
 
     def local_laplacian_smooth(
         self,
@@ -1331,7 +1350,12 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         points[regionPointIDs] = vtk_to_numpy(smoother.GetOutput().GetPoints().GetData())
         surface.GetPoints().Modified()
         self._remove_normals(surface)
-        self._set_surface_and_faces(modelNode, surface, faces)
+        self._update_model_node_surface(modelNode, surface, faces)
+        logging.info(
+            f"local_laplacian_smooth: {modelNode.GetName()}, "
+            f"numIterations={numIterations}, relaxationFactor={relaxationFactor}, faceIDs={faceIDs}, "
+            f"roiNode={roiNode.GetName() if roiNode else None}, blendRadii={blendRadii}"
+        )
 
     def local_constrained_smooth(
         self,
@@ -1419,7 +1443,12 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         surfacePoints[regionPointIDs] = points
         surface.GetPoints().Modified()
         self._remove_normals(surface)
-        self._set_surface_and_faces(modelNode, surface, faces)
+        self._update_model_node_surface(modelNode, surface, faces)
+        logging.info(
+            f"local_constrained_smooth: {modelNode.GetName()}, "
+            f"numIterations={numIterations}, constrainFactor={constrainFactor}, faceIDs={faceIDs}, "
+            f"roiNode={roiNode.GetName() if roiNode else None}, blendRadii={blendRadii}"
+        )
 
     def cut_by_plane(self, modelNode, planeNode, above: bool) -> None:
         """Keeps the part of the model behind planeNode's normal (above) or in front of it, then fills
@@ -1439,7 +1468,11 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         surface = fillHoles.GetOutput()
         # The face IDs left on the cells no longer name any face.
         surface.GetCellData().RemoveArray("ModelFaceID")
-        self._set_surface_and_faces(modelNode, surface, {})
+        self._update_model_node_surface(modelNode, surface, {})
+        logging.info(
+            f"cut_by_plane: {modelNode.GetName()}, "
+            f"planeNode={planeNode.GetName() if planeNode else None}, above={above}"
+        )
 
     def cut_by_box(self, modelNode, roiNode) -> None:
         """Removes the part of the model inside roiNode, leaving the openings. The faces are cleared,
@@ -1458,7 +1491,8 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         surface = triangulate.GetOutput()
         # The face IDs left on the cells no longer name any face.
         surface.GetCellData().RemoveArray("ModelFaceID")
-        self._set_surface_and_faces(modelNode, surface, {})
+        self._update_model_node_surface(modelNode, surface, {})
+        logging.info(f"cut_by_box: {modelNode.GetName()}, roiNode={roiNode.GetName() if roiNode else None}")
 
     def get_blend_parameters(self, modelNode) -> dict[str, str]:
         """Returns modelNode's blend parameters, with SimVascular's defaults for any it does not set
@@ -1509,7 +1543,11 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         )
         for name, value in blendParameters.items():
             modelNode.SetAttribute(f"SVModeling.Blend.{name}", str(value))
-        self._set_surface_and_faces(modelNode, surface, faces)
+        self._update_model_node_surface(modelNode, surface, faces)
+        logging.info(
+            f"blend_faces: {modelNode.GetName()}, "
+            f"blendRadii={blendRadii}, blendParameters={blendParameters}"
+        )
 
     # Geometry helpers of the model operations.
 
@@ -1763,7 +1801,9 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         self.highlightedModelNode = None
         if modelNode is None or not slicer.mrmlScene.IsNodePresent(modelNode):
             return
-        if (colorTableNode := faceColorTable(modelNode)) and (displayNode := modelNode.GetDisplayNode()):
+        colorTableNode = faceColorTable(modelNode)
+        displayNode = modelNode.GetDisplayNode()
+        if colorTableNode and displayNode:
             displayNode.SetAndObserveColorNodeID(colorTableNode.GetID())
 
     def getTrimNode(self, className: str):
@@ -1803,11 +1843,13 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         self.trimROINode.GetDisplayNode().SetVisibility(True)
 
     def hideTrimPlane(self) -> None:
-        if node := self.getTrimNode("vtkMRMLMarkupsPlaneNode"):
+        node = self.getTrimNode("vtkMRMLMarkupsPlaneNode")
+        if node:
             node.GetDisplayNode().SetVisibility(False)
 
     def hideTrimBox(self) -> None:
-        if node := self.getTrimNode("vtkMRMLMarkupsROINode"):
+        node = self.getTrimNode("vtkMRMLMarkupsROINode")
+        if node:
             node.GetDisplayNode().SetVisibility(False)
 
     def placeTrimPlane(self, modelNode, pathNode, pointIndex: int) -> None:
@@ -1881,7 +1923,8 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         self.localRegionROINode.GetDisplayNode().SetVisibility(True)
 
     def hideLocalRegionBox(self) -> None:
-        if node := self.getLocalRegionBox():
+        node = self.getLocalRegionBox()
+        if node:
             node.GetDisplayNode().SetVisibility(False)
 
     def unionLoftedSurfaces(self, surfaces: list) -> tuple[vtk.vtkPolyData, list[list[int]]]:

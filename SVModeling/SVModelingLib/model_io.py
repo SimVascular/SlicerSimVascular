@@ -105,7 +105,8 @@ def write_legacy_model_file(modelNode, vtpPath) -> None:
     }
     if useUniform:
         for name in LOFTING_PARAMETER_DEFAULTS:
-            if (value := modelNode.GetAttribute(f"SVModeling.Lofting.{name}")) is not None:
+            value = modelNode.GetAttribute(f"SVModeling.Lofting.{name}")
+            if value is not None:
                 modelElementAttributes[name] = value
 
     modelElement = ET.Element("model", {"type": "PolyData", "version": "1.0"})
