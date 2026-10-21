@@ -128,7 +128,6 @@ def read_legacy_ctgr_file(
                 "them, so only one of them can be reached from the reslice slider."
             )
         indexOwners[index] = contourNode.GetName()
-        shNode.SetItemParent(shNode.GetItemByDataNode(contourNode), group_item_id)
 
     return group_item_id
 

@@ -737,7 +737,6 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self._contourClipboard["points"],
             pathPointIndex,
         )
-        shNode.SetItemParent(shNode.GetItemByDataNode(contourNode), groupItemID)
         self.ui.contourGroupSHTreeView.setCurrentNode(contourNode)
         self._recordContourEdit() # To support undo/redo of the paste operation.
 
@@ -1116,8 +1115,6 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         contourNode = self.logic.createContourNode(groupItemID, contourType, pathPointIndex)
         self._placingContourNode = contourNode
 
-        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        shNode.SetItemParent(shNode.GetItemByDataNode(contourNode), groupItemID)
         self.ui.contourGroupSHTreeView.setCurrentNode(contourNode)
 
         selectionNode = slicer.app.applicationLogic().GetSelectionNode()
@@ -1325,8 +1322,6 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         newContourNode = self.pasteContourPointsInPathFrame(
             groupItemID, pathNode, contourType, fit_contour_points(boundaryUV, contourType), pathPointIndex
         )
-        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        shNode.SetItemParent(shNode.GetItemByDataNode(newContourNode), groupItemID)
         slicer.mrmlScene.RemoveNode(contourNode)
         return newContourNode
 
@@ -1392,7 +1387,6 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
             contourNode = self._createContourWithPoints(
                 groupItemID, pathNode, ContourType(contour.contourType), contour.positions, pathPointIndex
             )
-            shNode.SetItemParent(shNode.GetItemByDataNode(contourNode), groupItemID)
         return changed[0] if changed else None
 
     def undoHistory(self, groupItemID: int) -> UndoHistory:

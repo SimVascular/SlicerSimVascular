@@ -115,10 +115,11 @@ def create_contour_node(
     groupItemID: int, contourType: ContourType, pathPointIndex: int
 ) -> "slicer.vtkMRMLMarkupsNode":
     """Create a new contour markups node of the given style, belonging to the contour group
-    folder groupItemID, at the given dense path-point index."""
+    folder groupItemID, at the given dense path-point index. The node is placed under the group
+    folder in path point order, so the group's contour list stays sorted."""
     shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
     groupName = shNode.GetItemName(groupItemID)
-    name = f"{groupName}_{contourType.value}"
+    name = f"{groupName}_{pathPointIndex}_{contourType.value}"
     contourNode = slicer.mrmlScene.AddNewNodeByClass(_CONTOUR_NODE_CLASS[contourType], name)
     if contourType in _CONTOUR_CURVE_TYPE:
         contourNode.SetCurveType(_CONTOUR_CURVE_TYPE[contourType])
@@ -131,6 +132,21 @@ def create_contour_node(
     contourNode.GetDisplayNode().SetGlyphScale(1.0)
     # Hide the name label, and a Circle/Ellipse's radius measurement labels.
     contourNode.GetDisplayNode().SetPropertiesLabelVisibility(False)
+    # Insert before the first contour at a later path point. The group's loft preview is also a child,
+    # so only contours are compared.
+    contourItemID = shNode.GetItemByDataNode(contourNode)
+    shNode.SetItemParent(contourItemID, groupItemID)
+    childItemIDs = vtk.vtkIdList()
+    shNode.GetItemChildren(groupItemID, childItemIDs)
+    for i in range(childItemIDs.GetNumberOfIds()):
+        childNode = shNode.GetItemDataNode(childItemIDs.GetId(i))
+        if (
+            childNode is not None
+            and childNode.GetAttribute("SVContour") == "1"
+            and int(childNode.GetAttribute("SVSegmentation.PathPointIndex")) > pathPointIndex
+        ):
+            shNode.MoveItem(contourItemID, childItemIDs.GetId(i))
+            break
     return contourNode
 
 
