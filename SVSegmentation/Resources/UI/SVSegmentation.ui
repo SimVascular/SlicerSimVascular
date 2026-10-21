@@ -136,6 +136,21 @@
        </property>
       </widget>
      </item>
+     <item row="4" column="1">
+      <widget class="QLabel" name="loftModelStatusLabel">
+       <property name="font">
+        <font>
+         <italic>true</italic>
+        </font>
+       </property>
+       <property name="toolTip">
+        <string>Whether the selected contour group has a lofted model.</string>
+       </property>
+       <property name="text">
+        <string/>
+       </property>
+      </widget>
+     </item>
      <item row="4" column="2">
       <widget class="ctkPushButton" name="loftingParametersPushButton">
        <property name="sizePolicy">
@@ -243,7 +258,9 @@
            <stringlist notr="true"/>
           </property>
           <property name="excludeNodeAttributeNamesFilter">
-           <stringlist notr="true"/>
+           <stringlist notr="true">
+            <string>SVLoftPreview</string>
+           </stringlist>
           </property>
          </widget>
         </item>

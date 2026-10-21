@@ -953,7 +953,8 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _updateLoftPreview(self) -> None:
         """Lofts the selected contour group's surface when Lofting preview is checked, and leaves only
-        that group's preview visible. unchecking hides every lofted surface in the scene.
+        that group's preview visible. unchecking hides every lofted surface in the scene. Also shows
+        in loftModelStatusLabel whether the selected group has a lofted model.
 
         Only the re-loft is skipped while a contour is being dragged (so a drag re-lofts once on
         release rather than on every mouse move); visibility is always applied, or unchecking the box
@@ -971,7 +972,14 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             if displayNode is not None:
                 node_visible = showPreview and loftNode.GetAttribute("SVSegmentation.ContourGroupName") == selectedGroupName
                 displayNode.SetVisibility(node_visible)
-                displayNode.SetVisibility2D(node_visible)                
+                displayNode.SetVisibility2D(node_visible)
+        loftNode = find_group_loft_node(selectedGroupName) if groupItemID else None
+        if not groupItemID:
+            self.ui.loftModelStatusLabel.text = ""
+        elif loftNode is None:
+            self.ui.loftModelStatusLabel.text = "No lofted model"
+        else:
+            self.ui.loftModelStatusLabel.text = loftNode.GetName()
 
     def _loftObserverEvents(self) -> tuple:
         """(event, handler) pairs observed on each contour node while the lofting preview is on."""
