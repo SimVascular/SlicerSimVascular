@@ -633,10 +633,19 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         return projectItemID
 
     def save_legacy_project(self, project_dir: str) -> None:
+        """Saves the active project's paths, segmentations and models to project_dir, and writes
+        SimVascular's simvascular.proj marker file if it is absent, so that both SimVascular and
+        this extension can open the folder as a project."""
         pdir = Path(project_dir)
         self._save_legacy_paths_folder(pdir / "Paths")
         self._save_legacy_segmentations_folder(pdir / "Segmentations")
         self._save_legacy_models_folder(pdir / "Models")
+        proj_file = pdir / "simvascular.proj"
+        if not proj_file.exists():
+            proj_file.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n<simvascular_project version="1.0"/>\n',
+                encoding="utf-8",
+            )
 
     def _save_legacy_paths_folder(self, folder_dir: Path) -> None:
         """Writes every SVPath-tagged markups curve node in the scene out as a
