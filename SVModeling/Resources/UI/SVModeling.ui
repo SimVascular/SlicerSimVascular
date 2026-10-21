@@ -248,9 +248,12 @@
            </widget>
           </item>
           <item row="3" column="1">
-           <widget class="QGroupBox" name="remeshGroupBox">
+           <widget class="ctkCollapsibleGroupBox" name="remeshGroupBox">
             <property name="title">
              <string>Remesh</string>
+            </property>
+            <property name="collapsed">
+             <bool>true</bool>
             </property>
             <layout class="QGridLayout" name="gridLayout_4">
              <item row="0" column="1">
@@ -278,9 +281,12 @@
            </widget>
           </item>
           <item row="4" column="1">
-           <widget class="QGroupBox" name="extractGroupBox">
+           <widget class="ctkCollapsibleGroupBox" name="extractGroupBox">
             <property name="title">
              <string>Extract</string>
+            </property>
+            <property name="collapsed">
+             <bool>true</bool>
             </property>
             <layout class="QFormLayout" name="formLayout_9">
              <item row="0" column="0">
@@ -367,6 +373,9 @@
             <property name="title">
              <string>Remesh</string>
             </property>
+            <property name="collapsed">
+             <bool>true</bool>
+            </property>
             <layout class="QFormLayout" name="formLayout_12">
              <item row="0" column="0">
               <widget class="QLabel" name="targetEdgeSizeLabel">
@@ -406,6 +415,9 @@
             </property>
             <property name="title">
              <string>Decimation</string>
+            </property>
+            <property name="collapsed">
+             <bool>true</bool>
             </property>
             <layout class="QFormLayout" name="formLayout_13">
              <item row="0" column="0">
@@ -448,6 +460,9 @@
             </property>
             <property name="title">
              <string>Laplacian Smoothing</string>
+            </property>
+            <property name="collapsed">
+             <bool>true</bool>
             </property>
             <layout class="QFormLayout" name="formLayout_14">
              <item row="0" column="0">
@@ -517,6 +532,9 @@
             <property name="title">
              <string>BF Subdivision</string>
             </property>
+            <property name="collapsed">
+             <bool>true</bool>
+            </property>
             <layout class="QFormLayout" name="formLayout_15">
              <item row="0" column="0">
               <widget class="QLabel" name="numBfSubdivisionsLabel">
@@ -552,6 +570,9 @@
             </property>
             <property name="title">
              <string>WS Smooth</string>
+            </property>
+            <property name="collapsed">
+             <bool>true</bool>
             </property>
             <layout class="QFormLayout" name="formLayout_16">
              <item row="2" column="0">
@@ -617,6 +638,9 @@
             </property>
             <property name="title">
              <string>Densify</string>
+            </property>
+            <property name="collapsed">
+             <bool>true</bool>
             </property>
             <layout class="QFormLayout" name="formLayout_17">
              <item row="0" column="0">
@@ -697,6 +721,9 @@
             <property name="title">
              <string>Decimation</string>
             </property>
+            <property name="collapsed">
+             <bool>true</bool>
+            </property>
             <layout class="QFormLayout" name="formLayout_11">
              <item row="0" column="0">
               <widget class="QLabel" name="targetRateDecLocalLabel">
@@ -735,6 +762,9 @@
             </property>
             <property name="title">
              <string>Laplacian smoothing</string>
+            </property>
+            <property name="collapsed">
+             <bool>true</bool>
             </property>
             <layout class="QFormLayout" name="formLayout_18">
              <item row="0" column="0">
@@ -804,6 +834,9 @@
             <property name="title">
              <string>Constrained smoothing</string>
             </property>
+            <property name="collapsed">
+             <bool>true</bool>
+            </property>
             <layout class="QFormLayout" name="constrainedSmoothingLocalFormLayout">
              <item row="0" column="0">
               <widget class="QLabel" name="numItersCstrLocalLabel">
@@ -863,6 +896,9 @@
             <property name="title">
              <string>Linear Subdivision</string>
             </property>
+            <property name="collapsed">
+             <bool>true</bool>
+            </property>
             <layout class="QFormLayout" name="formLayout_19">
              <item row="1" column="0" colspan="2">
               <widget class="ctkPushButton" name="linearSubdivLocalPushButton">
@@ -898,6 +934,9 @@
             </property>
             <property name="title">
              <string>Loop subdivision</string>
+            </property>
+            <property name="collapsed">
+             <bool>true</bool>
             </property>
             <layout class="QFormLayout" name="formLayout_20">
              <item row="1" column="0" colspan="2">
@@ -1105,10 +1144,13 @@
       <item>
        <widget class="QTableWidget" name="blendTableWidget">
         <property name="toolTip">
-         <string>Pairs of faces that are not caps. Tick Use and enter a radius, measured from the center of the junction between the two faces, to blend a pair.</string>
+         <string>Pairs of faces that are not caps. Select rows to select their faces, set their radius with Set Radius, and tick Use to blend a pair.</string>
         </property>
         <property name="selectionMode">
-         <enum>QAbstractItemView::SingleSelection</enum>
+         <enum>QAbstractItemView::ExtendedSelection</enum>
+        </property>
+        <property name="selectionBehavior">
+         <enum>QAbstractItemView::SelectRows</enum>
         </property>
         <column>
          <property name="text">
@@ -1134,6 +1176,36 @@
       </item>
       <item>
        <layout class="QVBoxLayout" name="blendControlsLayout">
+        <item>
+         <layout class="QHBoxLayout" name="blendRadiusLayout">
+          <item>
+           <widget class="QDoubleSpinBox" name="blendRadiusDoubleSpinBox">
+            <property name="toolTip">
+             <string>Blend radius, measured from the center of the junction between the two faces. 0 clears the radius.</string>
+            </property>
+            <property name="decimals">
+             <number>3</number>
+            </property>
+            <property name="maximum">
+             <double>100.000000000000000</double>
+            </property>
+            <property name="singleStep">
+             <double>0.010000000000000</double>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="setRadiusPushButton">
+            <property name="toolTip">
+             <string>Set the radius of the rows selected in the blend table.</string>
+            </property>
+            <property name="text">
+             <string>Set Radius</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
         <item>
          <layout class="QFormLayout" name="formLayout_2">
           <item row="0" column="0">

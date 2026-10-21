@@ -251,6 +251,8 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         blendTable.horizontalHeader().setSectionResizeMode(0, qt.QHeaderView.ResizeToContents)
         for column in (1, 2, 3):
             blendTable.horizontalHeader().setSectionResizeMode(column, qt.QHeaderView.Stretch)
+        blendTable.itemSelectionChanged.connect(self.onBlendTableSelectionChanged)
+        self.ui.setRadiusPushButton.clicked.connect(self.onSetRadiusButtonClicked)
         self.ui.blendFacesPushButton.clicked.connect(self.onBlendFacesButtonClicked)
 
         # Trim. Each path combo box item's node ID is kept as its item data.
@@ -446,16 +448,9 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def _showModelProblems(self, modelNode, check: dict) -> None:
         """Selects the faces to check that generatePolydataModel returned in check, and lists them in a
         warning."""
-        faceTable = self.ui.faceListTableWidget
-
         # Populate warning message if the unioned model is in separate pieces or has more caps than expected.
         # Select the faces to check in the face list.
-        faceIDsToCheck = check["separateFaceIDs"] + check["capFaceIDs"]
-        for row in range(faceTable.rowCount):
-            if faceTable.item(row, 0).data(qt.Qt.UserRole) in faceIDsToCheck:
-                faceTable.selectionModel().select(
-                    faceTable.model().index(row, 0), qt.QItemSelectionModel.Select | qt.QItemSelectionModel.Rows
-                )
+        self._selectFaces(check["separateFaceIDs"] + check["capFaceIDs"])
 
         colorTableNode = faceColorTable(modelNode)
         problems = []
@@ -476,6 +471,16 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             windowTitle=_("A problem was encountered when creating the model"),
             detailedText="\n".join(details),
         )
+
+    def _selectFaces(self, faceIDs: list[int]) -> None:
+        """Selects the rows of the faces in faceIDs in the face list, and only those."""
+        faceTable = self.ui.faceListTableWidget
+        faceTable.clearSelection()
+        for row in range(faceTable.rowCount):
+            if faceTable.item(row, 0).data(qt.Qt.UserRole) in faceIDs:
+                faceTable.selectionModel().select(
+                    faceTable.model().index(row, 0), qt.QItemSelectionModel.Select | qt.QItemSelectionModel.Rows
+                )
 
     def _selectedFaceIDs(self) -> list[int]:
         """Returns the face IDs of the rows selected in the face list, in row order."""
@@ -603,8 +608,8 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _populateBlendTable(self) -> None:
         """Rebuilds the blend table from the selected model's faces: a row for every pair of faces
-        that are not caps. A pair blended before starts unchecked with its radius, as in SimVascular.
-        Also shows the model's blend parameters."""
+        that are not caps, with a radius of 0 until one is set with Set Radius. A pair blended before
+        starts unchecked with its radius, as in SimVascular. Also shows the model's blend parameters."""
         blendTable = self.ui.blendTableWidget
         blendTable.setRowCount(0)
         modelNode = self.ui.inputModelSelector.currentNode()
@@ -622,16 +627,17 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 row = blendTable.rowCount
                 blendTable.insertRow(row)
                 useItem = qt.QTableWidgetItem()
-                useItem.setFlags(qt.Qt.ItemIsEnabled | qt.Qt.ItemIsUserCheckable)
+                useItem.setFlags(qt.Qt.ItemIsEnabled | qt.Qt.ItemIsSelectable | qt.Qt.ItemIsUserCheckable)
                 useItem.setCheckState(qt.Qt.Unchecked if (faceID1, faceID2) in radii else qt.Qt.Checked)
                 blendTable.setItem(row, 0, useItem)
                 for column, faceID in ((1, faceID1), (2, faceID2)):
                     faceItem = qt.QTableWidgetItem(faces[faceID]["name"])
-                    faceItem.setFlags(qt.Qt.ItemIsEnabled)
+                    faceItem.setFlags(qt.Qt.ItemIsEnabled | qt.Qt.ItemIsSelectable)
                     faceItem.setData(qt.Qt.UserRole, faceID)
                     blendTable.setItem(row, column, faceItem)
-                radius = radii.get((faceID1, faceID2))
-                blendTable.setItem(row, 3, qt.QTableWidgetItem("" if radius is None else str(radius)))
+                radiusItem = qt.QTableWidgetItem(str(radii.get((faceID1, faceID2), 0)))
+                radiusItem.setFlags(qt.Qt.ItemIsEnabled | qt.Qt.ItemIsSelectable)
+                blendTable.setItem(row, 3, radiusItem)
         spinBoxes = self._blendParameterSpinBoxes()
         for name, value in get_blend_parameters(modelNode).items():
             spinBoxes[name].value = float(value) if name == "decimation" else int(float(value))
@@ -642,16 +648,28 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         blendTable = self.ui.blendTableWidget
         blendRadii = []
         for row in range(blendTable.rowCount):
-            if blendTable.item(row, 0).checkState() != qt.Qt.Checked:
-                continue
-            try:
-                radius = float(blendTable.item(row, 3).text())
-            except ValueError:
-                continue
-            if radius > 0:
+            radius = float(blendTable.item(row, 3).text())
+            if blendTable.item(row, 0).checkState() == qt.Qt.Checked and radius > 0:
                 faceIDs = [blendTable.item(row, column).data(qt.Qt.UserRole) for column in (1, 2)]
                 blendRadii.append([*faceIDs, radius])
         return blendRadii
+
+    def _selectedBlendRows(self) -> list[int]:
+        """Returns the rows selected in the blend table, in order."""
+        return sorted({item.row() for item in self.ui.blendTableWidget.selectedItems()})
+
+    def onBlendTableSelectionChanged(self) -> None:
+        """Selects the faces of the selected blend table rows in the face list, which highlights them."""
+        blendTable = self.ui.blendTableWidget
+        self._selectFaces(
+            [blendTable.item(row, column).data(qt.Qt.UserRole) for row in self._selectedBlendRows() for column in (1, 2)]
+        )
+
+    def onSetRadiusButtonClicked(self) -> None:
+        """Sets the radius of the selected blend table rows to the value of the radius spin box, 0
+        clearing it."""
+        for row in self._selectedBlendRows():
+            self.ui.blendTableWidget.item(row, 3).setText(str(self.ui.blendRadiusDoubleSpinBox.value))
 
     def onBlendFacesButtonClicked(self) -> None:
         """Blends the blend table's usable pairs with the parameters shown, or warns if there are none."""
