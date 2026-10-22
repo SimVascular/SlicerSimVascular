@@ -407,13 +407,15 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._setResliceLayoutActive(False)
 
     def _registerShortcuts(self) -> None:
-        """Registers keyboard shortcuts for contour copy/paste/delete, scoped to this module."""
+        """Registers keyboard shortcuts for contour copy/paste/delete and for stopping contour
+        placement, scoped to this module."""
         self._unregisterShortcuts()
         shortcutBindings = [
             ("Ctrl+C", self.onCopyContourButtonClicked),
             ("Ctrl+V", self.onPasteContourButtonClicked),
             ("Del", self.onDeleteContourButtonClicked),
             ("Ctrl+D", self.onDeleteContourButtonClicked),
+            ("Esc", self._stopContourPlacement),
         ]
         for keySequence, callback in shortcutBindings:
             shortcut = qt.QShortcut(slicer.util.mainWindow())
@@ -1132,6 +1134,12 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # own after the last point is placed
         interactionNode.SetPlaceModePersistence(contourType in (ContourType.POLYGON, ContourType.SPLINE_POLYGON))
         interactionNode.SetCurrentInteractionMode(interactionNode.Place)
+
+    def _stopContourPlacement(self) -> None:
+        """Leaves place mode; _onInteractionModeChanged then keeps or removes the contour."""
+        interactionNode = slicer.app.applicationLogic().GetInteractionNode()
+        if interactionNode.GetCurrentInteractionMode() == interactionNode.Place:
+            interactionNode.SwitchToViewTransformMode()
 
     def _onInteractionModeChanged(self, caller, event) -> None:
         interactionNode = slicer.app.applicationLogic().GetInteractionNode()
