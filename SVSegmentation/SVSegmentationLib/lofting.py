@@ -48,7 +48,8 @@ def loft_profiles(
     profile and 2 on the cap at the last.
 
     The `use_fft` and `num_modes` lofting parameters have no effect: sv.geometry.loft does not
-    expose them.
+    expose them and always lofts with their default, no FFT smoothing of the profiles. They are
+    still kept with the group so that its `.ctgr` file keeps them.
     """
     # Imported here so the module still loads in a build without the SimVascular package.
     import sv
