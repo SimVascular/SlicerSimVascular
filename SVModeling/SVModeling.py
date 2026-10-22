@@ -245,6 +245,9 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.blendRegionsCheckBox.toggled.connect(self._updateLocalOpsButtons)
         self.ui.smoothLapLocalPushButton.clicked.connect(self.onLocalLaplacianSmoothButtonClicked)
         self.ui.smoothCstrLocalPushButton.clicked.connect(self.onLocalConstrainedSmoothButtonClicked)
+        self.ui.decimateLocalPushButton.clicked.connect(self.onLocalDecimateButtonClicked)
+        self.ui.linearSubdivLocalPushButton.clicked.connect(self.onLocalLinearSubdivideButtonClicked)
+        self.ui.subdivLoopLocalPushButton.clicked.connect(self.onLocalLoopSubdivideButtonClicked)
 
         # Blend. Each row's two face IDs are kept as the Face 1 and Face 2 items' user data.
         blendTable = self.ui.blendTableWidget
@@ -585,6 +588,33 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 **region,
             )
 
+    def onLocalDecimateButtonClicked(self) -> None:
+        region = self._getLocalRegion()
+        if region is None:
+            return
+        with slicer.util.tryWithErrorDisplay(_("Failed to decimate the region."), waitCursor=True):
+            self.logic.local_decimate(
+                self.ui.inputModelSelector.currentNode(), self.ui.targetRateDecLocalDoubleSpinBox.value, **region
+            )
+
+    def onLocalLinearSubdivideButtonClicked(self) -> None:
+        region = self._getLocalRegion()
+        if region is None:
+            return
+        with slicer.util.tryWithErrorDisplay(_("Failed to subdivide the region."), waitCursor=True):
+            self.logic.local_linear_subdivide(
+                self.ui.inputModelSelector.currentNode(), self.ui.numDivLocalSpinBox.value, **region
+            )
+
+    def onLocalLoopSubdivideButtonClicked(self) -> None:
+        region = self._getLocalRegion()
+        if region is None:
+            return
+        with slicer.util.tryWithErrorDisplay(_("Failed to subdivide the region."), waitCursor=True):
+            self.logic.local_loop_subdivide(
+                self.ui.inputModelSelector.currentNode(), self.ui.numSubdivLoopLocalSpinBox.value, **region
+            )
+
     def onCutByPlaneButtonClicked(self, above: bool) -> None:
         with slicer.util.tryWithErrorDisplay(_("Failed to cut the model."), waitCursor=True):
             self.logic.cut_by_plane(
@@ -756,6 +786,9 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.blendRegionsCheckBox.enabled = hasSurface
         self.ui.smoothLapLocalPushButton.enabled = hasSurface and hasRegion
         self.ui.smoothCstrLocalPushButton.enabled = hasSurface and hasRegion
+        self.ui.decimateLocalPushButton.enabled = hasSurface and hasRegion
+        self.ui.linearSubdivLocalPushButton.enabled = hasSurface and hasRegion
+        self.ui.subdivLoopLocalPushButton.enabled = hasSurface and hasRegion
 
     def _trimPathNode(self, comboBox):
         """Returns the path chosen in one of the Trim tab's path combo boxes, or None."""
@@ -1349,24 +1382,17 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         roiNode=None,
         blendRadii: list | None = None,
     ) -> None:
-        """Smooths the region given by faceIDs, roiNode and blendRadii (see _mark_region), as
-        laplacian_smooth does. The region's rim, the points it shares with the rest of the model,
-        does not move, nor does anything outside it. The cells and faces are unchanged."""
-        surface, faces = self._get_surface_and_faces(modelNode)
-        region, regionPointIDs = self._extract_region(surface, faceIDs, roiNode, blendRadii)
-        # The rim is the boundary of the region on its own, which BoundarySmoothingOff keeps in place.
-        smoother = vtk.vtkSmoothPolyDataFilter()
-        smoother.SetInputData(region)
-        smoother.SetNumberOfIterations(numIterations)
-        smoother.SetRelaxationFactor(relaxationFactor)
-        smoother.FeatureEdgeSmoothingOff()
-        smoother.BoundarySmoothingOff()
-        smoother.Update()
+        """Smooths the region given by faceIDs, roiNode and blendRadii (see _mark_region) with
+        SimVascular's local Laplacian smoothing. The region's rim, the points it shares with the rest
+        of the model, does not move, nor does anything outside it. The cells and faces are unchanged."""
+        import sv
 
-        # The smoother keeps the order of the points.
-        points = vtk_to_numpy(surface.GetPoints().GetData())
-        points[regionPointIDs] = vtk_to_numpy(smoother.GetOutput().GetPoints().GetData())
-        surface.GetPoints().Modified()
+        surface, faces = self._get_surface_and_faces(modelNode)
+        surface = sv.geometry.local_smooth(
+            surface,
+            self._region_cell_ids(surface, faceIDs, roiNode, blendRadii),
+            {"method": "laplacian", "num_iterations": numIterations, "relaxation_factor": relaxationFactor},
+        )
         self._remove_normals(surface)
         self._update_model_node_surface(modelNode, surface, faces)
         logging.info(
@@ -1384,88 +1410,106 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         roiNode=None,
         blendRadii: list | None = None,
     ) -> None:
-        """Smooths the region given by faceIDs, roiNode and blendRadii (see _mark_region), pulling
-        points back out as it shrinks, as vtkSVConstrainedSmoothing does. The region's rim and
-        everything outside it do not move, and the cells and faces are unchanged. The model must be
-        all triangles, as models made here are.
+        """Smooths the region given by faceIDs, roiNode and blendRadii (see _mark_region) with
+        SimVascular's local constrained smoothing, which pulls points back out as the region shrinks.
+        A larger constrainFactor keeps the surface closer to where it was. The region's rim and
+        everything outside it do not move, and the cells and faces are unchanged."""
+        import sv
 
-        Each of the numIterations passes solves, in the least squares sense, for points that sit at the
-        mean of their neighbors and stay where they are, except that a point which has moved inwards
-        from where it started is held constrainFactor times that distance further out along its normal.
-        The solve takes up to 30 conjugate gradient steps on the normal equations, from the current
-        points.
-        """
         surface, faces = self._get_surface_and_faces(modelNode)
-        region, regionPointIDs = self._extract_region(surface, faceIDs, roiNode, blendRadii)
-        numPoints = region.GetNumberOfPoints()
-        original = vtk_to_numpy(region.GetPoints().GetData()).astype(np.float64)
-        points = original.copy()
-
-        # Each edge once, and whether it is on the rim: used by one triangle only.
-        triangles = vtk_to_numpy(region.GetPolys().GetConnectivityArray()).reshape(-1, 3)
-        edges = np.sort(np.concatenate([triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]]), axis=1)
-        edges, edgeUses = np.unique(edges, axis=0, return_counts=True)
-        first, second = edges[:, 0], edges[:, 1]
-        numNeighbors = np.bincount(first, minlength=numPoints) + np.bincount(second, minlength=numPoints)
-        free = np.ones(numPoints, dtype=bool)
-        free[edges[edgeUses == 1].ravel()] = False
-
-        def neighborSum(values):
-            return np.column_stack([
-                np.bincount(first, weights=values[second, i], minlength=numPoints)
-                + np.bincount(second, weights=values[first, i], minlength=numPoints)
-                for i in range(3)
-            ])
-
-        def laplacian(values):
-            """Rows of free points: each point less the mean of its neighbors."""
-            return np.where(free[:, None], values - neighborSum(values) / numNeighbors[:, None], 0.0)
-
-        def laplacianTransposed(values):
-            return values - neighborSum(values / numNeighbors[:, None])
-
-        def normalMatrix(values):
-            return values + laplacianTransposed(laplacian(values))
-
-        normals = vtk.vtkPolyDataNormals()
-        normals.SetInputData(region)
-        normals.SplittingOff()
-        for _iteration in range(numIterations):
-            region.GetPoints().SetData(numpy_to_vtk(points, deep=True))
-            normals.Modified()
-            normals.Update()
-            pointNormals = vtk_to_numpy(normals.GetOutput().GetPointData().GetNormals())
-            displacement = original - points
-            inwards = np.einsum("ij,ij->i", pointNormals, displacement) > 0
-            push = np.where(inwards, constrainFactor * np.linalg.norm(displacement, axis=1), 0.0)
-            target = points + push[:, None] * pointNormals
-
-            # Conjugate gradient on the normal equations, as vtkSVMathUtils::ConjugateGradient does.
-            solution = points.copy()
-            residual = target - normalMatrix(solution)
-            direction = residual.copy()
-            residualNorm = np.sum(residual * residual)
-            for _cgStep in range(30):
-                if np.sqrt(residualNorm) < 1e-8:
-                    break
-                product = normalMatrix(direction)
-                step = residualNorm / np.sum(direction * product)
-                solution += step * direction
-                residual -= step * product
-                newResidualNorm = np.sum(residual * residual)
-                direction = residual + (newResidualNorm / residualNorm) * direction
-                residualNorm = newResidualNorm
-            points[free] = solution[free]
-
-        surfacePoints = vtk_to_numpy(surface.GetPoints().GetData())
-        surfacePoints[regionPointIDs] = points
-        surface.GetPoints().Modified()
+        surface = sv.geometry.local_smooth(
+            surface,
+            self._region_cell_ids(surface, faceIDs, roiNode, blendRadii),
+            {
+                "method": "constrained",
+                "num_iterations": numIterations,
+                "constrain_factor": constrainFactor,
+                "num_cg_solves": 30,
+            },
+        )
         self._remove_normals(surface)
         self._update_model_node_surface(modelNode, surface, faces)
         logging.info(
             f"local_constrained_smooth: {modelNode.GetName()}, "
             f"numIterations={numIterations}, constrainFactor={constrainFactor}, faceIDs={faceIDs}, "
             f"roiNode={roiNode.GetName() if roiNode else None}, blendRadii={blendRadii}"
+        )
+
+    def local_decimate(
+        self,
+        modelNode,
+        targetReduction: float,
+        faceIDs: list[int] | None = None,
+        roiNode=None,
+        blendRadii: list | None = None,
+    ) -> None:
+        """Decimates the region given by faceIDs, roiNode and blendRadii (see _mark_region) with
+        SimVascular's local quadric decimation. The region's rim and everything outside it do not
+        change. As in SimVascular, targetReduction is the fraction of the whole model's triangles to
+        remove, so decimation stops earlier if the region runs out of edges to collapse. The cells
+        that remain keep their faces."""
+        import sv
+
+        surface, faces = self._get_surface_and_faces(modelNode)
+        surface = sv.geometry.local_decimation(
+            surface, self._region_cell_ids(surface, faceIDs, roiNode, blendRadii), targetReduction
+        )
+        self._remove_normals(surface)
+        self._update_model_node_surface(modelNode, surface, faces)
+        logging.info(
+            f"local_decimate: {modelNode.GetName()}, targetReduction={targetReduction}, faceIDs={faceIDs}, "
+            f"roiNode={roiNode.GetName() if roiNode else None}, blendRadii={blendRadii}"
+        )
+
+    def local_linear_subdivide(
+        self,
+        modelNode,
+        numSubdivisions: int,
+        faceIDs: list[int] | None = None,
+        roiNode=None,
+        blendRadii: list | None = None,
+    ) -> None:
+        """Subdivides the region given by faceIDs, roiNode and blendRadii (see _mark_region) with
+        SimVascular's local linear subdivision, numSubdivisions times. Edges inside the region are
+        split at their middle, so the surface does not move, and the region's rim and everything
+        outside it do not change. Each new triangle keeps the face of the triangle it came from."""
+        import sv
+
+        surface, faces = self._get_surface_and_faces(modelNode)
+        surface = sv.geometry.local_linear_subdivision(
+            surface, self._region_cell_ids(surface, faceIDs, roiNode, blendRadii), numSubdivisions
+        )
+        self._remove_normals(surface)
+        self._update_model_node_surface(modelNode, surface, faces)
+        logging.info(
+            f"local_linear_subdivide: {modelNode.GetName()}, numSubdivisions={numSubdivisions}, "
+            f"faceIDs={faceIDs}, roiNode={roiNode.GetName() if roiNode else None}, blendRadii={blendRadii}"
+        )
+
+    def local_loop_subdivide(
+        self,
+        modelNode,
+        numSubdivisions: int,
+        faceIDs: list[int] | None = None,
+        roiNode=None,
+        blendRadii: list | None = None,
+    ) -> None:
+        """Subdivides the region given by faceIDs, roiNode and blendRadii (see _mark_region) with
+        SimVascular's local Loop subdivision, numSubdivisions times. The new points and the points
+        inside the region are placed by Loop's weights, which smooths the region, while its rim and
+        everything outside it do not change. Each new triangle keeps the face of the triangle it came
+        from."""
+        import sv
+
+        surface, faces = self._get_surface_and_faces(modelNode)
+        surface = sv.geometry.local_loop_subdivision(
+            surface, self._region_cell_ids(surface, faceIDs, roiNode, blendRadii), numSubdivisions
+        )
+        self._remove_normals(surface)
+        self._update_model_node_surface(modelNode, surface, faces)
+        logging.info(
+            f"local_loop_subdivide: {modelNode.GetName()}, numSubdivisions={numSubdivisions}, "
+            f"faceIDs={faceIDs}, roiNode={roiNode.GetName() if roiNode else None}, blendRadii={blendRadii}"
         )
 
     def cut_by_plane(self, modelNode, planeNode, above: bool) -> None:
@@ -1745,21 +1789,13 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         return region
 
     @classmethod
-    def _extract_region(cls, surface, faceIDs: list[int] | None, roiNode, blendRadii: list | None) -> tuple:
-        """Returns the cells of the region given by _mark_region, extracted from surface, and the ID
-        in surface of each of its points. The region's rim, the points it shares with the rest of the
-        surface, is its boundary."""
+    def _region_cell_ids(cls, surface, faceIDs: list[int] | None, roiNode, blendRadii: list | None) -> list[int]:
+        """Returns the IDs of the cells in the region given by _mark_region, as the sv.geometry local
+        operations take them."""
         cellIDs = np.flatnonzero(cls._mark_region(surface, faceIDs, roiNode, blendRadii))
         if len(cellIDs) == 0:
             raise ValueError("The region has no cells.")
-        surfacePointIDs = numpy_to_vtk(np.arange(surface.GetNumberOfPoints()), deep=True, array_type=vtk.VTK_ID_TYPE)
-        surfacePointIDs.SetName("SurfacePointIds")
-        surface.GetPointData().AddArray(surfacePointIDs)
-        region = cls._extract_cells(surface, cellIDs)
-        surface.GetPointData().RemoveArray("SurfacePointIds")
-        regionPointIDs = vtk_to_numpy(region.GetPointData().GetArray("SurfacePointIds")).copy()
-        region.GetPointData().RemoveArray("SurfacePointIds")
-        return region, regionPointIDs
+        return cellIDs.tolist()
 
     @staticmethod
     def _run_dynamic_modeler_cut(surface, toolName: str, inputRoles: dict, attributes: dict, outputRole: str):

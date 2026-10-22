@@ -716,7 +716,7 @@
           <item>
            <widget class="ctkCollapsibleGroupBox" name="decimationLocalGroupBox">
             <property name="toolTip">
-             <string>Local decimation: removes the target fraction of the region's triangles, keeping its rim and the rest of the model fixed.</string>
+             <string>Decimates the region.</string>
             </property>
             <property name="title">
              <string>Decimation</string>
@@ -930,7 +930,7 @@
           <item>
            <widget class="ctkCollapsibleGroupBox" name="loopSubdivGroupBox">
             <property name="toolTip">
-             <string>Local loop subdivision: splits the region's triangles into four, the number of subdivisions times, on a smooth surface through the old points.</string>
+             <string>Subdivides and smooths the region.</string>
             </property>
             <property name="title">
              <string>Loop subdivision</string>
