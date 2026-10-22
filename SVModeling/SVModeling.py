@@ -14,7 +14,7 @@ from slicer.util import VTKObservationMixin
 from slicer.parameterNodeWrapper import parameterNodeWrapper
 
 from SVSegmentationLib.contours import LOFTING_PARAMETER_DEFAULTS, get_lofting_parameters
-from SVSegmentationLib.lofting import loft_contour_group
+from SVSegmentationLib.lofting import fill_holes, loft_contour_group
 from SVSegmentationLib.lofting_parameters_dialog import LoftingParametersDialog
 from SVModelingLib.model_io import read_legacy_model_file, write_legacy_model_file
 from SVModelingLib.models import (
@@ -1108,9 +1108,9 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
 
         # The union sets ModelFaceID to the number, from 1, of the vessel each cell comes from and
         # keeps lofting's CapID: 0 on the wall, 1 on the first cap and 2 on the second. As in
-        # SimVascular, the result is cleaned and oriented.
+        # SimVascular, the union's tolerance is 1e-6 and the result is cleaned and oriented.
         clean = vtk.vtkCleanPolyData()
-        clean.SetInputData(sv.geometry.all_union(surfaces))
+        clean.SetInputData(sv.geometry.all_union(surfaces, tolerance=1e-6))
         clean.ConvertLinesToPointsOff()
         clean.ConvertPolysToLinesOff()
         clean.Update()
@@ -1216,7 +1216,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         type, numbered on from the highest existing face ID."""
         surface, faces = self._get_surface_and_faces(modelNode)
         cellFaceIDs = vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID"))
-        filled, holes = self._fill_holes_and_number_them(surface)
+        filled, holes = fill_holes(surface)
         if filled is None:
             return
         fillFaceIDs = max(faces) + 1 + holes
@@ -1292,7 +1292,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         to, rather than becoming a new face."""
         surface, faces = self._get_surface_and_faces(modelNode)
         cellFaceIDs = vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID"))
-        filled, holes = self._fill_holes_and_number_them(surface)
+        filled, holes = fill_holes(surface)
         if filled is None:
             return
         # The fill triangles only use points of the hole's rim. Each rim point votes with the faces of
@@ -1761,21 +1761,6 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         normals.ComputeCellNormalsOn()
         normals.Update()
         return normals.GetOutput()
-
-    def _fill_holes_and_number_them(self, surface) -> tuple:
-        """Fills every hole in surface. Returns the filled surface, whose fill triangles come after the
-        existing cells, and the index, from 0, of the hole each fill triangle fills. Returns (None, None)
-        if there is no hole."""
-        numCells = surface.GetNumberOfCells()
-        fillHoles = vtk.vtkFillHolesFilter()
-        fillHoles.SetHoleSize(fillHoles.GetHoleSizeMaxValue())
-        fillHoles.SetInputData(surface)
-        fillHoles.Update()
-        filled = fillHoles.GetOutput()
-        if filled.GetNumberOfCells() == numCells:
-            return None, None
-        # The fill triangles of one hole are connected.
-        return filled, self._label_connected_regions(self._extract_cells(filled, range(numCells, filled.GetNumberOfCells())))
 
     @staticmethod
     def _transfer_face_labels(sourcePolyData, targetPolyData, faceIdArrayName: str) -> None:

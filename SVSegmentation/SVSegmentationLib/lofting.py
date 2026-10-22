@@ -1,9 +1,37 @@
 import numpy as np
 import vtk
-from vtk.util.numpy_support import vtk_to_numpy
+from vtk.util.numpy_support import numpy_to_vtk, vtk_to_numpy
 import slicer
 
 from SVSegmentationLib.contours import contour_boundary_points, create_closed_polyline, find_group_contour_nodes
+
+
+def fill_holes(surface) -> tuple:
+    """Fills every hole in surface. Returns the filled surface, whose fill triangles come after the
+    existing cells, and the index, from 0, of the hole each fill triangle fills. Returns (None, None)
+    if there is no hole.
+
+    Holes are numbered in the order they are filled, as SimVascular's vtkSVFillHolesWithIdsFilter,
+    which fills them in the same order as vtkFillHolesFilter, numbers its caps.
+    """
+    numCells = surface.GetNumberOfCells()
+    fillHoles = vtk.vtkFillHolesFilter()
+    fillHoles.SetHoleSize(fillHoles.GetHoleSizeMaxValue())
+    fillHoles.SetInputData(surface)
+    fillHoles.Update()
+    filled = fillHoles.GetOutput()
+    if filled.GetNumberOfCells() == numCells:
+        return None, None
+    # The fill triangles of one hole are connected, and the regions are numbered from the first cell.
+    extract = vtk.vtkExtractCells()
+    extract.SetInputData(filled)
+    extract.AddCellRange(numCells, filled.GetNumberOfCells() - 1)
+    connectivity = vtk.vtkConnectivityFilter()
+    connectivity.SetInputConnection(extract.GetOutputPort())
+    connectivity.SetExtractionModeToAllRegions()
+    connectivity.ColorRegionsOn()
+    connectivity.Update()
+    return filled, vtk_to_numpy(connectivity.GetOutput().GetCellData().GetArray("RegionId"))
 
 
 def loft_contour_group(
@@ -44,8 +72,8 @@ def loft_profiles(
     - The profiles are lofted with the method named by the `method` lofting parameter.
     - The surface is cleaned and its normals oriented consistently, with its ends capped if addCaps.
 
-    A capped surface carries a CapID cell array: 0 on the vessel wall, 1 on the cap at the first
-    profile and 2 on the cap at the last.
+    A capped surface carries a CapID cell array: 0 on the vessel wall, 1 on the cap filled first and
+    2 on the other, numbered as SimVascular's capper (sys_geom_cap_with_ids) does.
 
     The `use_fft` and `num_modes` lofting parameters have no effect: sv.geometry.loft does not
     expose them and always lofts with their default, no FFT smoothing of the profiles. They are
@@ -100,33 +128,12 @@ def loft_profiles(
 
     # Normals can only be oriented consistently on a closed surface, so the ends are filled either
     # way. An open surface gets its fill triangles removed again.
-    numLoftedCells = surface.GetNumberOfCells()
-    fillHoles = vtk.vtkFillHolesFilter()
-    fillHoles.SetHoleSize(fillHoles.GetHoleSizeMaxValue())
-    fillHoles.SetInputData(surface)
-    fillHoles.Update()
-    filled = fillHoles.GetOutput()
-
-    # NOTE: This is different to the approach used in SimVascular.
-    # Simvascualr calls sv.vmtk.cap_with_ids which fills holes (using its own filter) and 
-    # then assigns cap IDs.
-
-    # The fill triangles are appended after the lofted cells. Each belongs to the cap at whichever
-    # end profile it lies nearer.
-    startCenter = vtk_to_numpy(profiles[0].GetPoints().GetData()).mean(axis=0)
-    endCenter = vtk_to_numpy(profiles[-1].GetPoints().GetData()).mean(axis=0)
-    filledPoints = vtk_to_numpy(filled.GetPoints().GetData())
-    capIDs = vtk.vtkIntArray()
-    capIDs.SetName("CapID")
-    capIDs.SetNumberOfTuples(filled.GetNumberOfCells())
-    capIDs.Fill(0)
-    pointIDs = vtk.vtkIdList()
-    for cellID in range(numLoftedCells, filled.GetNumberOfCells()):
-        filled.GetCellPoints(cellID, pointIDs)
-        center = filledPoints[[pointIDs.GetId(i) for i in range(pointIDs.GetNumberOfIds())]].mean(axis=0)
-        nearerStart = np.linalg.norm(center - startCenter) <= np.linalg.norm(center - endCenter)
-        capIDs.SetValue(cellID, 1 if nearerStart else 2)
-    filled.GetCellData().AddArray(capIDs)
+    filled, holes = fill_holes(surface)
+    capIDs = np.zeros(filled.GetNumberOfCells(), dtype=np.int32)
+    capIDs[surface.GetNumberOfCells():] = holes + 1
+    capIDArray = numpy_to_vtk(capIDs, deep=True)
+    capIDArray.SetName("CapID")
+    filled.GetCellData().AddArray(capIDArray)
 
     cleaner = vtk.vtkCleanPolyData()
     cleaner.PointMergingOn()
