@@ -57,6 +57,10 @@ class LoftingParametersDialog(qt.QDialog):
         useFFTCheckBox = qt.QCheckBox("Use FFT, number of modes:")
         numModesSpinBox = qt.QSpinBox()
         splineLayout.addRow(useFFTCheckBox, numModesSpinBox)
+        # sv.geometry.loft does not smooth with an FFT. The values are shown and kept as stored.
+        for widget in (useFFTCheckBox, numModesSpinBox):
+            widget.enabled = False
+            widget.toolTip = "Not used by lofting."
         self._widgets.update({
             "sampling": samplingSpinBox,
             "sample_per_seg": samplePerSegSpinBox,
