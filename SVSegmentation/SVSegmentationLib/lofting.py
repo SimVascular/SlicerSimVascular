@@ -64,7 +64,6 @@ def loft_profiles(
     for profile in profiles:
         superSampled = sv.geometry.interpolate_closed_curve(polydata=profile, number_of_points=numSuperPts)
         if alignedProfiles:
-            # use_distance is always passed: sv.geometry.align_profile reads it uninitialized otherwise.
             superSampled = sv.geometry.align_profile(
                 reference=alignedProfiles[-1], align=superSampled, use_distance=True
             )
