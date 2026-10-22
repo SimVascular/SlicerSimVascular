@@ -1038,15 +1038,13 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
           one extra expected when every branch has an end inside another vessel. As in SimVascular,
           this marks a vessel end that may not be fully enclosed.
         """
+        import sv
+
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         numGroups = len(groupItemIDs)
-        # Face numbering follows SimVascular: every vessel's wall, then every vessel's first cap,
-        # then every vessel's second cap. Each group's (wall, cap, second cap) face IDs.
-        groupFaceIDs = [(i, numGroups + i, 2 * numGroups + i) for i in range(1, numGroups + 1)]
+        groupNames = [shNode.GetItemName(groupItemID) for groupItemID in groupItemIDs]
         surfaces = []
-        faces = {}
-        for groupItemID, (wallID, capID, cap2ID) in zip(groupItemIDs, groupFaceIDs):
-            groupName = shNode.GetItemName(groupItemID)
+        for groupItemID, groupName in zip(groupItemIDs, groupNames):
             parameters = uniformParameters or get_lofting_parameters(groupItemID)
             surface = loft_contour_group(groupItemID, parameters, numSamplingPts, addCaps=True)
             if surface is None:
@@ -1057,55 +1055,70 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
             clean = vtk.vtkCleanPolyData()
             clean.SetInputConnection(triangulate.GetOutputPort())
             clean.Update()
-            surface = clean.GetOutput()
+            surfaces.append(clean.GetOutput())
 
-            # CapID is 0 on the wall, 1 on the first cap and 2 on the second.
-            capIDs = vtk_to_numpy(surface.GetCellData().GetArray("CapID"))
-            faceIDs = numpy_to_vtk(
-                (capIDs * numGroups + wallID).astype(np.int32), deep=True, array_type=vtk.VTK_INT
-            )
-            faceIDs.SetName("ModelFaceID")
-            surface.GetCellData().AddArray(faceIDs)
-            surface.GetCellData().RemoveArray("CapID")
-            faces[wallID] = {"name": f"wall_{groupName}", "type": "wall"}
-            faces[capID] = {"name": f"cap_{groupName}", "type": "cap"}
-            faces[cap2ID] = {"name": f"cap_{groupName}_2", "type": "cap"}
-            surfaces.append(surface)
+        # The union sets ModelFaceID to the number, from 1, of the vessel each cell comes from and
+        # keeps lofting's CapID: 0 on the wall, 1 on the first cap and 2 on the second. As in
+        # SimVascular, the result is cleaned and oriented.
+        clean = vtk.vtkCleanPolyData()
+        clean.SetInputData(sv.geometry.all_union(surfaces))
+        clean.ConvertLinesToPointsOff()
+        clean.ConvertPolysToLinesOff()
+        clean.Update()
+        unioned = self._orient_outwards(clean.GetOutput())
+        vessels = vtk_to_numpy(unioned.GetCellData().GetArray("ModelFaceID")).copy()
+        capIDs = vtk_to_numpy(unioned.GetCellData().GetArray("CapID")).copy()
+        # The other arrays are the union's, lofting's and the normals.
+        unioned.GetCellData().Initialize()
+        unioned.GetPointData().Initialize()
 
-        unioned, pieces = self.unionLoftedSurfaces(surfaces)
+        # Faces are numbered as SimVascular's sys_geom_set_ids_for_caps does: every vessel's wall, then
+        # every vessel's cap, then the second caps of the vessels that kept both, in vessel order. The
+        # union removes whatever lies inside another vessel, so a vessel that kept one cap has it as its
+        # cap, whichever end it is at.
+        hasCap1, hasCap2 = (np.isin(np.arange(numGroups + 1), vessels[capIDs == cap]) for cap in (1, 2))
+        bothCaps = hasCap1 & hasCap2
+        secondCapIDs = 2 * numGroups + np.cumsum(bothCaps)
+        faceIDs = np.where(capIDs == 0, vessels, numGroups + vessels)
+        faceIDs = np.where((capIDs == 2) & bothCaps[vessels], secondCapIDs[vessels], faceIDs)
+        self._set_face_ids(unioned, faceIDs)
 
-        # The union does not carry cell data over.
-        lofted = vtk.vtkAppendPolyData()
-        for surface in surfaces:
-            lofted.AddInputData(surface)
-        lofted.Update()
-        self._transfer_face_labels(lofted.GetOutput(), unioned, "ModelFaceID")
+        faceIDsInModel = set(np.unique(faceIDs).tolist())
+        faces = {}
+        # The IDs of each vessel's faces in the model: wall, cap and second cap.
+        vesselFaceIDs = {}
+        for vessel, groupName in enumerate(groupNames, start=1):
+            vesselFaces = {
+                vessel: {"name": f"wall_{groupName}", "type": "wall"},
+                numGroups + vessel: {"name": f"cap_{groupName}", "type": "cap"},
+            }
+            if bothCaps[vessel]:
+                vesselFaces[int(secondCapIDs[vessel])] = {"name": f"cap_{groupName}_2", "type": "cap"}
+            vesselFaces = {faceID: face for faceID, face in vesselFaces.items() if faceID in faceIDsInModel}
+            faces.update(vesselFaces)
+            vesselFaceIDs[vessel] = list(vesselFaces)
 
         modelNode.SetAndObservePolyData(unioned)
         modelNode.CreateDefaultDisplayNodes()
-        # The faces that still have cells in the model. The union removes whatever lies inside
-        # another vessel, so a cap buried in another vessel is no longer a face.
-        faceIDsInModel = set(vtk_to_numpy(unioned.GetCellData().GetArray("ModelFaceID")).tolist())
-        updateFaceColorTable(modelNode, {faceID: face for faceID, face in faces.items() if faceID in faceIDsInModel})
-        groupNames = [shNode.GetItemName(groupItemID) for groupItemID in groupItemIDs]
+        updateFaceColorTable(modelNode, faces)
         set_model_node_attributes(modelNode, groupNames, numSamplingPts, uniformParameters)
 
+        # The vessels of each separate piece of the model.
+        regions = self._label_connected_regions(unioned)
+        pieces = [np.unique(vessels[regions == region]).tolist() for region in np.unique(regions)]
         separateFaceIDs = []
         capFaceIDs = []
         largestPiece = max(pieces, key=len)
         for piece in pieces:
-            pieceFaceIDs = [
-                faceID for index in piece for faceID in groupFaceIDs[index] if faceID in faceIDsInModel
-            ]
+            pieceFaceIDs = [faceID for vessel in piece for faceID in vesselFaceIDs[vessel]]
             if piece is not largestPiece:
                 separateFaceIDs += pieceFaceIDs
             elif len(pieceFaceIDs) > 2 * len(piece) + 1:
-                for index in piece:
-                    caps = groupFaceIDs[index][1:]
-                    if faceIDsInModel.issuperset(caps):
-                        capFaceIDs += caps
+                for vessel in piece:
+                    if bothCaps[vessel]:
+                        capFaceIDs += vesselFaceIDs[vessel][1:]
         return {
-            "pieces": [[groupNames[index] for index in piece] for piece in pieces] if len(pieces) > 1 else [],
+            "pieces": [[groupNames[vessel - 1] for vessel in piece] for piece in pieces] if len(pieces) > 1 else [],
             "separateFaceIDs": separateFaceIDs,
             "capFaceIDs": capFaceIDs,
         }
@@ -1720,46 +1733,16 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         extracted.GetPointData().RemoveArray("vtkOriginalPointIds")
         return extracted
 
-    @classmethod
-    def _mark_blend_region(cls, surface, faceID1: int, faceID2: int, radius: float) -> np.ndarray:
-        """Returns a boolean mask of the cells around the junction of two faces, as SimVascular's
-        sys_geom_set_array_for_local_op_face_blend marks them: the cells with a point closer than
-        radius to the length-weighted centroid of a loop of edges between the two faces. The surface
-        must be all triangles."""
-        cellFaceIDs = vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID"))
-        triangles = vtk_to_numpy(surface.GetPolys().GetConnectivityArray()).reshape(-1, 3)
-        points = vtk_to_numpy(surface.GetPoints().GetData())
+    @staticmethod
+    def _mark_blend_region(surface, faceID1: int, faceID2: int, radius: float) -> np.ndarray:
+        """Returns a boolean mask of the cells around the junction of two faces that
+        sv.geometry.local_blend rounds: those inside a sphere of the given radius centered on the
+        junction."""
+        import sv
 
-        # Each edge with the cell using it; sorted, the two uses of an inner edge are next to each other.
-        edges = np.sort(np.concatenate([triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]]), axis=1)
-        edgeCells = np.tile(np.arange(len(triangles)), 3)
-        order = np.lexsort((edges[:, 1], edges[:, 0]))
-        edges, edgeCells = edges[order], edgeCells[order]
-        firstUses = np.flatnonzero(np.all(edges[1:] == edges[:-1], axis=1))
-        faceIDPairs = np.sort(np.column_stack([cellFaceIDs[edgeCells[firstUses]], cellFaceIDs[edgeCells[firstUses + 1]]]))
-        junctionEdges = edges[firstUses[np.all(faceIDPairs == sorted((faceID1, faceID2)), axis=1)]]
-        if len(junctionEdges) == 0:
-            return np.zeros(len(triangles), dtype=bool)
-
-        lines = vtk.vtkCellArray()
-        for pointID1, pointID2 in junctionEdges.tolist():
-            lines.InsertNextCell(2, (pointID1, pointID2))
-        junction = vtk.vtkPolyData()
-        junction.SetPoints(surface.GetPoints())
-        junction.SetLines(lines)
-        loops = cls._label_connected_regions(junction)
-
-        middles = points[junctionEdges].mean(axis=1)
-        lengths = np.linalg.norm(points[junctionEdges[:, 1]] - points[junctionEdges[:, 0]], axis=1)
-        loopLengths = np.bincount(loops, weights=lengths)
-        centroids = np.column_stack(
-            [np.bincount(loops, weights=middles[:, i] * lengths) for i in range(3)]
-        ) / loopLengths[:, None]
-
-        nearPoints = np.zeros(len(points), dtype=bool)
-        for centroid in centroids:
-            nearPoints |= np.linalg.norm(points - centroid, axis=1) < radius
-        return nearPoints[triangles].any(axis=1)
+        region = np.zeros(surface.GetNumberOfCells(), dtype=bool)
+        region[sv.geometry.blend_region(surface, int(faceID1), int(faceID2), float(radius))] = True
+        return region
 
     @classmethod
     def _mark_region(cls, surface, faceIDs: list[int] | None, roiNode, blendRadii: list | None) -> np.ndarray:
@@ -1980,51 +1963,6 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         node = self.getLocalRegionBox()
         if node:
             node.GetDisplayNode().SetVisibility(False)
-
-    def unionLoftedSurfaces(self, surfaces: list) -> tuple[vtk.vtkPolyData, list[list[int]]]:
-        """Boolean union of closed triangulated surfaces into one polydata.
-
-        Surfaces that intersect are merged into one solid; a surface that intersects no other is
-        kept as a separate piece of the output. Raises RuntimeError if a boolean operation fails.
-
-        Returns the polydata and its pieces, each the list of indices of the surfaces merged into it.
-        """
-        appender = vtk.vtkAppendPolyData()
-        pieces = []
-        remaining = list(range(len(surfaces)))
-        while remaining:
-            # Grow one solid from the first remaining surface. Sweeps repeat until one merges
-            # nothing, since a surface may only intersect the solid once another has been merged.
-            piece = [remaining.pop(0)]
-            solid = surfaces[piece[0]]
-            merged = True
-            while merged:
-                merged = False
-                for index in list(remaining):
-                    boolean = vtk.vtkLoopBooleanPolyDataFilter()
-                    boolean.SetInputData(0, solid)
-                    boolean.SetInputData(1, surfaces[index])
-                    boolean.SetOperationToUnion()
-                    boolean.Update()
-                    if boolean.GetStatus() != 1:
-                        raise RuntimeError("The Boolean union has failed.")
-                    if boolean.GetNumberOfIntersectionPoints() == 0 or boolean.GetNumberOfIntersectionLines() == 0:
-                        continue
-                    # The boolean output does not share points between the parts it was cut into,
-                    # which would leave the solid open along their edges.
-                    clean = vtk.vtkCleanPolyData()
-                    clean.SetInputConnection(boolean.GetOutputPort())
-                    clean.ConvertLinesToPointsOff()
-                    clean.ConvertPolysToLinesOff()
-                    clean.Update()
-                    solid = clean.GetOutput()
-                    remaining.remove(index)
-                    piece.append(index)
-                    merged = True
-            appender.AddInputData(solid)
-            pieces.append(piece)
-        appender.Update()
-        return appender.GetOutput(), pieces
 
 
 #
