@@ -274,6 +274,10 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.cutBelowPushButton.clicked.connect(lambda: self.onCutByPlaneButtonClicked(above=False))
         self.ui.cutBoxPushButton.clicked.connect(self.onCutByBoxButtonClicked)
 
+        # Extract center lines
+        self.ui.extractCenterlinesPushButton.clicked.connect(self.onExtractCenterlinesButtonClicked)
+        self.ui.centerlinesVisibilityCheckBox.toggled.connect(self.onCenterlinesVisibilityToggled)
+
         # Make sure parameter node is initialized (needed for module reload)
         self.initializeParameterNode()
 
@@ -382,6 +386,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._updateGlobalOpsButtons()
         self._updateLocalOpsButtons()
         self._updateTrimControls()
+        self._updateCenterlinesControls()
 
     def onModelDisplayNodeModified(self, caller=None, event=None) -> None:
         self._updateModelDisplayControls()
@@ -620,6 +625,37 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self.logic.cut_by_plane(
                 self.ui.inputModelSelector.currentNode(), self.logic.getTrimNode("vtkMRMLMarkupsPlaneNode"), above
             )
+
+    def onExtractCenterlinesButtonClicked(self) -> None:
+        with slicer.util.tryWithErrorDisplay(_("Failed to extract the centerlines."), waitCursor=True):
+            self.logic.extract_centerlines(self.ui.inputModelSelector.currentNode(), self._selectedFaceIDs())
+
+    def _updateCenterlinesControls(self, *args) -> None:
+        """Shows the selected model's centerlines' name and visibility. Observes the model's references,
+        to follow extraction and deletion, and the centerlines and their display node, to follow
+        renames and visibility changes made anywhere."""
+        self.removeObservers(self._updateCenterlinesControls)
+        modelNode = self.ui.inputModelSelector.currentNode()
+        centerlinesNode = self.logic.getCenterlinesNode(modelNode) if modelNode else None
+        displayNode = centerlinesNode.GetDisplayNode() if centerlinesNode else None
+        if modelNode:
+            for event in (
+                slicer.vtkMRMLNode.ReferenceAddedEvent,
+                slicer.vtkMRMLNode.ReferenceModifiedEvent,
+                slicer.vtkMRMLNode.ReferenceRemovedEvent,
+            ):
+                self.addObserver(modelNode, event, self._updateCenterlinesControls)
+        for node in (centerlinesNode, displayNode):
+            if node:
+                self.addObserver(node, vtk.vtkCommand.ModifiedEvent, self._updateCenterlinesControls)
+        self.ui.centerlinesStatusLabel.text = centerlinesNode.GetName() if centerlinesNode else _("No centerlines")
+        self.ui.centerlinesVisibilityCheckBox.checked = bool(displayNode and displayNode.GetVisibility())
+
+    def onCenterlinesVisibilityToggled(self, visible: bool) -> None:
+        modelNode = self.ui.inputModelSelector.currentNode()
+        centerlinesNode = self.logic.getCenterlinesNode(modelNode) if modelNode else None
+        if centerlinesNode and centerlinesNode.GetDisplayNode():
+            centerlinesNode.GetDisplayNode().SetVisibility(visible)
 
     def onCutByBoxButtonClicked(self) -> None:
         with slicer.util.tryWithErrorDisplay(_("Failed to cut the model."), waitCursor=True):
@@ -1623,6 +1659,51 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
             f"blend_faces: {modelNode.GetName()}, "
             f"blendRadii={blendRadii}, blendParameters={blendParameters}"
         )
+
+    def extract_centerlines(self, modelNode, sourceFaceIDs: list[int]):
+        """Computes the centerlines of modelNode from the caps in sourceFaceIDs to every other cap, and
+        returns the model node holding them (see getCenterlinesNode). The model is unchanged.
+
+        As in SimVascular, sv.modeling.PolyData.compute_centerlines removes the caps, caps each opening
+        again with a point at its center and runs VMTK's centerlines between those points.
+        """
+        import sv
+
+        surface, faces = self._get_surface_and_faces(modelNode)
+        capFaceIDs = [faceID for faceID, face in faces.items() if face["type"] == "cap"]
+        if not sourceFaceIDs:
+            raise ValueError("Select the inlet caps in the face list.")
+        notCaps = [faces[faceID]["name"] for faceID in sourceFaceIDs if faceID not in capFaceIDs]
+        if notCaps:
+            raise ValueError(f"A selected face is not a cap: {', '.join(notCaps)}.")
+        targetFaceIDs = [faceID for faceID in capFaceIDs if faceID not in sourceFaceIDs]
+        if not targetFaceIDs:
+            raise ValueError("Leave at least one cap unselected as an outlet.")
+        centerlines = sv.modeling.PolyData(surface).compute_centerlines(
+            [int(faceID) for faceID in sourceFaceIDs], targetFaceIDs, use_face_ids=True
+        )
+
+        centerlinesNode = self.getCenterlinesNode(modelNode)
+        if centerlinesNode is None:
+            centerlinesNode = slicer.mrmlScene.AddNewNodeByClass(
+                "vtkMRMLModelNode", f"{modelNode.GetName()} centerlines"
+            )
+            centerlinesNode.CreateDefaultDisplayNodes()
+            shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+            shNode.SetItemParent(shNode.GetItemByDataNode(centerlinesNode), shNode.GetItemByDataNode(modelNode))
+            modelNode.SetNodeReferenceID("SVModelCenterlines", centerlinesNode.GetID())
+        centerlinesNode.SetAndObservePolyData(centerlines)
+        logging.info(
+            f"extract_centerlines: {modelNode.GetName()}, "
+            f"sourceFaceIDs={sourceFaceIDs}, targetFaceIDs={targetFaceIDs}"
+        )
+        return centerlinesNode
+
+    @staticmethod
+    def getCenterlinesNode(modelNode):
+        """Returns the model node holding modelNode's centerlines, its SVModelCenterlines node
+        reference, or None if they have not been extracted."""
+        return modelNode.GetNodeReference("SVModelCenterlines")
 
     # Geometry helpers of the model operations.
 

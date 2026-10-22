@@ -1106,7 +1106,33 @@
          </attribute>
          <layout class="QVBoxLayout" name="verticalLayout_5">
           <item>
+           <layout class="QHBoxLayout" name="centerlinesHorizontalLayout">
+            <item>
+             <widget class="QCheckBox" name="centerlinesVisibilityCheckBox">
+              <property name="text">
+               <string>Visible</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="centerlinesStatusLabel">
+              <property name="font">
+               <font>
+                <italic>true</italic>
+               </font>
+              </property>
+              <property name="text">
+               <string/>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+          <item>
            <widget class="ctkPushButton" name="extractCenterlinesPushButton">
+            <property name="toolTip">
+             <string>Compute the centerlines from the caps selected in the face list to the other caps.</string>
+            </property>
             <property name="text">
              <string>Extract centerlines</string>
             </property>
