@@ -1431,15 +1431,16 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         roiNode=None,
         blendRadii: list | None = None,
     ) -> None:
-        """Smooths the region given by faceIDs, roiNode and blendRadii (see _mark_region) with
-        SimVascular's local Laplacian smoothing. The region's rim, the points it shares with the rest
-        of the model, does not move, nor does anything outside it. The cells and faces are unchanged."""
+        """Smooths the region given by faceIDs, roiNode and blendRadii (see _get_local_region_cell_ids)
+        with SimVascular's local Laplacian smoothing. The region's rim, the points it shares with the
+        rest of the model, does not move, nor does anything outside it. The cells and faces are
+        unchanged."""
         import sv
 
         surface, faces = self._get_surface_and_faces(modelNode)
         surface = sv.geometry.local_smooth(
             surface,
-            self._region_cell_ids(surface, faceIDs, roiNode, blendRadii),
+            self._get_local_region_cell_ids(surface, faceIDs, roiNode, blendRadii),
             {"method": "laplacian", "num_iterations": numIterations, "relaxation_factor": relaxationFactor},
         )
         self._remove_normals(surface)
@@ -1459,16 +1460,16 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         roiNode=None,
         blendRadii: list | None = None,
     ) -> None:
-        """Smooths the region given by faceIDs, roiNode and blendRadii (see _mark_region) with
-        SimVascular's local constrained smoothing, which pulls points back out as the region shrinks.
-        A larger constrainFactor keeps the surface closer to where it was. The region's rim and
+        """Smooths the region given by faceIDs, roiNode and blendRadii (see _get_local_region_cell_ids)
+        with SimVascular's local constrained smoothing, which pulls points back out as the region
+        shrinks. A larger constrainFactor keeps the surface closer to where it was. The region's rim and
         everything outside it do not move, and the cells and faces are unchanged."""
         import sv
 
         surface, faces = self._get_surface_and_faces(modelNode)
         surface = sv.geometry.local_smooth(
             surface,
-            self._region_cell_ids(surface, faceIDs, roiNode, blendRadii),
+            self._get_local_region_cell_ids(surface, faceIDs, roiNode, blendRadii),
             {
                 "method": "constrained",
                 "num_iterations": numIterations,
@@ -1492,16 +1493,16 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         roiNode=None,
         blendRadii: list | None = None,
     ) -> None:
-        """Decimates the region given by faceIDs, roiNode and blendRadii (see _mark_region) with
-        SimVascular's local quadric decimation. The region's rim and everything outside it do not
+        """Decimates the region given by faceIDs, roiNode and blendRadii (see _get_local_region_cell_ids)
+        with SimVascular's local quadric decimation. The region's rim and everything outside it do not
         change. As in SimVascular, targetReduction is the fraction of the whole model's triangles to
-        remove, so decimation stops earlier if the region runs out of edges to collapse. The cells
-        that remain keep their faces."""
+        remove, so decimation stops earlier if the region runs out of edges to collapse. The cells that
+        remain keep their faces."""
         import sv
 
         surface, faces = self._get_surface_and_faces(modelNode)
         surface = sv.geometry.local_decimation(
-            surface, self._region_cell_ids(surface, faceIDs, roiNode, blendRadii), targetReduction
+            surface, self._get_local_region_cell_ids(surface, faceIDs, roiNode, blendRadii), targetReduction
         )
         self._remove_normals(surface)
         self._update_model_node_surface(modelNode, surface, faces)
@@ -1518,15 +1519,16 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         roiNode=None,
         blendRadii: list | None = None,
     ) -> None:
-        """Subdivides the region given by faceIDs, roiNode and blendRadii (see _mark_region) with
-        SimVascular's local linear subdivision, numSubdivisions times. Edges inside the region are
-        split at their middle, so the surface does not move, and the region's rim and everything
-        outside it do not change. Each new triangle keeps the face of the triangle it came from."""
+        """Subdivides the region given by faceIDs, roiNode and blendRadii (see
+        _get_local_region_cell_ids) with SimVascular's local linear subdivision, numSubdivisions times.
+        Edges inside the region are split at their middle, so the surface does not move, and the region's
+        rim and everything outside it do not change. Each new triangle keeps the face of the triangle it
+        came from."""
         import sv
 
         surface, faces = self._get_surface_and_faces(modelNode)
         surface = sv.geometry.local_linear_subdivision(
-            surface, self._region_cell_ids(surface, faceIDs, roiNode, blendRadii), numSubdivisions
+            surface, self._get_local_region_cell_ids(surface, faceIDs, roiNode, blendRadii), numSubdivisions
         )
         self._remove_normals(surface)
         self._update_model_node_surface(modelNode, surface, faces)
@@ -1543,16 +1545,16 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         roiNode=None,
         blendRadii: list | None = None,
     ) -> None:
-        """Subdivides the region given by faceIDs, roiNode and blendRadii (see _mark_region) with
-        SimVascular's local Loop subdivision, numSubdivisions times. The new points and the points
-        inside the region are placed by Loop's weights, which smooths the region, while its rim and
-        everything outside it do not change. Each new triangle keeps the face of the triangle it came
-        from."""
+        """Subdivides the region given by faceIDs, roiNode and blendRadii (see
+        _get_local_region_cell_ids) with SimVascular's local Loop subdivision, numSubdivisions times. The
+        new points and the points inside the region are placed by Loop's weights, which smooths the
+        region, while its rim and everything outside it do not change. Each new triangle keeps the face
+        of the triangle it came from."""
         import sv
 
         surface, faces = self._get_surface_and_faces(modelNode)
         surface = sv.geometry.local_loop_subdivision(
-            surface, self._region_cell_ids(surface, faceIDs, roiNode, blendRadii), numSubdivisions
+            surface, self._get_local_region_cell_ids(surface, faceIDs, roiNode, blendRadii), numSubdivisions
         )
         self._remove_normals(surface)
         self._update_model_node_surface(modelNode, surface, faces)
@@ -1612,9 +1614,9 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
 
     def blend_faces(self, modelNode, blendRadii: list, blendParameters: dict) -> None:
         """Rounds the junction of each [face ID 1, face ID 2, radius] in blendRadii, one pair after
-        another, with sv.geometry.local_blend, which runs SimVascular's own blend. The cells around a
-        junction (see _mark_blend_region) are smoothed, decimated and subdivided; the rest of the
-        model and the faces are unchanged.
+        another, with sv.geometry.local_blend, which runs SimVascular's own blend. The cells inside a
+        sphere of the blend radius centered on the junction are smoothed, decimated and subdivided;
+        the rest of the model and the faces are unchanged.
 
         blendParameters holds the .mdl blend_param values: blend_iters, sub_blend_iters,
         cstr_smooth_iters, lap_smooth_iters, subdivision_iters and decimation, the fraction of the
@@ -1747,8 +1749,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         normals.Update()
         return normals.GetOutput()
 
-    @classmethod
-    def _fill_holes_and_number_them(cls, surface) -> tuple:
+    def _fill_holes_and_number_them(self, surface) -> tuple:
         """Fills every hole in surface. Returns the filled surface, whose fill triangles come after the
         existing cells, and the index, from 0, of the hole each fill triangle fills. Returns (None, None)
         if there is no hole."""
@@ -1761,7 +1762,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         if filled.GetNumberOfCells() == numCells:
             return None, None
         # The fill triangles of one hole are connected.
-        return filled, cls._label_connected_regions(cls._extract_cells(filled, range(numCells, filled.GetNumberOfCells())))
+        return filled, self._label_connected_regions(self._extract_cells(filled, range(numCells, filled.GetNumberOfCells())))
 
     @staticmethod
     def _transfer_face_labels(sourcePolyData, targetPolyData, faceIdArrayName: str) -> None:
@@ -1815,26 +1816,18 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         return extracted
 
     @staticmethod
-    def _mark_blend_region(surface, faceID1: int, faceID2: int, radius: float) -> np.ndarray:
-        """Returns a boolean mask of the cells around the junction of two faces that
-        sv.geometry.local_blend rounds: those inside a sphere of the given radius centered on the
-        junction."""
+    def _get_local_region_cell_ids(surface, faceIDs: list[int] | None, roiNode, blendRadii: list | None) -> list[int]:
+        """Returns the IDs of the cells a local operation works on, as the sv.geometry local operations
+        take them: the cells of the faces in faceIDs, or instead, for each [face ID 1, face ID 2,
+        radius] in blendRadii, the cells sv.geometry.local_blend rounds, those inside a sphere of that
+        radius centered on the junction of the two faces. If roiNode is given, the cells whose centers
+        are inside that vtkMRMLMarkupsROINode are added."""
         import sv
 
         region = np.zeros(surface.GetNumberOfCells(), dtype=bool)
-        region[sv.geometry.blend_region(surface, int(faceID1), int(faceID2), float(radius))] = True
-        return region
-
-    @classmethod
-    def _mark_region(cls, surface, faceIDs: list[int] | None, roiNode, blendRadii: list | None) -> np.ndarray:
-        """Returns a boolean mask of the cells in the region a local operation works on: the cells of
-        the faces in faceIDs, or instead those around the junction of each [face ID 1, face ID 2,
-        radius] in blendRadii (see _mark_blend_region), and, if roiNode is given, the cells whose
-        centers are inside that vtkMRMLMarkupsROINode."""
-        region = np.zeros(surface.GetNumberOfCells(), dtype=bool)
         if blendRadii:
             for faceID1, faceID2, radius in blendRadii:
-                region |= cls._mark_blend_region(surface, faceID1, faceID2, radius)
+                region[sv.geometry.blend_region(surface, int(faceID1), int(faceID2), float(radius))] = True
         elif faceIDs:
             region |= np.isin(vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID")), faceIDs)
         if roiNode:
@@ -1850,13 +1843,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
             localCenters = centers @ worldToObject[:3, :3].T + worldToObject[:3, 3]
             halfSize = 0.5 * np.array(roiNode.GetSize())
             region |= np.all(np.abs(localCenters) <= halfSize, axis=1)
-        return region
-
-    @classmethod
-    def _region_cell_ids(cls, surface, faceIDs: list[int] | None, roiNode, blendRadii: list | None) -> list[int]:
-        """Returns the IDs of the cells in the region given by _mark_region, as the sv.geometry local
-        operations take them."""
-        cellIDs = np.flatnonzero(cls._mark_region(surface, faceIDs, roiNode, blendRadii))
+        cellIDs = np.flatnonzero(region)
         if len(cellIDs) == 0:
             raise ValueError("The region has no cells.")
         return cellIDs.tolist()
@@ -2015,14 +2002,13 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         roiNode.GetObjectToNodeMatrix().DeepCopy(objectToNode)
         roiNode.SetSize(*size)
 
-    @classmethod
-    def _placeBoxOnBounds(cls, roiNode, modelNode) -> None:
+    def _placeBoxOnBounds(self, roiNode, modelNode) -> None:
         """Places roiNode as a box aligned with the axes at the center of modelNode's bounding box,
         half its size."""
         bounds = [0.0] * 6
         modelNode.GetRASBounds(bounds)
         bounds = np.reshape(bounds, (3, 2))
-        cls._placeBox(roiNode, np.eye(3), bounds.mean(axis=1), 0.5 * (bounds[:, 1] - bounds[:, 0]))
+        self._placeBox(roiNode, np.eye(3), bounds.mean(axis=1), 0.5 * (bounds[:, 1] - bounds[:, 0]))
 
     def getLocalRegionBox(self):
         """Returns the Local Ops region box (vtkMRMLMarkupsROINode), or None if it has not been added
