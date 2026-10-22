@@ -418,7 +418,20 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.modelRepresentationComboBox.currentIndex = representation
 
     def onModelVisibilityToggled(self, visible: bool) -> None:
-        self.ui.inputModelSelector.currentNode().GetDisplayNode().SetVisibility(visible)
+        """Sets the model's visibility."""
+        modelNode = self.ui.inputModelSelector.currentNode()
+        modelNode.GetDisplayNode().SetVisibility(visible)
+        if not visible:
+            return
+        # A hidden parent folder keeps the model hidden whatever its own visibility, so show it too.
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        itemID = shNode.GetItemParent(shNode.GetItemByDataNode(modelNode))
+        while itemID and itemID != shNode.GetSceneItemID():
+            folderDisplayNode = shNode.GetItemDataNode(itemID)
+            if isinstance(folderDisplayNode, slicer.vtkMRMLFolderDisplayNode) and not folderDisplayNode.GetVisibility():
+                folderDisplayNode.SetVisibility(True)
+                logging.info(f"Showed the '{shNode.GetItemName(itemID)}' folder.")
+            itemID = shNode.GetItemParent(itemID)
 
     def onModelOpacityChanged(self, opacity: float) -> None:
         self.ui.inputModelSelector.currentNode().GetDisplayNode().SetOpacity(opacity)
