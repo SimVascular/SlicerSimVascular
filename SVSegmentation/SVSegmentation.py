@@ -262,10 +262,19 @@ class SVSegmentationParameterNode:
     inputPath - the path (markups curve) to reslice along.
     inputVolume - the volume to reformat.
     resliceSize - in-plane field of view (mm) of the reformatted cross-section square.
+    smoothContour, fourierNumber - Fourier smoothing of automatic contours, and the modes kept.
+    convertToSpline, controlPointNumber - conversion of automatic contours to SplinePolygons, and their control points.
+    batchMode, batchList - automatic contouring at each path point of the list (e.g. "0:10:end").
     """
     inputPath: slicer.vtkMRMLMarkupsCurveNode
     inputVolume: vtkMRMLScalarVolumeNode
     resliceSize: Annotated[float, WithinRange(0.1, 500)] = 5.0
+    smoothContour: bool = False
+    fourierNumber: Annotated[int, WithinRange(1, 12)] = 4
+    convertToSpline: bool = False
+    controlPointNumber: Annotated[int, WithinRange(5, 40)] = 10
+    batchMode: bool = False
+    batchList: str = ""
 
 
 #
@@ -368,6 +377,9 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.redoToolButton.setIcon(qt.QIcon(self.resourcePath("Icons/SlicerRedo.png")))
         self.ui.undoToolButton.clicked.connect(self.onUndoButtonClicked)
         self.ui.redoToolButton.clicked.connect(self.onRedoButtonClicked)
+
+        self.ui.thresholdRadioButton.toggled.connect(self._updateAutomaticOptions)
+        self._updateAutomaticOptions()
 
         # Keep the (checkable) Place Contour button pressed only while actually in
         # place mode, so it un-presses itself when Circle/Ellipse self-terminate
@@ -1063,6 +1075,12 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         curveNode = self._currentPathNode
         numPoints = curveNode.GetCurve().GetNumberOfPoints() if curveNode else 0
         self.ui.placeContourPushButton.enabled = numPoints > 1
+
+    def _updateAutomaticOptions(self, *_) -> None:
+        """Show the checked method's options."""
+        threshold = self.ui.thresholdRadioButton.checked
+        self.ui.thresholdGroupBox.visible = threshold
+        self.ui.levelSetGroupBox.visible = not threshold
 
     def _checkCanSmooth(self, itemID=None) -> None:
         """Smoothing applies to the contour types drawn from a boundary. Circle/Ellipse are already
