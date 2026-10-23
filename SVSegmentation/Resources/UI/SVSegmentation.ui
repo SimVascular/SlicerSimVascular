@@ -455,6 +455,16 @@
               </property>
              </widget>
             </item>
+            <item>
+             <widget class="QCheckBox" name="interactiveCheckBox">
+              <property name="toolTip">
+               <string>Drag in a slice view to set the threshold.</string>
+              </property>
+              <property name="text">
+               <string>Interactive</string>
+              </property>
+             </widget>
+            </item>
            </layout>
           </widget>
          </item>

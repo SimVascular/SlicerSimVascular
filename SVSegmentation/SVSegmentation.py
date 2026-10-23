@@ -313,6 +313,8 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._restoringContours = False
         # The contour being drawn by Place Contour, checked for completeness when placement ends.
         self._placingContourNode = None
+        # Interactive threshold drag: (path point frame, reslice image, seed (u, v), press y), or None.
+        self._thresholdDrag = None
         self._shortcuts = []
 
     def setup(self) -> None:
@@ -381,6 +383,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         self.ui.thresholdRadioButton.toggled.connect(self._updateAutomaticOptions)
         self.ui.levelSetRadioButton.toggled.connect(self._updateAutomaticOptions)
+        self.ui.interactiveCheckBox.toggled.connect(self._updateAutomaticOptions)
         self._updateAutomaticOptions()
         self.ui.createContourPushButton.clicked.connect(self.onCreateAutomatedContourButtonClicked)
 
@@ -414,6 +417,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def exit(self) -> None:
         """Called each time the user opens a different module."""
         self._unregisterShortcuts()
+        self._setInteractiveThreshold(False)
         # Do not react to parameter node changes (GUI will be updated when the user enters into the module)
         if self._parameterNode:
             self._parameterNode.disconnectGui(self._parameterNodeGuiTag)
@@ -556,6 +560,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         """Called just before the scene is closed."""
         # Parameter node will be reset, do not use it anymore
         self.setParameterNode(None)
+        self._setInteractiveThreshold(False)
         self.logic.clearUndoHistory()
         # Item IDs do not survive a scene close.
         self._currentContourGroupItemID = 0
@@ -1082,9 +1087,15 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.createContourPushButton.enabled = numPoints > 1
 
     def _updateAutomaticOptions(self, *_) -> None:
-        """Show the checked method's options."""
-        self.ui.thresholdGroupBox.visible = self.ui.thresholdRadioButton.checked
+        """Show the checked method's options, and make Create Contour the interactive threshold toggle
+        while Interactive is checked."""
+        threshold = self.ui.thresholdRadioButton.checked
+        self.ui.thresholdGroupBox.visible = threshold
         self.ui.levelSetGroupBox.visible = self.ui.levelSetRadioButton.checked
+        interactive = threshold and self.ui.interactiveCheckBox.checked
+        if not interactive:
+            self._setInteractiveThreshold(False)
+        self.ui.createContourPushButton.checkable = interactive
 
     def _checkCanSmooth(self, itemID=None) -> None:
         """Smoothing applies to the contour types drawn from a boundary. Circle/Ellipse are already
@@ -1152,9 +1163,18 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         interactionNode.SetCurrentInteractionMode(interactionNode.Place)
 
     def onCreateAutomatedContourButtonClicked(self) -> None:
-        """Creates a threshold or level set contour at the current path point."""
+        """Creates a threshold or level set contour at the current path point, or toggles interactive
+        threshold mode."""
         if not self.ui.thresholdRadioButton.checked:
             return
+        if self.ui.createContourPushButton.checkable:
+            self._setInteractiveThreshold(self.ui.createContourPushButton.checked)
+        else:
+            self._createThresholdContour((0.0, 0.0))
+
+    def _createThresholdContour(self, seed) -> None:
+        """Creates the threshold contour at the current path point closest to seed (u, v), at the
+        slider's value."""
         parameterNode = self._parameterNode
         pathPointIndex = int(self.ui.resliceDoubleSlider.value)
         with slicer.util.tryWithErrorDisplay(_("Failed to create the contour."), waitCursor=True):
@@ -1167,6 +1187,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 parameterNode.resliceSize,
                 numModes=parameterNode.fourierNumber if parameterNode.smoothContour else 0,
                 numControlPoints=parameterNode.controlPointNumber if parameterNode.convertToSpline else 0,
+                seed=seed,
             )
             if contourNode is None:
                 slicer.util.warningDisplay(f"No contour found at path point {pathPointIndex}.")
@@ -1174,6 +1195,68 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self._recordContourEdit()
             self._updateLoftPreview()
             self.ui.contourGroupSHTreeView.setCurrentNode(contourNode)
+
+    def _setInteractiveThreshold(self, active: bool) -> None:
+        """Starts or ends interactive threshold mode, in which a left drag in Red or Yellow sets the
+        threshold (_onThresholdMouseEvent). Window/level dragging is off while it is active."""
+        self.ui.createContourPushButton.checked = active
+        self.removeObservers(self._onThresholdMouseEvent)
+        layoutManager = slicer.app.layoutManager()
+        for sliceViewName in ('Red', 'Yellow'):
+            sliceWidget = layoutManager.sliceWidget(sliceViewName)
+            if sliceWidget is None:
+                continue
+            sliceView = sliceWidget.sliceView()
+            interactorObserver = sliceView.interactorObserver()
+            interactorObserver.SetActionEnabled(interactorObserver.AdjustWindowLevelBackground, not active)
+            if active:
+                # Priority, so the press is seen before Slicer's own interaction.
+                for event in (
+                    vtk.vtkCommand.LeftButtonPressEvent,
+                    vtk.vtkCommand.MouseMoveEvent,
+                    vtk.vtkCommand.LeftButtonReleaseEvent,
+                ):
+                    self.addObserver(sliceView.interactor(), event, self._onThresholdMouseEvent, priority=1.0)
+        if not active:
+            self._thresholdDrag = None
+            self.logic.showThresholdPreview(None)
+
+    def _onThresholdMouseEvent(self, caller, event) -> None:
+        """Interactive threshold: the press sets the seed, and dragging up raises the value and down
+        lowers it; the release creates the contour."""
+        x, y = caller.GetEventPosition()
+        if event == "LeftButtonPressEvent":
+            groupItemID = self._currentContourGroup()
+            volumeNode = self._currentInputVolume()
+            if not groupItemID or self._currentPathNode is None or volumeNode is None:
+                return
+            pathPointIndex = int(self.ui.resliceDoubleSlider.value)
+            frame = slicer.util.getModuleLogic("SVPathPlanning").get_path_point(self._currentPathNode, pathPointIndex)
+            image = reslice_image(volumeNode, frame, self._parameterNode.resliceSize)
+            # The seed is the clicked point's (u, v) on the path point's plane.
+            layoutManager = slicer.app.layoutManager()
+            for sliceViewName in ('Red', 'Yellow'):
+                sliceWidget = layoutManager.sliceWidget(sliceViewName)
+                if sliceWidget is not None and sliceWidget.sliceView().interactor() == caller:
+                    xyToRAS = sliceWidget.mrmlSliceNode().GetXYToRAS()
+            offset = np.array(xyToRAS.MultiplyPoint((x, y, 0.0, 1.0))[:3]) - frame.pos
+            seed = (float(offset @ frame.rotation), float(offset @ frame.binormal))
+            low, high = image.GetScalarRange()
+            self.ui.presetSliderWidget.value = 0.5 * (low + high)
+            self.logic.showThresholdPreview(image, frame, 0.5 * (low + high), seed)
+            self._thresholdDrag = (frame, image, seed, y)
+        elif self._thresholdDrag is not None:
+            frame, image, seed, pressY = self._thresholdDrag
+            if event == "MouseMoveEvent":
+                low, high = image.GetScalarRange()
+                value = 0.5 * (low + high) + 0.5 * (y - pressY) / 100.0 * (high - low)
+                value = min(max(value, low), high)
+                self.ui.presetSliderWidget.value = value
+                self.logic.showThresholdPreview(image, frame, value, seed)
+            else:
+                self._thresholdDrag = None
+                self.logic.showThresholdPreview(None)
+                self._createThresholdContour(seed)
 
     def _stopContourPlacement(self) -> None:
         """Leaves place mode; _onInteractionModeChanged then keeps or removes the contour."""
@@ -1307,6 +1390,8 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         ScriptedLoadableModuleLogic.__init__(self)
         # Per-group undo/redo history, keyed by contour group item ID.
         self._undoHistories: dict[int, UndoHistory] = {}
+        # Helper model node showing the interactive threshold's isoline (see showThresholdPreview).
+        self._thresholdPreviewNode = None
 
     def getParameterNode(self):
         return SVSegmentationParameterNode(super().getParameterNode())
@@ -1570,13 +1655,15 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         resliceSize: float,
         numModes: int = 0,
         numControlPoints: int = 0,
+        seed=(0.0, 0.0),
     ) -> "slicer.vtkMRMLMarkupsNode | slicer.vtkMRMLModelNode | None":
         """Contours volumeNode at thresholdValue on the reslice plane of the path point at pathPointIndex,
-        replacing the group's contour there. The result is a polydata contour, smoothed with numModes Fourier modes 
+        taking the isoline closest to seed (u, v), by default the path point, and replacing the group's
+        contour there. The result is a polydata contour, smoothed with numModes Fourier modes
         if given, and converted to a SplinePolygon with numControlPoints control points if given.
         Returns the contour node, or None if no contour is found."""
         frame = slicer.util.getModuleLogic("SVPathPlanning").get_path_point(pathNode, pathPointIndex)
-        pointsUV = self._thresholdContourPoints(reslice_image(volumeNode, frame, resliceSize), thresholdValue)
+        pointsUV = self._thresholdContourPoints(reslice_image(volumeNode, frame, resliceSize), thresholdValue, seed)
         if len(pointsUV) < 3:
             return None
         existingContourNode = self.findContourAtPathPoint(groupItemID, pathPointIndex)
@@ -1597,17 +1684,43 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         splineContourNode.SetAttribute("SVSegmentation.ContourMethod", method)
         return splineContourNode
 
+    def showThresholdPreview(self, image, frame=None, thresholdValue: float = 0.0, seed=(0.0, 0.0)) -> None:
+        """Shows the isoline of image (a reslice_image at frame) at thresholdValue closest to seed in a
+        helper model node, drawn in 2D like a polydata contour. It has no contour attributes, so it is
+        not part of any group. With image None, the node is removed."""
+        if image is None:
+            if self._thresholdPreviewNode is not None:
+                slicer.mrmlScene.RemoveNode(self._thresholdPreviewNode)
+                self._thresholdPreviewNode = None
+            return
+        if self._thresholdPreviewNode is None:
+            self._thresholdPreviewNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", "ThresholdPreview")
+            self._thresholdPreviewNode.SetHideFromEditors(True)
+            self._thresholdPreviewNode.SetSaveWithScene(False)
+            self._thresholdPreviewNode.CreateDefaultDisplayNodes()
+            displayNode = self._thresholdPreviewNode.GetDisplayNode()
+            displayNode.SetSliceDisplayModeToProjection()
+            displayNode.SetVisibility2D(True)
+            displayNode.SetVisibility3D(False)
+            displayNode.SetColor(1.0, 1.0, 0.0)
+            displayNode.SetLineWidth(2)
+        pointsUV = self._thresholdContourPoints(image, thresholdValue, seed)
+        if len(pointsUV) < 3:
+            self._thresholdPreviewNode.SetAndObservePolyData(vtk.vtkPolyData())
+            return
+        worldPoints = [frame.pos + u * frame.rotation + v * frame.binormal for u, v in pointsUV]
+        self._thresholdPreviewNode.SetAndObservePolyData(create_closed_polyline(worldPoints))
+
     @staticmethod
-    def _thresholdContourPoints(image: vtk.vtkImageData, thresholdValue: float) -> np.ndarray:
-        """The isoline of image at thresholdValue closest to (0, 0), as ordered (u, v) points, as
-        SimVascular's GetThresholdContour."""
+    def _thresholdContourPoints(image: vtk.vtkImageData, thresholdValue: float, seed=(0.0, 0.0)) -> np.ndarray:
+        """The isoline of image at thresholdValue closest to seed (u, v), as ordered (u, v) points."""
         contourFilter = vtk.vtkContourFilter()
         contourFilter.SetInputData(image)
         contourFilter.SetValue(0, thresholdValue)
         connectivityFilter = vtk.vtkPolyDataConnectivityFilter()
         connectivityFilter.SetInputConnection(contourFilter.GetOutputPort())
         connectivityFilter.SetExtractionModeToClosestPointRegion()
-        connectivityFilter.SetClosestPoint(0.0, 0.0, 0.0)
+        connectivityFilter.SetClosestPoint(seed[0], seed[1], 0.0)
         # Joins the region's line segments into a polyline, in order.
         stripper = vtk.vtkStripper()
         stripper.SetInputConnection(connectivityFilter.GetOutputPort())
