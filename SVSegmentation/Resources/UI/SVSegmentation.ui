@@ -193,6 +193,9 @@
         </item>
         <item>
          <widget class="qMRMLSliderWidget" name="resliceDoubleSlider">
+          <property name="decimals">
+           <number>0</number>
+          </property>
           <property name="quantity">
            <string notr="true"/>
           </property>

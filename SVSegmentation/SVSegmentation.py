@@ -20,11 +20,11 @@ from slicer.parameterNodeWrapper import (
 from slicer import vtkMRMLScalarVolumeNode
 from SVHomeLib.custom_layouts import RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML
 from SVHomeLib.undo_history import UndoHistory
-from SVPathPlanningLib.reslice import get_curve_points
+from SVPathPlanningLib.reslice import get_curve_points, reslice_image
 from SVSegmentationLib.contours import (
     ContourType,
     contour_boundary_points,
-    get_contour_profile_polydata,
+    create_closed_polyline,
     create_contour_group,
     create_contour_node,
     find_group_contour_nodes,
@@ -43,10 +43,12 @@ from SVSegmentationLib.contour_io import read_legacy_ctgr_file, write_legacy_ctg
 SV_SEGMENTATION_UNDO_HISTORY_DEPTH = 6
 @dataclass(frozen=True)
 class ContourSnapshot:
-    """A contour's type and world control point positions. A contour group's state is a dict of these
-    keyed by path point index, which is unique within a group."""
+    """A contour's type, world point positions (a markups contour's control points, or a polydata
+    contour's polyline points) and method, empty for a manual contour. A contour group's state is a dict
+    of these keyed by path point index, which is unique within a group."""
     contourType: str
     positions: tuple[tuple[float, float, float], ...]
+    method: str = ""
 
 
 #
@@ -380,6 +382,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         self.ui.thresholdRadioButton.toggled.connect(self._updateAutomaticOptions)
         self._updateAutomaticOptions()
+        self.ui.createContourPushButton.clicked.connect(self.onCreateAutomatedContourButtonClicked)
 
         # Keep the (checkable) Place Contour button pressed only while actually in
         # place mode, so it un-presses itself when Circle/Ellipse self-terminate
@@ -656,9 +659,10 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         """The subject hierarchy folder item of the contour group being edited, or 0."""
         return self._currentContourGroupItemID
 
-    def _currentContourNode(self) -> "slicer.vtkMRMLMarkupsNode | None":
-        """The contour markups node currently selected in contourGroupSHTreeView, or None if the
-        current tree item isn't a contour (e.g. nothing selected, or the group itself is current)."""
+    def _currentContourNode(self) -> "slicer.vtkMRMLMarkupsNode | slicer.vtkMRMLModelNode | None":
+        """The contour node (markups, or model for a polydata contour) currently selected in
+        contourGroupSHTreeView, or None if the current tree item isn't a contour (e.g. nothing selected,
+        or the group itself is current)."""
         node = self.ui.contourGroupSHTreeView.currentNode()
         return node if node is not None and node.GetAttribute("SVContour") == "1" else None
 
@@ -740,7 +744,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if not groupItemID or shNode.GetItemName(groupItemID) != self._contourClipboard["contourGroupName"]:
             logging.info("Paste contour: the copied contour belongs to a different contour group.")
             return
-        pathPointIndex = int(round(self.ui.resliceDoubleSlider.value))
+        pathPointIndex = int(self.ui.resliceDoubleSlider.value)
         if self.logic.findContourAtPathPoint(groupItemID, pathPointIndex) is not None:
             logging.info(f"Paste contour: a contour already exists at path point {pathPointIndex}.")
             return
@@ -891,8 +895,8 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _updateContourVisibility(self, groupItemID: int) -> None:
         """Shows the selected contour group's folder and hides every other group's folder. The contour
-        markups nodes themselves are kept visible   ."""
-        for contourNode in slicer.util.getNodesByClass("vtkMRMLMarkupsNode"):
+        nodes themselves are kept visible."""
+        for contourNode in slicer.util.getNodesByClass("vtkMRMLMarkupsNode") + slicer.util.getNodesByClass("vtkMRMLModelNode"):
             displayNode = contourNode.GetDisplayNode()
             if contourNode.GetAttribute("SVContour") == "1" and displayNode is not None:
                 displayNode.SetVisibility(True)
@@ -1075,6 +1079,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         curveNode = self._currentPathNode
         numPoints = curveNode.GetCurve().GetNumberOfPoints() if curveNode else 0
         self.ui.placeContourPushButton.enabled = numPoints > 1
+        self.ui.createContourPushButton.enabled = numPoints > 1
 
     def _updateAutomaticOptions(self, *_) -> None:
         """Show the checked method's options."""
@@ -1090,6 +1095,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.smoothPushButton.enabled = contourType in (
             ContourType.POLYGON.value,
             ContourType.SPLINE_POLYGON.value,
+            ContourType.POLYDATA.value,
         )
 
     def onContourTypeRadioButtonClicked(self, contourType: ContourType) -> None:
@@ -1135,7 +1141,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if not groupItemID or self._currentPathNode is None or contourType is None:
             return
 
-        pathPointIndex = int(round(self.ui.resliceDoubleSlider.value))
+        pathPointIndex = int(self.ui.resliceDoubleSlider.value)
         if self.logic.findContourAtPathPoint(groupItemID, pathPointIndex) is not None:
             logging.info(f"Place contour: a contour already exists at path point {pathPointIndex}.")
             return
@@ -1152,6 +1158,28 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # own after the last point is placed
         interactionNode.SetPlaceModePersistence(contourType in (ContourType.POLYGON, ContourType.SPLINE_POLYGON))
         interactionNode.SetCurrentInteractionMode(interactionNode.Place)
+
+    def onCreateAutomatedContourButtonClicked(self) -> None:
+        """Creates a threshold or level set contour at the current path point."""
+        parameterNode = self._parameterNode
+        pathPointIndex = int(self.ui.resliceDoubleSlider.value)
+        with slicer.util.tryWithErrorDisplay(_("Failed to create the contour."), waitCursor=True):
+            contourNode = self.logic.createThresholdContour(
+                self._currentContourGroup(),
+                self._currentPathNode,
+                self._currentInputVolume(),
+                pathPointIndex,
+                self.ui.presetSliderWidget.value,
+                parameterNode.resliceSize,
+                numModes=parameterNode.fourierNumber if parameterNode.smoothContour else 0,
+                numControlPoints=parameterNode.controlPointNumber if parameterNode.convertToSpline else 0,
+            )
+            if contourNode is None:
+                slicer.util.warningDisplay(f"No contour found at path point {pathPointIndex}.")
+                return
+            self._recordContourEdit()
+            self._updateLoftPreview()
+            self.ui.contourGroupSHTreeView.setCurrentNode(contourNode)
 
     def _stopContourPlacement(self) -> None:
         """Leaves place mode; _onInteractionModeChanged then keeps or removes the contour."""
@@ -1179,6 +1207,13 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onInputVolumeChanged(self, volumeNode) -> None:
         if volumeNode is not None:
+            # The threshold value ranges over the volume's intensities, starting at the middle.
+            low, high = volumeNode.GetImageData().GetScalarRange()
+            slider = self.ui.presetSliderWidget
+            slider.decimals = 1
+            slider.minimum = low
+            slider.maximum = high
+            slider.value = 0.5 * (low + high)
             # Yellow starts on the plain volume like the others: the gradient magnitude it shows while
             # reslicing is computed per cross-section, and _updateReslice below puts it in place.
             for sliceViewName in ('Red', 'Yellow', 'Green'):
@@ -1190,7 +1225,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         """Reslices onto the new path point and selects the contour placed there, or clears the
         selection if there is none."""
         groupItemID = self._currentContourGroup()
-        contourNode = self.logic.findContourAtPathPoint(groupItemID, int(round(value))) if groupItemID else None
+        contourNode = self.logic.findContourAtPathPoint(groupItemID, int(value)) if groupItemID else None
         if contourNode is None:
             self._clearContourSelection()
         else:
@@ -1241,6 +1276,15 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         yellowSliceNode = slicer.mrmlScene.GetNodeByID("vtkMRMLSliceNodeYellow")
         path_logic.updateReslice(curveNode, resliceSize, redSliceNode, sliderValue)
         path_logic.updateReslice(curveNode, resliceSize, yellowSliceNode, sliderValue)
+        # Polydata contours are projected onto the slice views, so only the one at this path point is shown.
+        groupItemID = self._currentContourGroup()
+        if groupItemID:
+            shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+            for contourNode in find_group_contour_nodes(shNode.GetItemName(groupItemID)):
+                if contourNode.GetAttribute("SVSegmentation.ContourType") == ContourType.POLYDATA.value:
+                    contourNode.GetDisplayNode().SetVisibility2D(
+                        int(contourNode.GetAttribute("SVSegmentation.PathPointIndex")) == int(sliderValue)
+                    )
         # Show this cross-section's gradient magnitude in Yellow's background, to help place contours -- only
         # while the reslice layout is active, since leaving it restores Yellow's plain volume.
         if self._previousLayout is not None:
@@ -1280,9 +1324,9 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
 
     def createContourNode(
         self, groupItemID: int, contourType: ContourType, pathPointIndex: int
-    ) -> "slicer.vtkMRMLMarkupsNode":
-        """Create a new contour markups node of the given style, belonging to the contour group
-        folder groupItemID, at the given dense path-point index."""
+    ) -> "slicer.vtkMRMLMarkupsNode | slicer.vtkMRMLModelNode":
+        """Create a new contour node of the given style (markups, or a model for a polydata contour),
+        belonging to the contour group folder groupItemID, at the given dense path-point index."""
         return create_contour_node(groupItemID, contourType, pathPointIndex)
 
     def listContourGroupItems(self, segmentationsFolderItemID: int) -> list[int]:
@@ -1313,9 +1357,11 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         for name, value in parameters.items():
             shNode.SetItemAttribute(groupItemID, f"SVSegmentation.Lofting.{name}", value)
 
-    def findContourAtPathPoint(self, groupItemID: int, pathPointIndex: int) -> "slicer.vtkMRMLMarkupsNode | None":
-        """The contour markups node in a contour group placed at the given dense path-point index,
-        or None."""
+    def findContourAtPathPoint(
+        self, groupItemID: int, pathPointIndex: int
+    ) -> "slicer.vtkMRMLMarkupsNode | slicer.vtkMRMLModelNode | None":
+        """The contour node (markups, or model for a polydata contour) in a contour group placed at the
+        given dense path-point index, or None."""
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         for node in find_group_contour_nodes(shNode.GetItemName(groupItemID)):
             if int(node.GetAttribute("SVSegmentation.PathPointIndex")) == pathPointIndex:
@@ -1323,48 +1369,68 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         return None
 
     def getContourPointsInPathFrame(self, contourNode, pathNode) -> list[tuple[float, float]]:
-        """The contour's control points as (u, v) coordinates in the reslice plane it was placed on:
-        u along the path frame's rotation axis, v along its binormal. Frame-relative coordinates let
-        the same shape be re-placed on another path point's plane -- see pasteContourPointsInPathFrame."""
+        """The contour's control points, or a polydata contour's polyline points, as (u, v) coordinates
+        in the reslice plane it was placed on: u along the path frame's rotation axis, v along its
+        binormal. Frame-relative coordinates let the same shape be re-placed on another path point's
+        plane -- see pasteContourPointsInPathFrame."""
         pathPointIndex = int(contourNode.GetAttribute("SVSegmentation.PathPointIndex"))
         frame = slicer.util.getModuleLogic("SVPathPlanning").get_path_point(pathNode, pathPointIndex)
         points = []
-        for i in range(contourNode.GetNumberOfControlPoints()):
-            offset = np.array(contourNode.GetNthControlPointPositionWorld(i)) - frame.pos
+        for position in self._contourPoints(contourNode):
+            offset = np.array(position) - frame.pos
             points.append((float(np.dot(offset, frame.rotation)), float(np.dot(offset, frame.binormal))))
         return points
 
+    @staticmethod
+    def _contourPoints(contourNode) -> list:
+        """A markups contour's control points, or a polydata contour's polyline points (world)."""
+        if contourNode.GetAttribute("SVSegmentation.ContourType") == ContourType.POLYDATA.value:
+            return [tuple(point) for point in vtk_to_numpy(contourNode.GetPolyData().GetPoints().GetData())]
+        return [
+            tuple(contourNode.GetNthControlPointPositionWorld(i))
+            for i in range(contourNode.GetNumberOfControlPoints())
+        ]
+
     def pasteContourPointsInPathFrame(
         self, groupItemID: int, pathNode, contourType: ContourType, points, pathPointIndex: int
-    ) -> "slicer.vtkMRMLMarkupsNode":
-        """Create a contour of the given style at pathPointIndex, with its control points at the given
-        in-plane (u, v) coordinates of that path point's reslice plane (see getContourPointsInPathFrame)."""
+    ) -> "slicer.vtkMRMLMarkupsNode | slicer.vtkMRMLModelNode":
+        """Create a contour of the given style at pathPointIndex, with its control points (or a polydata
+        contour's polyline points) at the given in-plane (u, v) coordinates of that path point's reslice
+        plane (see getContourPointsInPathFrame)."""
         frame = slicer.util.getModuleLogic("SVPathPlanning").get_path_point(pathNode, pathPointIndex)
         worldPoints = [frame.pos + u * frame.rotation + v * frame.binormal for u, v in points]
         return self._createContourWithPoints(groupItemID, pathNode, contourType, worldPoints, pathPointIndex)
 
     def convertContour(
-        self, groupItemID: int, contourNode, pathNode, contourType: ContourType
+        self, groupItemID: int, contourNode, pathNode, contourType: ContourType, splineControlPointCount: int = 10
     ) -> "slicer.vtkMRMLMarkupsNode":
-        """Replaces a contour with one of another type fitted to its shape on the same reslice plane
-        (see fit_contour_points), and returns the new contour node."""
+        """Replaces a contour with a markups contour of another type fitted to its shape on the same
+        reslice plane (see fit_contour_points), and returns the new contour node."""
         boundarySampleCount = 100
         pathPointIndex = int(contourNode.GetAttribute("SVSegmentation.PathPointIndex"))
         frame = slicer.util.getModuleLogic("SVPathPlanning").get_path_point(pathNode, pathPointIndex)
         offsets = np.asarray(contour_boundary_points(contourNode, boundarySampleCount), dtype=float) - frame.pos
         boundaryUV = np.column_stack([offsets @ frame.rotation, offsets @ frame.binormal])
         newContourNode = self.pasteContourPointsInPathFrame(
-            groupItemID, pathNode, contourType, fit_contour_points(boundaryUV, contourType), pathPointIndex
+            groupItemID,
+            pathNode,
+            contourType,
+            fit_contour_points(boundaryUV, contourType, splineControlPointCount),
+            pathPointIndex,
         )
         slicer.mrmlScene.RemoveNode(contourNode)
         return newContourNode
 
     def _createContourWithPoints(
         self, groupItemID: int, pathNode, contourType: ContourType, worldPoints, pathPointIndex: int
-    ) -> "slicer.vtkMRMLMarkupsNode":
-        """Create a contour of the given style at pathPointIndex with control points at worldPoints,
-        for contours that are not drawn with the placement widget (pasted or restored by undo/redo)."""
+    ) -> "slicer.vtkMRMLMarkupsNode | slicer.vtkMRMLModelNode":
+        """Create a contour of the given style at pathPointIndex with control points at worldPoints, or
+        a polydata contour whose polyline runs through them, for contours that are not drawn with the
+        placement widget (pasted, thresholded or restored by undo/redo)."""
         contourNode = self.createContourNode(groupItemID, contourType, pathPointIndex)
+        if contourType == ContourType.POLYDATA:
+            contourNode.SetAndObservePolyData(create_closed_polyline(worldPoints))
+            return contourNode
         # SetControlPointPositionsWorld replaces the whole point list; SetNthControlPointPositionWorld
         # can't be used here because createContourNode returns a node with no control points yet.
         vtkPoints = vtk.vtkPoints()
@@ -1388,10 +1454,8 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         return {
             int(node.GetAttribute("SVSegmentation.PathPointIndex")): ContourSnapshot(
                 contourType=node.GetAttribute("SVSegmentation.ContourType"),
-                positions=tuple(
-                    tuple(node.GetNthControlPointPositionWorld(i))
-                    for i in range(node.GetNumberOfControlPoints())
-                ),
+                positions=tuple(self._contourPoints(node)),
+                method=node.GetAttribute("SVSegmentation.ContourMethod") or "",
             )
             for node in find_group_contour_nodes(shNode.GetItemName(groupItemID))
         }
@@ -1403,25 +1467,39 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         pathNode = slicer.mrmlScene.GetNodeByID(shNode.GetItemAttribute(groupItemID, "SVSegmentation.PathNodeID"))
         current = self.snapshotContourGroup(groupItemID)
         changed = [i for i in sorted(current.keys() | snapshot.keys()) if current.get(i) != snapshot.get(i)]
-        # A contour whose type changed is a different markups node class, so it is recreated rather
-        # than having its points overwritten.
+        # A contour whose type changed is a different node class, so it is recreated rather than having
+        # its points overwritten.
         for node in find_group_contour_nodes(shNode.GetItemName(groupItemID)):
             pathPointIndex = int(node.GetAttribute("SVSegmentation.PathPointIndex"))
             target = snapshot.get(pathPointIndex)
             if target is None or target.contourType != current[pathPointIndex].contourType:
                 slicer.mrmlScene.RemoveNode(node)
-            elif target != current[pathPointIndex]:
-                vtkPoints = vtk.vtkPoints()
-                for position in target.positions:
-                    vtkPoints.InsertNextPoint(*position)
-                node.SetControlPointPositionsWorld(vtkPoints)
+                continue
+            if target.positions != current[pathPointIndex].positions:
+                if target.contourType == ContourType.POLYDATA.value:
+                    node.SetAndObservePolyData(create_closed_polyline(target.positions))
+                else:
+                    vtkPoints = vtk.vtkPoints()
+                    for position in target.positions:
+                        vtkPoints.InsertNextPoint(*position)
+                    node.SetControlPointPositionsWorld(vtkPoints)
+            self._setContourMethod(node, target.method)
         for pathPointIndex, contour in snapshot.items():
             if pathPointIndex in current and current[pathPointIndex].contourType == contour.contourType:
                 continue
             contourNode = self._createContourWithPoints(
                 groupItemID, pathNode, ContourType(contour.contourType), contour.positions, pathPointIndex
             )
+            self._setContourMethod(contourNode, contour.method)
         return changed[0] if changed else None
+
+    @staticmethod
+    def _setContourMethod(contourNode, method: str) -> None:
+        """Sets a contour's SVSegmentation.ContourMethod, or removes it for a manual contour."""
+        if method:
+            contourNode.SetAttribute("SVSegmentation.ContourMethod", method)
+        else:
+            contourNode.RemoveAttribute("SVSegmentation.ContourMethod")
 
     def undoHistory(self, groupItemID: int) -> UndoHistory:
         """The group's undo/redo history, created on first use. Its undo/redo return the lowest path
@@ -1437,18 +1515,19 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
     def clearUndoHistory(self) -> None:
         self._undoHistories.clear()
 
-    def smoothContour(self, contourNode: "slicer.vtkMRMLMarkupsNode", numModes: int = 4) -> None:
+    def smoothContour(
+        self, contourNode: "slicer.vtkMRMLMarkupsNode | slicer.vtkMRMLModelNode", numModes: int = 4
+    ) -> None:
         """Low-pass filters a contour by keeping only the first `numModes` Fourier modes of its
-        boundary, then moving its control points onto the filtered curve.
+        boundary, then moving its control points, or a polydata contour's polyline points, onto the
+        filtered curve.
 
-        Mirrors SimVascular's cvMath::smoothCurve (via sv3::Contour::CreateSmoothedContour): the
-        contour's dense rendered boundary is parameterized by arc length, resampled onto a uniform
-        grid, cut down to `numModes` terms, and evaluated again.
+        A contour with a method gets " + Smoothed" appended to it.
         """
         fftSampleCount = 2048  # cvMath::smoothCurve's numInterpPts
 
-        # Returns a copy of the curve points
-        points = np.array(get_curve_points(contourNode), dtype=float)
+        # The rendered curve or polyline. The sample count only applies to a Circle/Ellipse, which are not smoothed.
+        points = np.array(contour_boundary_points(contourNode, fftSampleCount), dtype=float)
         if len(points) < 3:
             return
 
@@ -1462,15 +1541,85 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         coefficients[1:] *= 2.0
         coefficients /= fftSampleCount
 
-        # Re-place the same number of control points, evenly spaced around the smoothed curve 
-        numControlPoints = contourNode.GetNumberOfControlPoints()
-        phase = np.outer(np.arange(numControlPoints) / numControlPoints, np.arange(len(coefficients)))
+        # Re-place the same number of control points or polyline points, evenly spaced around the smoothed curve
+        isPolyDataContour = contourNode.GetAttribute("SVSegmentation.ContourType") == ContourType.POLYDATA.value
+        numPoints = len(points) if isPolyDataContour else contourNode.GetNumberOfControlPoints()
+        phase = np.outer(np.arange(numPoints) / numPoints, np.arange(len(coefficients)))
         smoothed = np.real(np.exp(2j * np.pi * phase) @ coefficients)
 
         wasModifying = contourNode.StartModify()
-        for i, position in enumerate(smoothed):
-            contourNode.SetNthControlPointPositionWorld(i, *position)
+        if isPolyDataContour:
+            contourNode.SetAndObservePolyData(create_closed_polyline(smoothed))
+        else:
+            for i, position in enumerate(smoothed):
+                contourNode.SetNthControlPointPositionWorld(i, *position)
+        method = contourNode.GetAttribute("SVSegmentation.ContourMethod")
+        if method and "Smoothed" not in method:
+            contourNode.SetAttribute("SVSegmentation.ContourMethod", f"{method} + Smoothed")
         contourNode.EndModify(wasModifying)
+
+    def createThresholdContour(
+        self,
+        groupItemID: int,
+        pathNode,
+        volumeNode,
+        pathPointIndex: int,
+        thresholdValue: float,
+        resliceSize: float,
+        numModes: int = 0,
+        numControlPoints: int = 0,
+    ) -> "slicer.vtkMRMLMarkupsNode | slicer.vtkMRMLModelNode | None":
+        """Contours volumeNode at thresholdValue on the reslice plane of the path point at pathPointIndex,
+        replacing the group's contour there. The result is a polydata contour, smoothed with numModes Fourier modes 
+        if given, and converted to a SplinePolygon with numControlPoints control points if given.
+        Returns the contour node, or None if no contour is found."""
+        frame = slicer.util.getModuleLogic("SVPathPlanning").get_path_point(pathNode, pathPointIndex)
+        pointsUV = self._thresholdContourPoints(reslice_image(volumeNode, frame, resliceSize), thresholdValue)
+        if len(pointsUV) < 3:
+            return None
+        existingContourNode = self.findContourAtPathPoint(groupItemID, pathPointIndex)
+        if existingContourNode is not None:
+            slicer.mrmlScene.RemoveNode(existingContourNode)
+        polyDataContourNode = self.pasteContourPointsInPathFrame(
+            groupItemID, pathNode, ContourType.POLYDATA, pointsUV, pathPointIndex
+        )
+        polyDataContourNode.SetAttribute("SVSegmentation.ContourMethod", "Threshold")
+        if numModes:
+            self.smoothContour(polyDataContourNode, numModes)
+        if not numControlPoints:
+            return polyDataContourNode
+        method = polyDataContourNode.GetAttribute("SVSegmentation.ContourMethod")
+        splineContourNode = self.convertContour(
+            groupItemID, polyDataContourNode, pathNode, ContourType.SPLINE_POLYGON, numControlPoints
+        )
+        splineContourNode.SetAttribute("SVSegmentation.ContourMethod", method)
+        return splineContourNode
+
+    @staticmethod
+    def _thresholdContourPoints(image: vtk.vtkImageData, thresholdValue: float) -> np.ndarray:
+        """The isoline of image at thresholdValue closest to (0, 0), as ordered (u, v) points, as
+        SimVascular's GetThresholdContour."""
+        contourFilter = vtk.vtkContourFilter()
+        contourFilter.SetInputData(image)
+        contourFilter.SetValue(0, thresholdValue)
+        connectivityFilter = vtk.vtkPolyDataConnectivityFilter()
+        connectivityFilter.SetInputConnection(contourFilter.GetOutputPort())
+        connectivityFilter.SetExtractionModeToClosestPointRegion()
+        connectivityFilter.SetClosestPoint(0.0, 0.0, 0.0)
+        # Joins the region's line segments into a polyline, in order.
+        stripper = vtk.vtkStripper()
+        stripper.SetInputConnection(connectivityFilter.GetOutputPort())
+        stripper.JoinContiguousSegmentsOn()
+        stripper.Update()
+        polyline = stripper.GetOutput()
+        if polyline.GetNumberOfCells() == 0:
+            return np.zeros((0, 2))
+        cellPointIDs = polyline.GetCell(0).GetPointIds()
+        pointIDs = [cellPointIDs.GetId(i) for i in range(cellPointIDs.GetNumberOfIds())]
+        # A closed polyline repeats its first point at the end.
+        if pointIDs[0] == pointIDs[-1]:
+            pointIDs = pointIDs[:-1]
+        return vtk_to_numpy(polyline.GetPoints().GetData())[pointIDs, :2]
 
     def loftContourGroup(self, groupItemID: int) -> "slicer.vtkMRMLModelNode | None":
         """Loft a contour group's contours into its preview surface model node, creating that node on
@@ -1487,7 +1636,7 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         profiles = [
             profile
             for profile in (
-                get_contour_profile_polydata(contourNode, profileSampleCount)
+                create_closed_polyline(contour_boundary_points(contourNode, profileSampleCount))
                 for contourNode in find_group_contour_nodes(groupName)
             )
             if profile.GetNumberOfPoints() > 2

@@ -98,6 +98,37 @@ def get_curve_point(curveNode: "slicer.vtkMRMLMarkupsCurveNode", index: int) -> 
     return CurveFramePoint(pos=pos, tangent=tangent, rotation=rotation, binormal=binormal)
 
 
+def reslice_image(volumeNode, pathPoint, size: float) -> vtk.vtkImageData:
+    """2D image of volumeNode on pathPoint's reslice plane: linear
+    interpolation at the volume's smallest spacing, int(size / spacing) pixels a side, centered on the path
+    point. Image x and y are the in-plane (u, v) along pathPoint's rotation and binormal, with (0, 0) at the
+    path point."""
+    spacing = min(volumeNode.GetSpacing())
+    numPixels = int(size / spacing)
+    axes = (pathPoint.rotation, pathPoint.binormal, np.cross(pathPoint.rotation, pathPoint.binormal))
+    # vtkImageReslice samples the volume's image data, whose coordinates are IJK in Slicer.
+    planeToRAS = vtk.vtkMatrix4x4()
+    for row in range(3):
+        for col in range(3):
+            planeToRAS.SetElement(row, col, axes[col][row])
+        planeToRAS.SetElement(row, 3, pathPoint.pos[row])
+    rasToIJK = vtk.vtkMatrix4x4()
+    volumeNode.GetRASToIJKMatrix(rasToIJK)
+    planeToIJK = vtk.vtkMatrix4x4()
+    vtk.vtkMatrix4x4.Multiply4x4(rasToIJK, planeToRAS, planeToIJK)
+
+    reslice = vtk.vtkImageReslice()
+    reslice.SetInputData(volumeNode.GetImageData())
+    reslice.SetResliceAxes(planeToIJK)
+    reslice.SetOutputDimensionality(2)
+    reslice.SetOutputSpacing(spacing, spacing, spacing)
+    reslice.SetOutputOrigin(-0.5 * numPixels * spacing, -0.5 * numPixels * spacing, 0.0)
+    reslice.SetOutputExtent(0, numPixels - 1, 0, numPixels - 1, 0, 0)
+    reslice.SetInterpolationModeToLinear()
+    reslice.Update()
+    return reslice.GetOutput()
+
+
 def closest_curve_point_index(curvePoints: np.ndarray, posWorld) -> int:
     """Index of the dense curve point nearest `posWorld` (world/RAS), or 0 for an empty curve.
 

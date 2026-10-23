@@ -16,6 +16,7 @@ from SVSegmentationLib.contours import (
     LOFTING_PARAMETER_DEFAULTS,
     ContourType,
     contour_boundary_points,
+    create_closed_polyline,
     create_contour_group,
     create_contour_node,
     find_group_contour_nodes,
@@ -28,6 +29,7 @@ _CONTOUR_ATTR_DEFAULTS = {
     "Ellipse": {"min_control_number": "4", "max_control_number": "4"},
     "Polygon": {"min_control_number": "4", "max_control_number": "200"},
     "SplinePolygon": {"min_control_number": "4", "max_control_number": "200"},
+    "Contour": {"min_control_number": "2", "max_control_number": "2"},
 }
 
 _CONTOUR_ATTR_TRAILING_DEFAULTS = {
@@ -59,8 +61,8 @@ def read_legacy_ctgr_file(
     on the regenerated curve reproduces the plane SimVascular recorded, so a contour left at its file
     coordinates sits tilted off that plane and can miss the 2D views entirely.
 
-    Each <contour> is loaded as a markups node matching what manual contour creation produces (via
-    contours.create_contour_node), using a sparse set of control points -- not
+    Each <contour> is loaded as a node matching what contour creation produces (via
+    contours.create_contour_node). Markups contours use a sparse set of control points -- not
     <contour_points>, SimVascular's own densified render of the boundary -- as the node's editable
     points, same as native SimVascular itself does:
     - Circle/Ellipse: vtkMRMLMarkupsCircleNode/EllipseNode from <control_points> (center + radius
@@ -70,8 +72,9 @@ def read_legacy_ctgr_file(
       sv4guiContourPolygon-family type carries that aren't real vertices (confirmed against real
       data: control_points[2], [3], ... land exactly on points in <contour_points>, e.g. index 0, 5,
       10, ... for a spline poly with subdivision spacing giving 5 interpolated points per segment).
-    - Everything else (plain freehand "Contour", or per-slice "Threshold"-traced #NOTE: To be encountered) 
-        are treated as a spline poly with sparse control points sampled every Nth point of <contour_points>.
+    - "Contour" (e.g. thresholded): a polydata contour, a model node whose closed polyline runs through
+      every point of <contour_points>.
+    A contour's `method` other than "Manual" is kept as its SVSegmentation.ContourMethod attribute.
     """
     try:
         text = file_path.read_text(encoding="utf-8")
@@ -156,17 +159,14 @@ def _find_path_node(
     return None
 
 
-_FREEHAND_SPLINE_CONTROL_POINT_TARGET = 12  # sparse points synthesized for freehand/thresholded
-# contours, which don't record a meaningful sparse point set of their own (see _loadContour).
-
-
 def _loadContour(
     contour_element,
     groupItemID: int,
     pathNode: slicer.vtkMRMLMarkupsCurveNode,
     curvePoints: np.ndarray,
-) -> "slicer.vtkMRMLMarkupsNode | None":
-    """Creates one contour markups node from a <contour> element. Everything about the node that is
+) -> "slicer.vtkMRMLMarkupsNode | slicer.vtkMRMLModelNode | None":
+    """Creates one contour node (markups, or model for a polydata contour) from a <contour> element.
+    Everything about the node that is
     not specific to the legacy format -- its class, curve type, name and SVContour attributes -- comes
     from create_contour_node, so a loaded contour is indistinguishable from a manually placed one.
     Returns the new node, or None if the element could not be read."""
@@ -177,30 +177,26 @@ def _loadContour(
     legacy_path_point_index = int(path_point_element.get("id"))
     contour_type = contour_element.get("type")
 
-    # The sparse, editable points for this contour type (see this module's docstring), still at the
-    # coordinates the file recorded -- _placeOnPathPointPlane below moves them into place.
+    # The control points, or a polydata contour's polyline points, for this contour type (see this
+    # module's docstring), still at the coordinates the file recorded -- _placeOnPathPointPlane below
+    # moves them into place.
     if contour_type == "Circle":
         cp = _readPoints(contour_element, "control_points")
         points = [cp[0], cp[1]]
-        markupsContourType = "Circle"
+        contourType = ContourType.CIRCLE
     elif contour_type == "Ellipse":
         cp = _readPoints(contour_element, "control_points")
         # index 0 = center, index 1 = unused scaling point, index 2/3 = the two axis points.
         points = [cp[0], cp[2], cp[3]]
-        markupsContourType = "Ellipse"
+        contourType = ContourType.ELLIPSE
     elif contour_type in ("Polygon", "SplinePolygon", "TensionPolygon"):
         # index 0/1 are a center + scaling drag-handle pair every sv4guiContourPolygon-family type
         # carries (not real vertices); the actual editable points start at index 2.
         points = _readPoints(contour_element, "control_points")[2:]
-        markupsContourType = "Polygon" if contour_type == "Polygon" else "SplinePolygon"
+        contourType = ContourType.POLYGON if contour_type == "Polygon" else ContourType.SPLINE_POLYGON
     else:
-        # Plain freehand ("Contour") or per-slice thresholded ("Threshold"):
-        # treat it as a spline poly and synthesize sparse control points by sampling every Nth
-        # boundary point.
-        boundary = _readPoints(contour_element, "contour_points")
-        stride = max(1, round(len(boundary) / _FREEHAND_SPLINE_CONTROL_POINT_TARGET))
-        points = boundary[::stride]
-        markupsContourType = "SplinePolygon"
+        points = _readPoints(contour_element, "contour_points")
+        contourType = ContourType.POLYDATA
 
     # Where the file put this contour: the plane origin it was drawn on, the curve point that lands
     # closest to it, and that curve point's own reslice plane.
@@ -216,18 +212,20 @@ def _loadContour(
         normal = _bestFitPlaneNormal(points) if len(points) >= 3 else frame.tangent
     points = _placeOnPathPointPlane(points, origin, normal, frame)
 
-    contourNode = create_contour_node(
-        groupItemID, ContourType(markupsContourType), path_point_index
-    )
-    _setControlPoints(contourNode, points)
-    if markupsContourType in ("Circle", "Ellipse"):
+    contourNode = create_contour_node(groupItemID, contourType, path_point_index)
+    if contourType == ContourType.POLYDATA:
+        contourNode.SetAndObservePolyData(create_closed_polyline(points))
+    else:
+        _setControlPoints(contourNode, points)
+    if contourType in (ContourType.CIRCLE, ContourType.ELLIPSE):
         # A circle's 2 control points don't determine a plane on their own, and an ellipse stores its
         # orientation explicitly.
         contourNode.SetNormalWorld(list(frame.tangent))
 
-    display_node = contourNode.GetDisplayNode()
-    display_node.SetVisibility(False)
-    display_node.SetPropertiesLabelVisibility(False)
+    contourNode.GetDisplayNode().SetVisibility(False)
+    method = contour_element.get("method")
+    if method and method != "Manual":
+        contourNode.SetAttribute("SVSegmentation.ContourMethod", method)
     # The file's own path-point id, kept for reference; SVSegmentation.PathPointIndex holds the index
     # re-derived against the loaded curve (see _resolveContourPathPointIndex).
     contourNode.SetAttribute("SVSegmentation.LegacyPathPointIndex", str(legacy_path_point_index))
@@ -383,8 +381,16 @@ def _writeContour(timestep_element, contourID: int, contourNode, pathNode, ras_t
     """Builds one <contour> element for contourNode and appends it under timestep_element."""
     contourType = contourNode.GetAttribute("SVSegmentation.ContourType")
     pathPointIndex = int(contourNode.GetAttribute("SVSegmentation.PathPointIndex"))
+    frame = get_curve_point(pathNode, pathPointIndex)
+    boundaryPoints = contour_boundary_points(contourNode, _BOUNDARY_SAMPLE_COUNT)
 
-    if contourType == "Circle":
+    if contourType == ContourType.POLYDATA.value:
+        # sv3::Contour::CreateCenterScalingPoints: the center, and a point in the plane half the distance
+        # to the nearest contour point away from it.
+        center = np.mean(boundaryPoints, axis=0)
+        nearestDistance = np.linalg.norm(boundaryPoints - center, axis=1).min()
+        controlPoints = [list(center), list(center + 0.5 * nearestDistance * frame.rotation)]
+    elif contourType == "Circle":
         controlPoints = [
             list(contourNode.GetNthControlPointPositionWorld(0)),
             list(contourNode.GetNthControlPointPositionWorld(1)),
@@ -412,12 +418,10 @@ def _writeContour(timestep_element, contourID: int, contourNode, pathNode, ras_t
         centroid = list(np.mean(realVertices, axis=0))
         controlPoints = [centroid, centroid, *realVertices]
 
-    boundaryPoints = contour_boundary_points(contourNode, _BOUNDARY_SAMPLE_COUNT)
-
     contour_attrs = {
         "id": str(contourID),
         "type": contourType,
-        "method": "Manual",
+        "method": contourNode.GetAttribute("SVSegmentation.ContourMethod") or "Manual",
         "closed": "true",
         **_CONTOUR_ATTR_DEFAULTS[contourType],
         "subdivision_type": "2",
@@ -430,7 +434,6 @@ def _writeContour(timestep_element, contourID: int, contourNode, pathNode, ras_t
     # The index written here is the Slicer one, never SVSegmentation.LegacyPathPointIndex: it has to
     # index the <path_points> list of the .pth written alongside this file, which write_legacy_pth_file
     # fills from this same curve (and sizes with the same calculation_number).
-    frame = get_curve_point(pathNode, pathPointIndex)
     path_point_element = ET.SubElement(contour_element, "path_point", {"id": str(pathPointIndex)})
     _writePoint(path_point_element, "pos", frame.pos, ras_to_lps)
     _writePoint(path_point_element, "tangent", frame.tangent, ras_to_lps)
