@@ -1098,10 +1098,8 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         )
 
     def onContourTypeRadioButtonClicked(self, contourType: ContourType) -> None:
-        """Converts the selected contour to the clicked type, fitted to its current shape. A Polygon
-        has no fit, so clicking Polygon removes the contour for the user to draw a
-        new one. With no contour selected, the radio button only chooses the type of the next placed
-        contour."""
+        """Converts the selected contour to the clicked type, fitted to its current shape. With no
+        contour selected, the radio button only chooses the type of the next placed contour."""
         contourNode = self._currentContourNode()
         interactionNode = slicer.app.applicationLogic().GetInteractionNode()
         if (
@@ -1110,15 +1108,10 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             or interactionNode.GetCurrentInteractionMode() == interactionNode.Place
         ):
             return
-        if contourType == ContourType.POLYGON:
-            # Deselect first, as in onDeleteContourButtonClicked.
-            self._clearContourSelection()
-            slicer.mrmlScene.RemoveNode(contourNode)
-        else:
-            newContourNode = self.logic.convertContour(
-                self._currentContourGroup(), contourNode, self._currentPathNode, contourType
-            )
-            self.ui.contourGroupSHTreeView.setCurrentNode(newContourNode)
+        newContourNode = self.logic.convertContour(
+            self._currentContourGroup(), contourNode, self._currentPathNode, contourType
+        )
+        self.ui.contourGroupSHTreeView.setCurrentNode(newContourNode)
         self._recordContourEdit()  # To support undo/redo of the conversion.
         self._checkCanSmooth()
         self._updateLoftPreview()
@@ -1406,9 +1399,17 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         self, groupItemID: int, contourNode, pathNode, contourType: ContourType, splineControlPointCount: int = 10
     ) -> "slicer.vtkMRMLMarkupsNode":
         """Replaces a contour with a markups contour of another type fitted to its shape on the same
-        reslice plane (see fit_contour_points), and returns the new contour node."""
+        reslice plane (see fit_contour_points), and returns the new contour node. Between Polygon and
+        SplinePolygon the control points are kept, as the two differ only in interpolation."""
         boundarySampleCount = 100
         pathPointIndex = int(contourNode.GetAttribute("SVSegmentation.PathPointIndex"))
+        curveTypes = (ContourType.POLYGON.value, ContourType.SPLINE_POLYGON.value)
+        if contourNode.GetAttribute("SVSegmentation.ContourType") in curveTypes and contourType.value in curveTypes:
+            newContourNode = self._createContourWithPoints(
+                groupItemID, pathNode, contourType, self._contourPoints(contourNode), pathPointIndex
+            )
+            slicer.mrmlScene.RemoveNode(contourNode)
+            return newContourNode
         frame = slicer.util.getModuleLogic("SVPathPlanning").get_path_point(pathNode, pathPointIndex)
         offsets = np.asarray(contour_boundary_points(contourNode, boundarySampleCount), dtype=float) - frame.pos
         boundaryUV = np.column_stack([offsets @ frame.rotation, offsets @ frame.binormal])

@@ -245,9 +245,9 @@ def fit_contour_points(
     (u, v) boundary. Mirrors SimVascular's sv4guiContour*::CreateByFitting: a Circle or Ellipse keeps the
     boundary's center (mean of its points) and area, with an Ellipse's first axis pointing at the farthest
     boundary point; a SplinePolygon places splineControlPointCount points evenly by arc length along the
-    boundary (10 by default, as SimVascular's spline control point number spin box)."""
+    boundary (10 by default, as SimVascular's spline control point number spin box), and so does a Polygon."""
     points = np.asarray(boundaryUV, dtype=float)
-    if contourType == ContourType.SPLINE_POLYGON:
+    if contourType in (ContourType.POLYGON, ContourType.SPLINE_POLYGON):
         return [(float(u), float(v)) for u, v in resample_closed_boundary(points, splineControlPointCount)]
     center = points.mean(axis=0)
     u, v = points[:, 0], points[:, 1]
