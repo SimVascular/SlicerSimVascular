@@ -363,7 +363,6 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.loftingPreviewCheckBox.toggled.connect(self.onLoftingPreviewToggled)
         self.ui.loftingParametersPushButton.clicked.connect(self.onLoftingParametersButtonClicked)
 
-        self.ui.splinePolyRadioButton.checked = True
         self.ui.polygonRadioButton.clicked.connect(lambda: self.onContourTypeRadioButtonClicked(ContourType.POLYGON))
         self.ui.splinePolyRadioButton.clicked.connect(
             lambda: self.onContourTypeRadioButtonClicked(ContourType.SPLINE_POLYGON)
@@ -381,6 +380,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.redoToolButton.clicked.connect(self.onRedoButtonClicked)
 
         self.ui.thresholdRadioButton.toggled.connect(self._updateAutomaticOptions)
+        self.ui.levelSetRadioButton.toggled.connect(self._updateAutomaticOptions)
         self._updateAutomaticOptions()
         self.ui.createContourPushButton.clicked.connect(self.onCreateAutomatedContourButtonClicked)
 
@@ -1083,9 +1083,8 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _updateAutomaticOptions(self, *_) -> None:
         """Show the checked method's options."""
-        threshold = self.ui.thresholdRadioButton.checked
-        self.ui.thresholdGroupBox.visible = threshold
-        self.ui.levelSetGroupBox.visible = not threshold
+        self.ui.thresholdGroupBox.visible = self.ui.thresholdRadioButton.checked
+        self.ui.levelSetGroupBox.visible = self.ui.levelSetRadioButton.checked
 
     def _checkCanSmooth(self, itemID=None) -> None:
         """Smoothing applies to the contour types drawn from a boundary. Circle/Ellipse are already
@@ -1161,6 +1160,8 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onCreateAutomatedContourButtonClicked(self) -> None:
         """Creates a threshold or level set contour at the current path point."""
+        if not self.ui.thresholdRadioButton.checked:
+            return
         parameterNode = self._parameterNode
         pathPointIndex = int(self.ui.resliceDoubleSlider.value)
         with slicer.util.tryWithErrorDisplay(_("Failed to create the contour."), waitCursor=True):
