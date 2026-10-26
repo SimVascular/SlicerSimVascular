@@ -1179,44 +1179,61 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         interactionNode.SetCurrentInteractionMode(interactionNode.Place)
 
     def onCreateAutomatedContourButtonClicked(self) -> None:
-        """Creates a threshold or level set contour at the current path point, or toggles interactive
-        threshold mode."""
-        if self.ui.levelSetRadioButton.checked:
-            self._createLevelSetContour()
-            return
-        if not self.ui.thresholdRadioButton.checked:
-            return
+        """Creates threshold or level set contours at the current path point, or at the batch list's
+        path points in batch mode, or toggles interactive threshold mode."""
         if self.ui.createContourPushButton.checkable:
             self._setInteractiveThreshold(self.ui.createContourPushButton.checked)
+            return
+        if self.ui.levelSetRadioButton.checked:
+            createContour = self._createLevelSetContour
+        elif self.ui.thresholdRadioButton.checked:
+            createContour = lambda pathPointIndex: self._createThresholdContour(pathPointIndex, (0.0, 0.0))
         else:
-            self._createThresholdContour((0.0, 0.0))
-
-    def _createThresholdContour(self, seed) -> None:
-        """Creates the threshold contour at the current path point closest to seed (u, v), at the
-        slider's value."""
-        pathPointIndex = int(self.ui.resliceDoubleSlider.value)
-        with slicer.util.tryWithErrorDisplay(_("Failed to create the contour."), waitCursor=True):
-            contourNode = self.logic.createThresholdContour(
-                self._currentContourGroup(),
-                self._currentPathNode,
-                self._currentInputVolume(),
-                pathPointIndex,
-                self.ui.presetSliderWidget.value,
-                self._parameterNode.resliceSize,
-                numModes=self._parameterNode.fourierNumber if self._parameterNode.smoothContour else 0,
-                numControlPoints=self._parameterNode.controlPointNumber if self._parameterNode.convertToSpline else 0,
-                seed=seed,
+            return
+        if self._parameterNode.batchMode:
+            pathPointIndices = self.logic.parseBatchList(
+                self._parameterNode.batchList, int(self.ui.resliceDoubleSlider.maximum)
             )
-            if contourNode is None:
-                slicer.util.warningDisplay(f"No contour found at path point {pathPointIndex}.")
+            # A long batch is confirmed first.
+            if len(pathPointIndices) > 50 and not slicer.util.confirmYesNoDisplay(
+                f"There will be {len(pathPointIndices)} contours to create. Are you sure?"
+            ):
                 return
-            self._recordContourEdit()
-            self._updateLoftPreview()
-            self.ui.contourGroupSHTreeView.setCurrentNode(contourNode)
+        else:
+            pathPointIndices = [int(self.ui.resliceDoubleSlider.value)]
+        self._createAutomaticContours(pathPointIndices, createContour)
 
-    def _createLevelSetContour(self) -> None:
-        """Creates the level set contour at the current path point."""
-        pathPointIndex = int(self.ui.resliceDoubleSlider.value)
+    def _createAutomaticContours(self, pathPointIndices: list[int], createContour) -> None:
+        """Creates a contour at each path point with createContour, records them as one undo step and
+        selects the last one. A missing contour is reported only for a single path point."""
+        contourNode = None
+        with slicer.util.tryWithErrorDisplay(_("Failed to create the contour."), waitCursor=True):
+            for pathPointIndex in pathPointIndices:
+                contourNode = createContour(pathPointIndex) or contourNode
+        if contourNode is None:
+            if len(pathPointIndices) == 1:
+                slicer.util.warningDisplay(f"No contour found at path point {pathPointIndices[0]}.")
+            return
+        self._recordContourEdit()
+        self._updateLoftPreview()
+        self.ui.contourGroupSHTreeView.setCurrentNode(contourNode)
+
+    def _createThresholdContour(self, pathPointIndex: int, seed):
+        """Creates the threshold contour at pathPointIndex closest to seed (u, v), at the slider's value."""
+        return self.logic.createThresholdContour(
+            self._currentContourGroup(),
+            self._currentPathNode,
+            self._currentInputVolume(),
+            pathPointIndex,
+            self.ui.presetSliderWidget.value,
+            self._parameterNode.resliceSize,
+            numModes=self._parameterNode.fourierNumber if self._parameterNode.smoothContour else 0,
+            numControlPoints=self._parameterNode.controlPointNumber if self._parameterNode.convertToSpline else 0,
+            seed=seed,
+        )
+
+    def _createLevelSetContour(self, pathPointIndex: int):
+        """Creates the level set contour at pathPointIndex."""
         levelSetParameters = {
             "radius": self._parameterNode.levelSetSeedRadius,
             "sigma_feature1": self._parameterNode.levelSetStageOneBlurFeature,
@@ -1233,23 +1250,16 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             "max_iterations2": self._parameterNode.levelSetStageTwoMaxIterations,
             "max_error2": self._parameterNode.levelSetStageTwoMaxError,
         }
-        with slicer.util.tryWithErrorDisplay(_("Failed to create the contour."), waitCursor=True):
-            contourNode = self.logic.createLevelSetContour(
-                self._currentContourGroup(),
-                self._currentPathNode,
-                self._currentInputVolume(),
-                pathPointIndex,
-                self._parameterNode.resliceSize,
-                levelSetParameters,
-                numModes=self._parameterNode.fourierNumber if self._parameterNode.smoothContour else 0,
-                numControlPoints=self._parameterNode.controlPointNumber if self._parameterNode.convertToSpline else 0,
-            )
-            if contourNode is None:
-                slicer.util.warningDisplay(f"No contour found at path point {pathPointIndex}.")
-                return
-            self._recordContourEdit()
-            self._updateLoftPreview()
-            self.ui.contourGroupSHTreeView.setCurrentNode(contourNode)
+        return self.logic.createLevelSetContour(
+            self._currentContourGroup(),
+            self._currentPathNode,
+            self._currentInputVolume(),
+            pathPointIndex,
+            self._parameterNode.resliceSize,
+            levelSetParameters,
+            numModes=self._parameterNode.fourierNumber if self._parameterNode.smoothContour else 0,
+            numControlPoints=self._parameterNode.controlPointNumber if self._parameterNode.convertToSpline else 0,
+        )
 
     def _setInteractiveThreshold(self, active: bool) -> None:
         """Starts or ends interactive threshold mode, in which a left drag in Red or Yellow sets the
@@ -1311,7 +1321,10 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             else:
                 self._thresholdDrag = None
                 self.logic.showThresholdPreview(None)
-                self._createThresholdContour(seed)
+                self._createAutomaticContours(
+                    [int(self.ui.resliceDoubleSlider.value)],
+                    lambda pathPointIndex: self._createThresholdContour(pathPointIndex, seed),
+                )
 
     def _stopContourPlacement(self) -> None:
         """Leaves place mode; _onInteractionModeChanged then keeps or removes the contour."""
@@ -1691,6 +1704,21 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         if "Smoothed" not in method:
             contourNode.SetAttribute("SVSegmentation.ContourMethod", f"{method} + Smoothed")
         contourNode.EndModify(wasModifying)
+
+    @staticmethod
+    def parseBatchList(batchList: str, maxPathPointIndex: int) -> list[int]:
+        """Path point indices of a batch list of indices and first:last or first:step:last ranges,
+        separated by spaces or commas, where "begin" and "end" are the first and last path points. A
+        range always includes its last index."""
+        batchList = batchList.replace("begin", "0").replace("end", str(maxPathPointIndex))
+        pathPointIndices = []
+        for entry in batchList.replace(",", " ").split():
+            numbers = [int(number) for number in entry.split(":")]
+            step = numbers[1] if len(numbers) == 3 else 1
+            pathPointIndices.extend(range(numbers[0], numbers[-1] + 1, step))
+            if not pathPointIndices or pathPointIndices[-1] != numbers[-1]:
+                pathPointIndices.append(numbers[-1])
+        return [i for i in pathPointIndices if 0 <= i <= maxPathPointIndex]
 
     def createThresholdContour(
         self,
