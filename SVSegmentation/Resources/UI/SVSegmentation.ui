@@ -789,7 +789,14 @@
          <item>
           <widget class="ctkPushButton" name="createContourPushButton">
            <property name="toolTip">
-            <string>Create a contour at the current path point.</string>
+            <string>Create a contour at the current path point.
+
+With Interactive on:
+1. Click this button to start. It stays pressed.
+2. In a 2D view window, click and hold the left mouse button inside the vessel.
+3. Move the mouse up or down to change the threshold.
+4. Release to create the contour.
+Click this button again to stop.</string>
            </property>
            <property name="text">
             <string>Create Contour</string>
