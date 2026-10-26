@@ -1191,9 +1191,11 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         else:
             return
         if self._parameterNode.batchMode:
-            pathPointIndices = self.logic.parseBatchList(
-                self._parameterNode.batchList, int(self.ui.resliceDoubleSlider.maximum)
-            )
+            maximum = int(self.ui.resliceDoubleSlider.maximum)
+            pathPointIndices = self.logic.parseBatchList(self._parameterNode.batchList, maximum)
+            if not pathPointIndices or not all(0 <= i <= maximum for i in pathPointIndices):
+                slicer.util.warningDisplay(f"The batch list must list path points between 0 and {maximum}.")
+                return
             # A long batch is confirmed first.
             if len(pathPointIndices) > 50 and not slicer.util.confirmYesNoDisplay(
                 f"There will be {len(pathPointIndices)} contours to create. Are you sure?"
@@ -1216,6 +1218,8 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             return
         self._recordContourEdit()
         self._updateLoftPreview()
+        # New contours are shown in 2D; this hides those at other path points.
+        self._updateReslice()
         self.ui.contourGroupSHTreeView.setCurrentNode(contourNode)
 
     def _createThresholdContour(self, pathPointIndex: int, seed):
@@ -1718,7 +1722,7 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
             pathPointIndices.extend(range(numbers[0], numbers[-1] + 1, step))
             if not pathPointIndices or pathPointIndices[-1] != numbers[-1]:
                 pathPointIndices.append(numbers[-1])
-        return [i for i in pathPointIndices if 0 <= i <= maxPathPointIndex]
+        return pathPointIndices
 
     def createThresholdContour(
         self,

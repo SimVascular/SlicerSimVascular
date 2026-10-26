@@ -227,6 +227,9 @@
           <property name="dragDropMode">
            <enum>QAbstractItemView::NoDragDrop</enum>
           </property>
+          <property name="showRootItem">
+           <bool>true</bool>
+          </property>
           <property name="levelFilter">
            <stringlist notr="true"/>
           </property>
@@ -570,9 +573,12 @@
                  </widget>
                 </item>
                 <item row="1" column="1">
-                 <widget class="QGroupBox" name="stOneAdvancedParameters">
+                 <widget class="ctkCollapsibleGroupBox" name="stOneAdvancedParameters">
                   <property name="title">
                    <string>Advanced Parameters</string>
+                  </property>
+                  <property name="collapsed">
+                   <bool>true</bool>
                   </property>
                   <layout class="QGridLayout" name="gridLayout_2">
                    <item row="0" column="0">
@@ -760,9 +766,12 @@
                  </widget>
                 </item>
                 <item>
-                 <widget class="QGroupBox" name="st2AdvancedParameters">
+                 <widget class="ctkCollapsibleGroupBox" name="st2AdvancedParameters">
                   <property name="title">
                    <string>Advanced Parameters</string>
+                  </property>
+                  <property name="collapsed">
+                   <bool>true</bool>
                   </property>
                   <layout class="QGridLayout" name="gridLayout_4">
                    <item row="0" column="0">
