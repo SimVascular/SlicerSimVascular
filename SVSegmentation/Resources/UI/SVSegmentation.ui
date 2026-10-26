@@ -224,6 +224,9 @@
        <layout class="QHBoxLayout" name="horizontalLayout">
         <item>
          <widget class="qMRMLSubjectHierarchyTreeView" name="contourGroupSHTreeView">
+          <property name="dragDropMode">
+           <enum>QAbstractItemView::NoDragDrop</enum>
+          </property>
           <property name="levelFilter">
            <stringlist notr="true"/>
           </property>
