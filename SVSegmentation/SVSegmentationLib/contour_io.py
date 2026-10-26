@@ -21,6 +21,7 @@ from SVSegmentationLib.contours import (
     create_contour_node,
     find_group_contour_nodes,
     get_lofting_parameters,
+    set_contour_method,
 )
 
 # Per contour-type <contour> attribute defaults
@@ -74,7 +75,7 @@ def read_legacy_ctgr_file(
       10, ... for a spline poly with subdivision spacing giving 5 interpolated points per segment).
     - "Contour" (e.g. thresholded): a polydata contour, a model node whose closed polyline runs through
       every point of <contour_points>.
-    A contour's `method` other than "Manual" is kept as its SVSegmentation.ContourMethod attribute.
+    A contour's `method` is kept as its SVSegmentation.ContourMethod attribute.
     """
     try:
         text = file_path.read_text(encoding="utf-8")
@@ -223,9 +224,7 @@ def _loadContour(
         contourNode.SetNormalWorld(list(frame.tangent))
 
     contourNode.GetDisplayNode().SetVisibility(False)
-    method = contour_element.get("method")
-    if method and method != "Manual":
-        contourNode.SetAttribute("SVSegmentation.ContourMethod", method)
+    set_contour_method(contourNode, contour_element.get("method", "Manual"))
     # The file's own path-point id, kept for reference; SVSegmentation.PathPointIndex holds the index
     # re-derived against the loaded curve (see _resolveContourPathPointIndex).
     contourNode.SetAttribute("SVSegmentation.LegacyPathPointIndex", str(legacy_path_point_index))
@@ -421,7 +420,7 @@ def _writeContour(timestep_element, contourID: int, contourNode, pathNode, ras_t
     contour_attrs = {
         "id": str(contourID),
         "type": contourType,
-        "method": contourNode.GetAttribute("SVSegmentation.ContourMethod") or "Manual",
+        "method": contourNode.GetAttribute("SVSegmentation.ContourMethod"),
         "closed": "true",
         **_CONTOUR_ATTR_DEFAULTS[contourType],
         "subdivision_type": "2",

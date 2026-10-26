@@ -487,7 +487,17 @@
                   </property>
                   <layout class="QGridLayout" name="gridLayout">
                    <item row="0" column="1">
-                    <widget class="ctkDoubleSpinBox" name="seedRadiusDoubleSpinBox"/>
+                    <widget class="ctkDoubleSpinBox" name="seedRadiusDoubleSpinBox">
+                     <property name="maximum">
+                      <double>100.000000000000000</double>
+                     </property>
+                     <property name="value">
+                      <double>0.300000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetSeedRadius</string>
+                     </property>
+                    </widget>
                    </item>
                    <item row="0" column="0">
                     <widget class="QLabel" name="seedRadiusLabel">
@@ -504,13 +514,40 @@
                     </widget>
                    </item>
                    <item row="0" column="3">
-                    <widget class="ctkDoubleSpinBox" name="kthrDoubleSpinBox"/>
+                    <widget class="ctkDoubleSpinBox" name="kthrDoubleSpinBox">
+                     <property name="maximum">
+                      <double>10.000000000000000</double>
+                     </property>
+                     <property name="value">
+                      <double>0.600000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetKthr</string>
+                     </property>
+                    </widget>
                    </item>
                    <item row="1" column="1">
-                    <widget class="ctkDoubleSpinBox" name="stOneBlurFeatDoubleSpinBox"/>
+                    <widget class="ctkDoubleSpinBox" name="stOneBlurFeatDoubleSpinBox">
+                     <property name="maximum">
+                      <double>20.000000000000000</double>
+                     </property>
+                     <property name="value">
+                      <double>2.500000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetStageOneBlurFeature</string>
+                     </property>
+                    </widget>
                    </item>
                    <item row="1" column="3">
-                    <widget class="ctkDoubleSpinBox" name="stOneBlurAdvDoubleSpinBox"/>
+                    <widget class="ctkDoubleSpinBox" name="stOneBlurAdvDoubleSpinBox">
+                     <property name="maximum">
+                      <double>20.000000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetStageOneBlurAdvection</string>
+                     </property>
+                    </widget>
                    </item>
                    <item row="1" column="2">
                     <widget class="QLabel" name="stOneBlurAdvLabel">
@@ -543,7 +580,17 @@
                     </widget>
                    </item>
                    <item row="0" column="1">
-                    <widget class="ctkDoubleSpinBox" name="DoubleSpinBox_8"/>
+                    <widget class="ctkDoubleSpinBox" name="stOneExpRiseDoubleSpinBox">
+                     <property name="maximum">
+                      <double>10.000000000000000</double>
+                     </property>
+                     <property name="value">
+                      <double>0.250000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetExpRise</string>
+                     </property>
+                    </widget>
                    </item>
                    <item row="0" column="2">
                     <widget class="QLabel" name="label_10">
@@ -553,7 +600,17 @@
                     </widget>
                    </item>
                    <item row="0" column="3">
-                    <widget class="ctkDoubleSpinBox" name="DoubleSpinBox_7"/>
+                    <widget class="ctkDoubleSpinBox" name="stOneExpFallDoubleSpinBox">
+                     <property name="maximum">
+                      <double>10.000000000000000</double>
+                     </property>
+                     <property name="value">
+                      <double>0.500000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetExpFall</string>
+                     </property>
+                    </widget>
                    </item>
                    <item row="1" column="0">
                     <widget class="QLabel" name="label_9">
@@ -563,7 +620,20 @@
                     </widget>
                    </item>
                    <item row="1" column="1">
-                    <widget class="ctkDoubleSpinBox" name="DoubleSpinBox_6"/>
+                    <widget class="QSpinBox" name="stOneMaxItersSpinBox">
+                     <property name="minimum">
+                      <number>1</number>
+                     </property>
+                     <property name="maximum">
+                      <number>100000</number>
+                     </property>
+                     <property name="value">
+                      <number>2000</number>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetStageOneMaxIterations</string>
+                     </property>
+                    </widget>
                    </item>
                    <item row="1" column="2">
                     <widget class="QLabel" name="label_8">
@@ -573,7 +643,20 @@
                     </widget>
                    </item>
                    <item row="1" column="3">
-                    <widget class="ctkDoubleSpinBox" name="DoubleSpinBox_5"/>
+                    <widget class="ctkDoubleSpinBox" name="stOneMaxErrorDoubleSpinBox">
+                     <property name="decimals">
+                      <number>5</number>
+                     </property>
+                     <property name="maximum">
+                      <double>1.000000000000000</double>
+                     </property>
+                     <property name="value">
+                      <double>0.001000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetStageOneMaxError</string>
+                     </property>
+                    </widget>
                    </item>
                   </layout>
                  </widget>
@@ -601,7 +684,17 @@
                     </widget>
                    </item>
                    <item row="0" column="1">
-                    <widget class="ctkDoubleSpinBox" name="kUppDoubleSpinBox"/>
+                    <widget class="ctkDoubleSpinBox" name="kUppDoubleSpinBox">
+                     <property name="maximum">
+                      <double>10.000000000000000</double>
+                     </property>
+                     <property name="value">
+                      <double>0.800000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetKupp</string>
+                     </property>
+                    </widget>
                    </item>
                    <item row="0" column="2">
                     <widget class="QLabel" name="kLowLabel">
@@ -611,7 +704,17 @@
                     </widget>
                    </item>
                    <item row="0" column="3">
-                    <widget class="ctkDoubleSpinBox" name="kLowDoubleSpinBox"/>
+                    <widget class="ctkDoubleSpinBox" name="kLowDoubleSpinBox">
+                     <property name="maximum">
+                      <double>10.000000000000000</double>
+                     </property>
+                     <property name="value">
+                      <double>0.090000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetKlow</string>
+                     </property>
+                    </widget>
                    </item>
                    <item row="1" column="0">
                     <widget class="QLabel" name="stTwoBlurGeatLabel">
@@ -621,7 +724,17 @@
                     </widget>
                    </item>
                    <item row="1" column="1">
-                    <widget class="ctkDoubleSpinBox" name="stTwoBlurFeatDoubleSpinBox"/>
+                    <widget class="ctkDoubleSpinBox" name="stTwoBlurFeatDoubleSpinBox">
+                     <property name="maximum">
+                      <double>20.000000000000000</double>
+                     </property>
+                     <property name="value">
+                      <double>1.500000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetStageTwoBlurFeature</string>
+                     </property>
+                    </widget>
                    </item>
                    <item row="1" column="2">
                     <widget class="QLabel" name="stTwoblurAdvLabel">
@@ -631,7 +744,14 @@
                     </widget>
                    </item>
                    <item row="1" column="3">
-                    <widget class="ctkDoubleSpinBox" name="stTwoBlurAdvDoubleSpinBox"/>
+                    <widget class="ctkDoubleSpinBox" name="stTwoBlurAdvDoubleSpinBox">
+                     <property name="maximum">
+                      <double>20.000000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetStageTwoBlurAdvection</string>
+                     </property>
+                    </widget>
                    </item>
                   </layout>
                  </widget>
@@ -650,7 +770,20 @@
                     </widget>
                    </item>
                    <item row="0" column="1">
-                    <widget class="ctkDoubleSpinBox" name="maxItersDoubleSpinBox"/>
+                    <widget class="QSpinBox" name="stTwoMaxItersSpinBox">
+                     <property name="minimum">
+                      <number>1</number>
+                     </property>
+                     <property name="maximum">
+                      <number>100000</number>
+                     </property>
+                     <property name="value">
+                      <number>1000</number>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetStageTwoMaxIterations</string>
+                     </property>
+                    </widget>
                    </item>
                    <item row="0" column="2">
                     <widget class="QLabel" name="maxErrorLabel">
@@ -660,7 +793,20 @@
                     </widget>
                    </item>
                    <item row="0" column="3">
-                    <widget class="ctkDoubleSpinBox" name="maxErrorDoubleSpinBox"/>
+                    <widget class="ctkDoubleSpinBox" name="stTwoMaxErrorDoubleSpinBox">
+                     <property name="decimals">
+                      <number>5</number>
+                     </property>
+                     <property name="maximum">
+                      <double>1.000000000000000</double>
+                     </property>
+                     <property name="value">
+                      <double>0.000500000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetStageTwoMaxError</string>
+                     </property>
+                    </widget>
                    </item>
                   </layout>
                  </widget>

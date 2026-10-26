@@ -34,6 +34,7 @@ from SVSegmentationLib.contours import (
     get_lofting_parameters,
     get_or_create_segmentations_folder,
     list_contour_group_items,
+    set_contour_method,
 )
 from SVSegmentationLib.contour_io import read_legacy_ctgr_file, write_legacy_ctgr_file
 
@@ -44,11 +45,11 @@ SV_SEGMENTATION_UNDO_HISTORY_DEPTH = 6
 @dataclass(frozen=True)
 class ContourSnapshot:
     """A contour's type, world point positions (a markups contour's control points, or a polydata
-    contour's polyline points) and method, empty for a manual contour. A contour group's state is a dict
-    of these keyed by path point index, which is unique within a group."""
+    contour's polyline points) and method. A contour group's state is a dict of these keyed by path
+    point index, which is unique within a group."""
     contourType: str
     positions: tuple[tuple[float, float, float], ...]
-    method: str = ""
+    method: str
 
 
 #
@@ -267,6 +268,7 @@ class SVSegmentationParameterNode:
     smoothContour, fourierNumber - Fourier smoothing of automatic contours, and the modes kept.
     convertToSpline, controlPointNumber - conversion of automatic contours to SplinePolygons, and their control points.
     batchMode, batchList - automatic contouring at each path point of the list (e.g. "0:10:end").
+    levelSet* - level set parameters, with SimVascular's defaults.
     """
     inputPath: slicer.vtkMRMLMarkupsCurveNode
     inputVolume: vtkMRMLScalarVolumeNode
@@ -277,6 +279,20 @@ class SVSegmentationParameterNode:
     controlPointNumber: Annotated[int, WithinRange(5, 40)] = 10
     batchMode: bool = False
     batchList: str = ""
+    levelSetSeedRadius: float = 0.3
+    levelSetStageOneBlurFeature: float = 2.5
+    levelSetStageOneBlurAdvection: float = 0.0
+    levelSetKthr: float = 0.6
+    levelSetExpRise: float = 0.25
+    levelSetExpFall: float = 0.5
+    levelSetStageOneMaxIterations: int = 2000
+    levelSetStageOneMaxError: float = 0.001
+    levelSetStageTwoBlurFeature: float = 1.5
+    levelSetStageTwoBlurAdvection: float = 0.0
+    levelSetKupp: float = 0.8
+    levelSetKlow: float = 0.09
+    levelSetStageTwoMaxIterations: int = 1000
+    levelSetStageTwoMaxError: float = 0.0005
 
 
 #
@@ -1165,6 +1181,9 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def onCreateAutomatedContourButtonClicked(self) -> None:
         """Creates a threshold or level set contour at the current path point, or toggles interactive
         threshold mode."""
+        if self.ui.levelSetRadioButton.checked:
+            self._createLevelSetContour()
+            return
         if not self.ui.thresholdRadioButton.checked:
             return
         if self.ui.createContourPushButton.checkable:
@@ -1175,7 +1194,6 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def _createThresholdContour(self, seed) -> None:
         """Creates the threshold contour at the current path point closest to seed (u, v), at the
         slider's value."""
-        parameterNode = self._parameterNode
         pathPointIndex = int(self.ui.resliceDoubleSlider.value)
         with slicer.util.tryWithErrorDisplay(_("Failed to create the contour."), waitCursor=True):
             contourNode = self.logic.createThresholdContour(
@@ -1184,10 +1202,47 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 self._currentInputVolume(),
                 pathPointIndex,
                 self.ui.presetSliderWidget.value,
-                parameterNode.resliceSize,
-                numModes=parameterNode.fourierNumber if parameterNode.smoothContour else 0,
-                numControlPoints=parameterNode.controlPointNumber if parameterNode.convertToSpline else 0,
+                self._parameterNode.resliceSize,
+                numModes=self._parameterNode.fourierNumber if self._parameterNode.smoothContour else 0,
+                numControlPoints=self._parameterNode.controlPointNumber if self._parameterNode.convertToSpline else 0,
                 seed=seed,
+            )
+            if contourNode is None:
+                slicer.util.warningDisplay(f"No contour found at path point {pathPointIndex}.")
+                return
+            self._recordContourEdit()
+            self._updateLoftPreview()
+            self.ui.contourGroupSHTreeView.setCurrentNode(contourNode)
+
+    def _createLevelSetContour(self) -> None:
+        """Creates the level set contour at the current path point."""
+        pathPointIndex = int(self.ui.resliceDoubleSlider.value)
+        levelSetParameters = {
+            "radius": self._parameterNode.levelSetSeedRadius,
+            "sigma_feature1": self._parameterNode.levelSetStageOneBlurFeature,
+            "sigma_advection1": self._parameterNode.levelSetStageOneBlurAdvection,
+            "kc": self._parameterNode.levelSetKthr,
+            "exp_rising": self._parameterNode.levelSetExpRise,
+            "exp_falling": self._parameterNode.levelSetExpFall,
+            "max_iterations1": self._parameterNode.levelSetStageOneMaxIterations,
+            "max_error1": self._parameterNode.levelSetStageOneMaxError,
+            "sigma_feature2": self._parameterNode.levelSetStageTwoBlurFeature,
+            "sigma_advection2": self._parameterNode.levelSetStageTwoBlurAdvection,
+            "kupp": self._parameterNode.levelSetKupp,
+            "klow": self._parameterNode.levelSetKlow,
+            "max_iterations2": self._parameterNode.levelSetStageTwoMaxIterations,
+            "max_error2": self._parameterNode.levelSetStageTwoMaxError,
+        }
+        with slicer.util.tryWithErrorDisplay(_("Failed to create the contour."), waitCursor=True):
+            contourNode = self.logic.createLevelSetContour(
+                self._currentContourGroup(),
+                self._currentPathNode,
+                self._currentInputVolume(),
+                pathPointIndex,
+                self._parameterNode.resliceSize,
+                levelSetParameters,
+                numModes=self._parameterNode.fourierNumber if self._parameterNode.smoothContour else 0,
+                numControlPoints=self._parameterNode.controlPointNumber if self._parameterNode.convertToSpline else 0,
             )
             if contourNode is None:
                 slicer.util.warningDisplay(f"No contour found at path point {pathPointIndex}.")
@@ -1542,7 +1597,7 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
             int(node.GetAttribute("SVSegmentation.PathPointIndex")): ContourSnapshot(
                 contourType=node.GetAttribute("SVSegmentation.ContourType"),
                 positions=tuple(self._contourPoints(node)),
-                method=node.GetAttribute("SVSegmentation.ContourMethod") or "",
+                method=node.GetAttribute("SVSegmentation.ContourMethod"),
             )
             for node in find_group_contour_nodes(shNode.GetItemName(groupItemID))
         }
@@ -1570,23 +1625,15 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
                     for position in target.positions:
                         vtkPoints.InsertNextPoint(*position)
                     node.SetControlPointPositionsWorld(vtkPoints)
-            self._setContourMethod(node, target.method)
+            set_contour_method(node, target.method)
         for pathPointIndex, contour in snapshot.items():
             if pathPointIndex in current and current[pathPointIndex].contourType == contour.contourType:
                 continue
             contourNode = self._createContourWithPoints(
                 groupItemID, pathNode, ContourType(contour.contourType), contour.positions, pathPointIndex
             )
-            self._setContourMethod(contourNode, contour.method)
+            set_contour_method(contourNode, contour.method)
         return changed[0] if changed else None
-
-    @staticmethod
-    def _setContourMethod(contourNode, method: str) -> None:
-        """Sets a contour's SVSegmentation.ContourMethod, or removes it for a manual contour."""
-        if method:
-            contourNode.SetAttribute("SVSegmentation.ContourMethod", method)
-        else:
-            contourNode.RemoveAttribute("SVSegmentation.ContourMethod")
 
     def undoHistory(self, groupItemID: int) -> UndoHistory:
         """The group's undo/redo history, created on first use. Its undo/redo return the lowest path
@@ -1609,7 +1656,7 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         boundary, then moving its control points, or a polydata contour's polyline points, onto the
         filtered curve.
 
-        A contour with a method gets " + Smoothed" appended to it.
+        The contour's method gets " + Smoothed" appended to it.
         """
         fftSampleCount = 2048  # cvMath::smoothCurve's numInterpPts
 
@@ -1641,7 +1688,7 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
             for i, position in enumerate(smoothed):
                 contourNode.SetNthControlPointPositionWorld(i, *position)
         method = contourNode.GetAttribute("SVSegmentation.ContourMethod")
-        if method and "Smoothed" not in method:
+        if "Smoothed" not in method:
             contourNode.SetAttribute("SVSegmentation.ContourMethod", f"{method} + Smoothed")
         contourNode.EndModify(wasModifying)
 
@@ -1664,24 +1711,64 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         Returns the contour node, or None if no contour is found."""
         frame = slicer.util.getModuleLogic("SVPathPlanning").get_path_point(pathNode, pathPointIndex)
         pointsUV = self._thresholdContourPoints(reslice_image(volumeNode, frame, resliceSize), thresholdValue, seed)
+        return self._addAutomaticContour(
+            groupItemID, pathNode, pathPointIndex, pointsUV, "Threshold", numModes, numControlPoints
+        )
+
+    def createLevelSetContour(
+        self,
+        groupItemID: int,
+        pathNode,
+        volumeNode,
+        pathPointIndex: int,
+        resliceSize: float,
+        levelSetParameters: dict,
+        numModes: int = 0,
+        numControlPoints: int = 0,
+    ) -> "slicer.vtkMRMLMarkupsNode | slicer.vtkMRMLModelNode | None":
+        """Contours volumeNode with SimVascular's two stage level set, seeded at the path point at
+        pathPointIndex on its reslice plane, replacing the group's contour there. levelSetParameters are
+        the keyword arguments of sv.segmentation.level_set.
+        Returns the contour node, or None if no contour is found."""
+        import sv
+
+        frame = slicer.util.getModuleLogic("SVPathPlanning").get_path_point(pathNode, pathPointIndex)
+        image = reslice_image(volumeNode, frame, resliceSize)
+        pointsUV = np.array(sv.segmentation.level_set(image, **levelSetParameters), dtype=float).reshape(-1, 2)
+        return self._addAutomaticContour(
+            groupItemID, pathNode, pathPointIndex, pointsUV, "LevelSet", numModes, numControlPoints
+        )
+
+    def _addAutomaticContour(
+        self, groupItemID: int, pathNode, pathPointIndex: int, pointsUV, method: str, numModes: int, numControlPoints: int
+    ) -> "slicer.vtkMRMLMarkupsNode | slicer.vtkMRMLModelNode | None":
+        """Replaces the group's contour at pathPointIndex with a polydata contour through pointsUV, with
+        the given method, then smooths and converts it to a SplinePolygon if asked. Returns None for
+        fewer than 3 points."""
+        # A curve with fewer than 3 points cannot enclose an area, so it is not a valid contour.
         if len(pointsUV) < 3:
             return None
+        
+        # Remove any existing contour at that path point
         existingContourNode = self.findContourAtPathPoint(groupItemID, pathPointIndex)
         if existingContourNode is not None:
             slicer.mrmlScene.RemoveNode(existingContourNode)
+        # Places the (u, v) points on the path point's plane in world coordinates.
         polyDataContourNode = self.pasteContourPointsInPathFrame(
             groupItemID, pathNode, ContourType.POLYDATA, pointsUV, pathPointIndex
         )
-        polyDataContourNode.SetAttribute("SVSegmentation.ContourMethod", "Threshold")
+        set_contour_method(polyDataContourNode, method)
+        # Smoothing appends " + Smoothed" to the method.
         if numModes:
             self.smoothContour(polyDataContourNode, numModes)
         if not numControlPoints:
             return polyDataContourNode
+        # The conversion makes a new node, so the method is carried over to it.
         method = polyDataContourNode.GetAttribute("SVSegmentation.ContourMethod")
         splineContourNode = self.convertContour(
             groupItemID, polyDataContourNode, pathNode, ContourType.SPLINE_POLYGON, numControlPoints
         )
-        splineContourNode.SetAttribute("SVSegmentation.ContourMethod", method)
+        set_contour_method(splineContourNode, method)
         return splineContourNode
 
     def showThresholdPreview(self, image, frame=None, thresholdValue: float = 0.0, seed=(0.0, 0.0)) -> None:

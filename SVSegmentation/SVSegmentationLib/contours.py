@@ -118,6 +118,22 @@ def get_lofting_parameters(groupItemID: int) -> dict[str, str]:
     }
 
 
+def set_contour_method(contourNode, method: str) -> None:
+    """Sets a contour's SVSegmentation.ContourMethod and names the contour after it: LevelSet, Threshold
+    or ML, the type for Manual, and Legacy for any other method SimVascular recorded."""
+    contourNode.SetAttribute("SVSegmentation.ContourMethod", method)
+    baseMethod = method.split(" + ")[0]
+    if baseMethod in ("LevelSet", "Threshold", "ML"):
+        label = baseMethod
+    elif baseMethod == "Manual":
+        label = contourNode.GetAttribute("SVSegmentation.ContourType")
+    else:
+        label = "Legacy"
+    groupName = contourNode.GetAttribute("SVSegmentation.ContourGroupName")
+    pathPointIndex = contourNode.GetAttribute("SVSegmentation.PathPointIndex")
+    contourNode.SetName(f"{groupName}_{pathPointIndex}_{label}")
+
+
 def create_contour_node(
     groupItemID: int, contourType: ContourType, pathPointIndex: int
 ) -> "slicer.vtkMRMLMarkupsNode | slicer.vtkMRMLModelNode":
@@ -134,6 +150,7 @@ def create_contour_node(
     contourNode.SetAttribute("SVSegmentation.ContourGroupName", groupName)
     contourNode.SetAttribute("SVSegmentation.ContourType", contourType.value)
     contourNode.SetAttribute("SVSegmentation.PathPointIndex", str(pathPointIndex))
+    contourNode.SetAttribute("SVSegmentation.ContourMethod", "Manual")
     contourNode.CreateDefaultDisplayNodes()
     displayNode = contourNode.GetDisplayNode()
     if contourType == ContourType.POLYDATA:
