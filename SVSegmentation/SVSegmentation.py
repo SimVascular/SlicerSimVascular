@@ -936,6 +936,16 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         self.ui.contourGroupSHTreeView.setRootItem(groupItemID or shNode.GetInvalidItemID())
 
+    def _hideContourTreeColumns(self) -> None:
+        """Hides the contour list's visibility, ID, color, transform and description columns, which the
+        tree shows again when contours are added to an empty group."""
+        tree = self.ui.contourGroupSHTreeView
+        tree.visibilityColumnVisible = False
+        tree.idColumnVisible = False
+        tree.colorColumnVisible = False
+        tree.transformColumnVisible = False
+        tree.descriptionColumnVisible = False
+
     def _syncVisibilityPathCheckBox(self, caller=None, event=None) -> None:
         """Reflects the current path node's display visibility in visibilityPathCheckBox,
         without re-triggering onVisibilityPathCheckBoxToggled."""
@@ -1169,6 +1179,8 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._placingContourNode = contourNode
 
         self.ui.contourGroupSHTreeView.setCurrentNode(contourNode)
+        if slicer.mrmlScene.GetSubjectHierarchyNode().GetNumberOfItemChildren(groupItemID) == 1:
+            self._hideContourTreeColumns()
 
         selectionNode = slicer.app.applicationLogic().GetSelectionNode()
         selectionNode.SetReferenceActivePlaceNodeID(contourNode.GetID())
@@ -1208,6 +1220,8 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def _createAutomaticContours(self, pathPointIndices: list[int], createContour) -> None:
         """Creates a contour at each path point with createContour, records them as one undo step and
         selects the last one. A missing contour is reported only for a single path point."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        groupWasEmpty = shNode.GetNumberOfItemChildren(self._currentContourGroup()) == 0
         contourNode = None
         with slicer.util.tryWithErrorDisplay(_("Failed to create the contour."), waitCursor=True):
             for pathPointIndex in pathPointIndices:
@@ -1221,6 +1235,8 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # New contours are shown in 2D; this hides those at other path points.
         self._updateReslice()
         self.ui.contourGroupSHTreeView.setCurrentNode(contourNode)
+        if groupWasEmpty:
+            self._hideContourTreeColumns()
 
     def _createThresholdContour(self, pathPointIndex: int, seed):
         """Creates the threshold contour at pathPointIndex closest to seed (u, v), at the slider's value."""

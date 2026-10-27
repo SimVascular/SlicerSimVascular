@@ -227,9 +227,6 @@
           <property name="dragDropMode">
            <enum>QAbstractItemView::NoDragDrop</enum>
           </property>
-          <property name="showRootItem">
-           <bool>true</bool>
-          </property>
           <property name="levelFilter">
            <stringlist notr="true"/>
           </property>
@@ -249,6 +246,9 @@
            <bool>false</bool>
           </property>
           <property name="transformColumnVisible">
+           <bool>false</bool>
+          </property>
+          <property name="descriptionColumnVisible">
            <bool>false</bool>
           </property>
           <property name="pluginAllowList">
