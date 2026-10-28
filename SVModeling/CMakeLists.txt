@@ -11,6 +11,8 @@ set(MODULE_PYTHON_SCRIPTS
 
 set(MODULE_PYTHON_RESOURCES
   Resources/Icons/${MODULE_NAME}.png
+  Resources/Icons/SlicerUndo.png
+  Resources/Icons/SlicerRedo.png
   Resources/UI/${MODULE_NAME}.ui
   )
 

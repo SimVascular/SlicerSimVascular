@@ -13,6 +13,7 @@ from slicer.ScriptedLoadableModule import *
 from slicer.util import VTKObservationMixin
 from slicer.parameterNodeWrapper import parameterNodeWrapper
 
+from SVHomeLib.undo_history import UndoHistory
 from SVSegmentationLib.contours import LOFTING_PARAMETER_DEFAULTS, get_lofting_parameters
 from SVSegmentationLib.lofting import fill_holes, loft_contour_group
 from SVSegmentationLib.lofting_parameters_dialog import LoftingParametersDialog
@@ -24,6 +25,8 @@ from SVModelingLib.models import (
     set_model_node_attributes,
     updateFaceColorTable,
 )
+
+SV_MODELING_UNDO_HISTORY_DEPTH = 6
 
 
 #
@@ -198,6 +201,11 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # Connections
         self.ui.inputModelSelector.currentNodeChanged.connect(self._updateModelDetails)
         self.ui.inputModelSelector.nodeAddedByUser.connect(self.onModelNodeAddedByUser)
+        self.ui.inputModelSelector.currentNodeChanged.connect(self._resetUndoHistory)
+        self.ui.undoToolButton.setIcon(qt.QIcon(self.resourcePath("Icons/SlicerUndo.png")))
+        self.ui.redoToolButton.setIcon(qt.QIcon(self.resourcePath("Icons/SlicerRedo.png")))
+        self.ui.undoToolButton.clicked.connect(self.onUndoButtonClicked)
+        self.ui.redoToolButton.clicked.connect(self.onRedoButtonClicked)
         self.ui.modelVisibilityCheckBox.toggled.connect(self.onModelVisibilityToggled)
         self.ui.modelOpacitySliderWidget.valueChanged.connect(self.onModelOpacityChanged)
         self.ui.modelRepresentationComboBox.currentIndexChanged.connect(self.onModelRepresentationChanged)
@@ -303,6 +311,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def onSceneStartClose(self, caller, event) -> None:
         """Called just before the scene is closed."""
         self._hideHelperNodes()
+        self.logic.clear_undo_history()
         # Parameter node will be reset, do not use it anymore
         self.setParameterNode(None)
 
@@ -387,6 +396,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._updateLocalOpsButtons()
         self._updateTrimControls()
         self._updateCenterlinesControls()
+        self._updateUndoRedoButtonStates()
 
     def onModelDisplayNodeModified(self, caller=None, event=None) -> None:
         self._updateModelDisplayControls()
@@ -400,7 +410,32 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _refreshModelDetails(self) -> None:
         self._modelDetailsRefreshScheduled = False
+        modelNode = self.ui.inputModelSelector.currentNode()
+        # Each change to the surface is an undo step. After an undo or redo, the state is the history's
+        # baseline, so no step is added.
+        if modelNode:
+            self.logic.undo_history(modelNode).record()
         self._updateModelDetails()
+
+    def _resetUndoHistory(self, modelNode) -> None:
+        """Takes the selected model's current state as the baseline of its undo history."""
+        if modelNode:
+            self.logic.undo_history(modelNode).reset()
+        self._updateUndoRedoButtonStates()
+
+    def _updateUndoRedoButtonStates(self) -> None:
+        modelNode = self.ui.inputModelSelector.currentNode()
+        history = self.logic.undo_history(modelNode) if modelNode else None
+        self.ui.undoToolButton.enabled = history is not None and history.canUndo()
+        self.ui.redoToolButton.enabled = history is not None and history.canRedo()
+
+    def onUndoButtonClicked(self) -> None:
+        self.logic.undo_history(self.ui.inputModelSelector.currentNode()).undo()
+        self._updateUndoRedoButtonStates()
+
+    def onRedoButtonClicked(self) -> None:
+        self.logic.undo_history(self.ui.inputModelSelector.currentNode()).redo()
+        self._updateUndoRedoButtonStates()
 
     def _updateModelDisplayControls(self) -> None:
         """Shows the selected model's visibility, opacity and representation in the Display controls.
@@ -1054,6 +1089,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         # model it is shown on.
         self.highlightColorTableNode = None
         self.highlightedModelNode = None
+        self._undoHistories: dict[str, UndoHistory] = {}
 
     def getParameterNode(self):
         return SVModelingParameterNode(super().getParameterNode())
@@ -1171,6 +1207,45 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
             "separateFaceIDs": separateFaceIDs,
             "capFaceIDs": capFaceIDs,
         }
+
+    @staticmethod
+    def snapshot_model(modelNode) -> tuple:
+        """Returns modelNode's surface, faces and SVModeling.* attributes, as restore_model takes them.
+        The face types attribute is part of the faces. Operations set a new surface rather than
+        editing it, so the surface is kept by reference."""
+        attributes = {
+            name: modelNode.GetAttribute(name)
+            for name in modelNode.GetAttributeNames()
+            if name.startswith("SVModeling.") and name != "SVModeling.FaceTypes"
+        }
+        return modelNode.GetPolyData(), getModelFaceSettings(modelNode), attributes
+
+    @staticmethod
+    def restore_model(modelNode, snapshot: tuple) -> None:
+        """Sets modelNode's surface, faces and SVModeling.* attributes to a snapshot_model snapshot."""
+        surface, faces, attributes = snapshot
+        for name in modelNode.GetAttributeNames():
+            if name.startswith("SVModeling.") and name != "SVModeling.FaceTypes":
+                modelNode.RemoveAttribute(name)
+        for name, value in attributes.items():
+            modelNode.SetAttribute(name, value)
+        modelNode.SetAndObservePolyData(surface)
+        modelNode.CreateDefaultDisplayNodes()
+        updateFaceColorTable(modelNode, faces)
+
+    def undo_history(self, modelNode) -> UndoHistory:
+        """modelNode's undo/redo history of model operations, created on first use."""
+        key = modelNode.GetID()
+        if key not in self._undoHistories:
+            self._undoHistories[key] = UndoHistory(
+                lambda: self.snapshot_model(modelNode),
+                lambda snapshot: self.restore_model(modelNode, snapshot),
+                depth=SV_MODELING_UNDO_HISTORY_DEPTH,
+            )
+        return self._undoHistories[key]
+
+    def clear_undo_history(self) -> None:
+        self._undoHistories.clear()
 
     # Model operations. Each works on a copy of the model's surface from _get_surface_and_faces and
     # writes the result back with _update_model_node_surface, so the model is unchanged if it raises.
