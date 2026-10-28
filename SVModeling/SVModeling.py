@@ -13,7 +13,7 @@ from slicer.ScriptedLoadableModule import *
 from slicer.util import VTKObservationMixin
 from slicer.parameterNodeWrapper import parameterNodeWrapper
 
-from SVHomeLib.undo_history import UndoHistory
+from SVHomeLib.undo_history import UndoHistory, set_slicer_undo_shortcut_enabled
 from SVSegmentationLib.contours import LOFTING_PARAMETER_DEFAULTS, get_lofting_parameters
 from SVSegmentationLib.lofting import fill_holes, loft_contour_group
 from SVSegmentationLib.lofting_parameters_dialog import LoftingParametersDialog
@@ -178,6 +178,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._parameterNodeGuiTag = None
         # Whether a refresh of the model's details is already scheduled.
         self._modelDetailsRefreshScheduled = False
+        self._shortcuts = []
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -291,15 +292,18 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def cleanup(self) -> None:
         """Called when the application closes and the module widget is destroyed."""
+        self._unregisterShortcuts()
         self.removeObservers()
 
     def enter(self) -> None:
         """Called each time the user opens this module."""
         # Make sure parameter node exists and observed
         self.initializeParameterNode()
+        self._registerShortcuts()
 
     def exit(self) -> None:
         """Called each time the user opens a different module."""
+        self._unregisterShortcuts()
         # Faces are highlighted, and the trim plane and boxes shown, only while this module is shown.
         self.ui.faceListTableWidget.clearSelection()
         self._hideHelperNodes()
@@ -307,6 +311,25 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if self._parameterNode:
             self._parameterNode.disconnectGui(self._parameterNodeGuiTag)
             self._parameterNodeGuiTag = None
+
+    def _registerShortcuts(self) -> None:
+        """Registers the Ctrl+Z undo shortcut, scoped to this module."""
+        self._unregisterShortcuts()
+        set_slicer_undo_shortcut_enabled(False)
+        shortcut = qt.QShortcut(slicer.util.mainWindow())
+        shortcut.setKey(qt.QKeySequence("Ctrl+Z"))
+        shortcut.connect("activated()", self.ui.undoToolButton.click)
+        self._shortcuts.append(shortcut)
+
+    def _unregisterShortcuts(self) -> None:
+        """Tears down shortcuts created by _registerShortcuts()."""
+        if self._shortcuts:
+            set_slicer_undo_shortcut_enabled(True)
+        for shortcut in self._shortcuts:
+            shortcut.disconnect("activated()")
+            shortcut.setParent(None)
+            shortcut.deleteLater()
+        self._shortcuts = []
 
     def onSceneStartClose(self, caller, event) -> None:
         """Called just before the scene is closed."""

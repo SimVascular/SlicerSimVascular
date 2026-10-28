@@ -15,7 +15,7 @@ from slicer.parameterNodeWrapper import (
     parameterNodeWrapper,
 )
 from SVHomeLib.custom_layouts import RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML
-from SVHomeLib.undo_history import UndoHistory
+from SVHomeLib.undo_history import UndoHistory, set_slicer_undo_shortcut_enabled
 from SVPathPlanningLib.reslice import (
     CurveFramePoint,
     closest_curve_point_index,
@@ -408,7 +408,9 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             ("Del", self.onDeleteButtonClicked),
             ("Ctrl+D", self.onDeleteButtonClicked),
             ("Ctrl+A", self.onAddButtonClicked),
+            ("Ctrl+Z", self.ui.undoToolButton.click),
         ]
+        set_slicer_undo_shortcut_enabled(False)
         for keySequence, callback in shortcutBindings:
             shortcut = qt.QShortcut(slicer.util.mainWindow())
             shortcut.setKey(qt.QKeySequence(keySequence))
@@ -417,6 +419,8 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _unregisterShortcuts(self) -> None:
         """Tears down shortcuts created by _registerShortcuts()."""
+        if self._shortcuts:
+            set_slicer_undo_shortcut_enabled(True)
         for shortcut in self._shortcuts:
             shortcut.disconnect("activated()")
             shortcut.setParent(None)

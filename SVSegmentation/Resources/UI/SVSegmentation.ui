@@ -327,7 +327,7 @@
              <item>
               <widget class="QToolButton" name="undoToolButton">
                <property name="toolTip">
-                <string>Undo the last contour edit for this group.</string>
+                <string>Undo the last contour edit for this group. (Shortcut: Ctrl+Z)</string>
                </property>
               </widget>
              </item>

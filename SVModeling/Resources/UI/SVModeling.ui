@@ -113,7 +113,7 @@
      <item>
       <widget class="QToolButton" name="undoToolButton">
        <property name="toolTip">
-        <string>Undo the last model operation.</string>
+        <string>Undo the last model operation. (Shortcut: Ctrl+Z)</string>
        </property>
       </widget>
      </item>

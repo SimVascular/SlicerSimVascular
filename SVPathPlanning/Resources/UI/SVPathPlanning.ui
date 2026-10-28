@@ -360,7 +360,7 @@
           <item>
            <widget class="QToolButton" name="undoToolButton">
             <property name="toolTip">
-             <string>Undo the last control point edit for this path.</string>
+             <string>Undo the last control point edit for this path. (Shortcut: Ctrl+Z)</string>
             </property>
            </widget>
           </item>

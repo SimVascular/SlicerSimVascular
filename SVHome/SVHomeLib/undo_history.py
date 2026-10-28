@@ -1,5 +1,15 @@
 """Undo/redo history shared by the SimVascular modules."""
 
+import qt
+import slicer
+
+
+def set_slicer_undo_shortcut_enabled(enabled: bool) -> None:
+    """Gives Slicer's Edit > Undo action its Ctrl+Z shortcut back, or takes it away while a module binds
+    Ctrl+Z to its own undo, since two shortcuts with the same key make both ambiguous and neither fires."""
+    undoAction = slicer.util.mainWindow().findChild(qt.QAction, "EditUndoAction")
+    undoAction.setShortcut(qt.QKeySequence("Ctrl+Z" if enabled else ""))
+
 
 class UndoHistory:
     """Bounded undo/redo history of one object's state.

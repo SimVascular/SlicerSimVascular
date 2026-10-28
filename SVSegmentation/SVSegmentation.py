@@ -19,7 +19,7 @@ from slicer.parameterNodeWrapper import (
 
 from slicer import vtkMRMLScalarVolumeNode
 from SVHomeLib.custom_layouts import RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML
-from SVHomeLib.undo_history import UndoHistory
+from SVHomeLib.undo_history import UndoHistory, set_slicer_undo_shortcut_enabled
 from SVPathPlanningLib.reslice import get_curve_points, reslice_image
 from SVSegmentationLib.contours import (
     ContourType,
@@ -343,7 +343,9 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             ("Del", self.onDeleteContourButtonClicked),
             ("Ctrl+D", self.onDeleteContourButtonClicked),
             ("Esc", self._stopContourPlacement),
+            ("Ctrl+Z", self.ui.undoToolButton.click),
         ]
+        set_slicer_undo_shortcut_enabled(False)
         for keySequence, callback in shortcutBindings:
             shortcut = qt.QShortcut(slicer.util.mainWindow())
             shortcut.setKey(qt.QKeySequence(keySequence))
@@ -352,6 +354,8 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _unregisterShortcuts(self) -> None:
         """Tears down shortcuts created by _registerShortcuts()."""
+        if self._shortcuts:
+            set_slicer_undo_shortcut_enabled(True)
         for shortcut in self._shortcuts:
             shortcut.disconnect("activated()")
             shortcut.setParent(None)
