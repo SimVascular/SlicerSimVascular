@@ -518,14 +518,14 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             return
         check = None
         with slicer.util.tryWithErrorDisplay(_("Failed to create model."), waitCursor=True):
-            check = self.logic.generatePolydataModel(modelNode, usedGroupItemIDs, numSamplingPts, uniformParameters)
+            check = self.logic.generate_polydata_model(modelNode, usedGroupItemIDs, numSamplingPts, uniformParameters)
         if check is None or not (check["pieces"] or check["capFaceIDs"]):
             return
         # After the face list is rebuilt for the new surface.
         qt.QTimer.singleShot(0, lambda: self._showModelProblems(modelNode, check))
 
     def _showModelProblems(self, modelNode, check: dict) -> None:
-        """Selects the faces to check that generatePolydataModel returned in check, and lists them in a
+        """Selects the faces to check that generate_polydata_model returned in check, and lists them in a
         warning."""
         # Populate warning message if the unioned model is in separate pieces or has more caps than expected.
         # Select the faces to check in the face list.
@@ -636,7 +636,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 return None
         return {
             "faceIDs": self._selectedFaceIDs(),
-            "roiNode": self.logic.getLocalRegionBox() if self.ui.regionBoxCheckBox.checked else None,
+            "roiNode": self.logic.get_local_region_box() if self.ui.regionBoxCheckBox.checked else None,
             "blendRadii": blendRadii,
         }
 
@@ -694,7 +694,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def onCutByPlaneButtonClicked(self, above: bool) -> None:
         with slicer.util.tryWithErrorDisplay(_("Failed to cut the model."), waitCursor=True):
             self.logic.cut_by_plane(
-                self.ui.inputModelSelector.currentNode(), self.logic.getTrimNode("vtkMRMLMarkupsPlaneNode"), above
+                self.ui.inputModelSelector.currentNode(), self.logic.get_trim_node("vtkMRMLMarkupsPlaneNode"), above
             )
 
     def onExtractCenterlinesButtonClicked(self) -> None:
@@ -707,7 +707,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         renames and visibility changes made anywhere."""
         self.removeObservers(self._updateCenterlinesControls)
         modelNode = self.ui.inputModelSelector.currentNode()
-        centerlinesNode = self.logic.getCenterlinesNode(modelNode) if modelNode else None
+        centerlinesNode = self.logic.get_centerlines_node(modelNode) if modelNode else None
         displayNode = centerlinesNode.GetDisplayNode() if centerlinesNode else None
         if modelNode:
             for event in (
@@ -724,13 +724,13 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onCenterlinesVisibilityToggled(self, visible: bool) -> None:
         modelNode = self.ui.inputModelSelector.currentNode()
-        centerlinesNode = self.logic.getCenterlinesNode(modelNode) if modelNode else None
+        centerlinesNode = self.logic.get_centerlines_node(modelNode) if modelNode else None
         if centerlinesNode and centerlinesNode.GetDisplayNode():
             centerlinesNode.GetDisplayNode().SetVisibility(visible)
 
     def onCutByBoxButtonClicked(self) -> None:
         with slicer.util.tryWithErrorDisplay(_("Failed to cut the model."), waitCursor=True):
-            self.logic.cut_by_box(self.ui.inputModelSelector.currentNode(), self.logic.getTrimNode("vtkMRMLMarkupsROINode"))
+            self.logic.cut_by_box(self.ui.inputModelSelector.currentNode(), self.logic.get_trim_node("vtkMRMLMarkupsROINode"))
 
     def _blendParameterSpinBoxes(self) -> dict:
         """The Blend panel's spin box for each BLEND_PARAMETER_DEFAULTS name."""
@@ -924,39 +924,39 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def onRegionBoxToggled(self, checked: bool) -> None:
         """Shows or hides the Local Ops region box."""
         if checked:
-            self.logic.showLocalRegionBox(self.ui.inputModelSelector.currentNode())
+            self.logic.show_local_region_box(self.ui.inputModelSelector.currentNode())
         else:
-            self.logic.hideLocalRegionBox()
+            self.logic.hide_local_region_box()
         self._updateLocalOpsButtons()
 
     def onShowPlaneToggled(self, checked: bool) -> None:
         """Shows or hides the trim plane."""
         if checked:
-            self.logic.showTrimPlane(
+            self.logic.show_trim_plane(
                 self.ui.inputModelSelector.currentNode(),
                 self._trimPathNode(self.ui.selectPathByPlaneComboBox),
                 int(self.ui.pathByPlaneSliderWidget.value),
             )
         else:
-            self.logic.hideTrimPlane()
+            self.logic.hide_trim_plane()
         self._updateTrimControls()
 
     def onShowBoxToggled(self, checked: bool) -> None:
         """Shows or hides the trim box."""
         if checked:
-            self.logic.showTrimBox(
+            self.logic.show_trim_box(
                 self.ui.inputModelSelector.currentNode(),
                 self._trimPathNode(self.ui.selectPathByBoxComboBox),
                 int(self.ui.pathByBoxSliderWidget.value),
             )
         else:
-            self.logic.hideTrimBox()
+            self.logic.hide_trim_box()
         self._updateTrimControls()
 
     def _placeTrimPlane(self, *args) -> None:
         """Places the trim plane, while shown, on the path point at the slider."""
         if self.ui.showPlaneCheckBox.checked:
-            self.logic.placeTrimPlane(
+            self.logic.place_trim_plane(
                 self.ui.inputModelSelector.currentNode(),
                 self._trimPathNode(self.ui.selectPathByPlaneComboBox),
                 int(self.ui.pathByPlaneSliderWidget.value),
@@ -965,7 +965,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def _placeTrimBox(self, *args) -> None:
         """Places the trim box, while shown, on the path point at the slider."""
         if self.ui.showBoxCheckBox.checked:
-            self.logic.placeTrimBox(
+            self.logic.place_trim_box(
                 self.ui.inputModelSelector.currentNode(),
                 self._trimPathNode(self.ui.selectPathByBoxComboBox),
                 int(self.ui.pathByBoxSliderWidget.value),
@@ -1117,18 +1117,18 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
     def getParameterNode(self):
         return SVModelingParameterNode(super().getParameterNode())
 
-    def readLegacyModel(self, vtpPath, projectItemID: int):
+    def read_legacy_model(self, vtpPath, projectItemID: int):
         """Load a SimVascular PolyData model's .vtp surface, with the .mdl file next to it, as a model
         node of the project at projectItemID, returning the node. SVHome calls this while loading a
         legacy project."""
         return read_legacy_model_file(vtpPath, projectItemID)
 
-    def writeLegacyModel(self, modelNode, vtpPath) -> None:
+    def write_legacy_model(self, modelNode, vtpPath) -> None:
         """Write a model node out as a SimVascular .vtp surface with the .mdl file next to it. SVHome
         calls this while saving a legacy project."""
         write_legacy_model_file(modelNode, vtpPath)
 
-    def generatePolydataModel(
+    def generate_polydata_model(
         self, modelNode, groupItemIDs: list[int], numSamplingPts: int, uniformParameters: dict[str, str] | None = None
     ) -> dict:
         """Lofts each contour group into a capped vessel surface, unions them, and sets the result as
@@ -1775,7 +1775,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
 
     def extract_centerlines(self, modelNode, sourceFaceIDs: list[int]):
         """Computes the centerlines of modelNode from the caps in sourceFaceIDs to every other cap, and
-        returns the model node holding them (see getCenterlinesNode). The model is unchanged.
+        returns the model node holding them (see get_centerlines_node). The model is unchanged.
 
         As in SimVascular, sv.modeling.PolyData.compute_centerlines removes the caps, caps each opening
         again with a point at its center and runs VMTK's centerlines between those points.
@@ -1796,7 +1796,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
             [int(faceID) for faceID in sourceFaceIDs], targetFaceIDs, use_face_ids=True
         )
 
-        centerlinesNode = self.getCenterlinesNode(modelNode)
+        centerlinesNode = self.get_centerlines_node(modelNode)
         if centerlinesNode is None:
             centerlinesNode = slicer.mrmlScene.AddNewNodeByClass(
                 "vtkMRMLModelNode", f"{modelNode.GetName()} centerlines"
@@ -1813,7 +1813,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         return centerlinesNode
 
     @staticmethod
-    def getCenterlinesNode(modelNode):
+    def get_centerlines_node(modelNode):
         """Returns the model node holding modelNode's centerlines, its SVModelCenterlines node
         reference, or None if they have not been extracted."""
         return modelNode.GetNodeReference("SVModelCenterlines")
@@ -2007,14 +2007,14 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         if colorTableNode and displayNode:
             displayNode.SetAndObserveColorNodeID(colorTableNode.GetID())
 
-    def getTrimNode(self, className: str):
+    def get_trim_node(self, className: str):
         """Returns the Trim tab's plane (vtkMRMLMarkupsPlaneNode) or box (vtkMRMLMarkupsROINode), or
         None if it has not been added or was removed with the scene."""
         node = self.trimPlaneNode if className == "vtkMRMLMarkupsPlaneNode" else self.trimROINode
         return node if node is not None and slicer.mrmlScene.IsNodePresent(node) else None
 
     @staticmethod
-    def _addHelperNode(className: str, name: str):
+    def _add_helper_node(className: str, name: str):
         """Adds a markups node the user can move, rotate and resize, which is not saved with the
         scene or listed in the data tree."""
         node = slicer.mrmlScene.AddNewNodeByClass(className, name)
@@ -2024,40 +2024,40 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         node.GetDisplayNode().SetHandlesInteractive(True)
         return node
 
-    def showTrimPlane(self, modelNode, pathNode, pointIndex: int) -> None:
-        """Shows the trim plane, placed by placeTrimPlane, adding it the first time."""
-        if self.getTrimNode("vtkMRMLMarkupsPlaneNode") is None:
-            self.trimPlaneNode = self._addHelperNode("vtkMRMLMarkupsPlaneNode", "Trim plane")
+    def show_trim_plane(self, modelNode, pathNode, pointIndex: int) -> None:
+        """Shows the trim plane, placed by place_trim_plane, adding it the first time."""
+        if self.get_trim_node("vtkMRMLMarkupsPlaneNode") is None:
+            self.trimPlaneNode = self._add_helper_node("vtkMRMLMarkupsPlaneNode", "Trim plane")
             self.trimPlaneNode.SetSizeMode(slicer.vtkMRMLMarkupsPlaneNode.SizeModeAbsolute)
         # Placed before it is shown, so that it is not first drawn where it was.
         self.trimPlaneNode.GetDisplayNode().SetVisibility(False)
-        self.placeTrimPlane(modelNode, pathNode, pointIndex)
+        self.place_trim_plane(modelNode, pathNode, pointIndex)
         self.trimPlaneNode.GetDisplayNode().SetVisibility(True)
 
-    def showTrimBox(self, modelNode, pathNode, pointIndex: int) -> None:
-        """Shows the trim box, placed by placeTrimBox, adding it the first time."""
-        if self.getTrimNode("vtkMRMLMarkupsROINode") is None:
-            self.trimROINode = self._addHelperNode("vtkMRMLMarkupsROINode", "Trim box")
+    def show_trim_box(self, modelNode, pathNode, pointIndex: int) -> None:
+        """Shows the trim box, placed by place_trim_box, adding it the first time."""
+        if self.get_trim_node("vtkMRMLMarkupsROINode") is None:
+            self.trimROINode = self._add_helper_node("vtkMRMLMarkupsROINode", "Trim box")
         # Placed before it is shown, so that it is not first drawn where it was.
         self.trimROINode.GetDisplayNode().SetVisibility(False)
-        self.placeTrimBox(modelNode, pathNode, pointIndex)
+        self.place_trim_box(modelNode, pathNode, pointIndex)
         self.trimROINode.GetDisplayNode().SetVisibility(True)
 
-    def hideTrimPlane(self) -> None:
-        node = self.getTrimNode("vtkMRMLMarkupsPlaneNode")
+    def hide_trim_plane(self) -> None:
+        node = self.get_trim_node("vtkMRMLMarkupsPlaneNode")
         if node:
             node.GetDisplayNode().SetVisibility(False)
 
-    def hideTrimBox(self) -> None:
-        node = self.getTrimNode("vtkMRMLMarkupsROINode")
+    def hide_trim_box(self) -> None:
+        node = self.get_trim_node("vtkMRMLMarkupsROINode")
         if node:
             node.GetDisplayNode().SetVisibility(False)
 
-    def placeTrimPlane(self, modelNode, pathNode, pointIndex: int) -> None:
+    def place_trim_plane(self, modelNode, pathNode, pointIndex: int) -> None:
         """Centers the trim plane on the path point at pointIndex with the path's tangent as its
         normal, or with no path at the center of modelNode's bounding box, facing +z. It is half as wide as the model's largest extent. Any
         change the user made to the plane is discarded."""
-        planeNode = self.getTrimNode("vtkMRMLMarkupsPlaneNode")
+        planeNode = self.get_trim_node("vtkMRMLMarkupsPlaneNode")
         if planeNode is None:
             return
         bounds = [0.0] * 6
@@ -2072,24 +2072,24 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         planeNode.SetNormal(*normal)
         planeNode.SetSize(size, size)
 
-    def placeTrimBox(self, modelNode, pathNode, pointIndex: int) -> None:
+    def place_trim_box(self, modelNode, pathNode, pointIndex: int) -> None:
         """Places the trim box as a 3 x 3 x 3 cube aligned with the path's frame, spanning 0 to 3
         along the tangent from the path point at pointIndex, or with no path as a box aligned with
         the axes at the center of modelNode's bounding box, half its size. Any change the user made
         to the box is discarded."""
-        roiNode = self.getTrimNode("vtkMRMLMarkupsROINode")
+        roiNode = self.get_trim_node("vtkMRMLMarkupsROINode")
         if roiNode is None:
             return
         if pathNode is None:
-            self._placeBoxOnBounds(roiNode, modelNode)
+            self._place_box_on_bounds(roiNode, modelNode)
             return
         pathPoint = slicer.util.getModuleLogic("SVPathPlanning").get_path_point(pathNode, pointIndex)
         xAxis, zAxis = pathPoint.rotation, pathPoint.tangent
         axes = np.column_stack([xAxis, np.cross(zAxis, xAxis), zAxis])
-        self._placeBox(roiNode, axes, pathPoint.pos + 1.5 * zAxis, (3.0, 3.0, 3.0))
+        self._place_box(roiNode, axes, pathPoint.pos + 1.5 * zAxis, (3.0, 3.0, 3.0))
 
     @staticmethod
-    def _placeBox(roiNode, axes, center, size) -> None:
+    def _place_box(roiNode, axes, center, size) -> None:
         """Places roiNode with the columns of axes as its axes, centered on center, with size."""
         objectToNode = vtk.vtkMatrix4x4()
         for row in range(3):
@@ -2098,32 +2098,32 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         roiNode.GetObjectToNodeMatrix().DeepCopy(objectToNode)
         roiNode.SetSize(*size)
 
-    def _placeBoxOnBounds(self, roiNode, modelNode) -> None:
+    def _place_box_on_bounds(self, roiNode, modelNode) -> None:
         """Places roiNode as a box aligned with the axes at the center of modelNode's bounding box,
         half its size."""
         bounds = [0.0] * 6
         modelNode.GetRASBounds(bounds)
         bounds = np.reshape(bounds, (3, 2))
-        self._placeBox(roiNode, np.eye(3), bounds.mean(axis=1), 0.5 * (bounds[:, 1] - bounds[:, 0]))
+        self._place_box(roiNode, np.eye(3), bounds.mean(axis=1), 0.5 * (bounds[:, 1] - bounds[:, 0]))
 
-    def getLocalRegionBox(self):
+    def get_local_region_box(self):
         """Returns the Local Ops region box (vtkMRMLMarkupsROINode), or None if it has not been added
         or was removed with the scene."""
         node = self.localRegionROINode
         return node if node is not None and slicer.mrmlScene.IsNodePresent(node) else None
 
-    def showLocalRegionBox(self, modelNode) -> None:
+    def show_local_region_box(self, modelNode) -> None:
         """Shows the Local Ops region box at the center of modelNode's bounding box, half its size,
         adding it the first time."""
-        if self.getLocalRegionBox() is None:
-            self.localRegionROINode = self._addHelperNode("vtkMRMLMarkupsROINode", "Local region box")
+        if self.get_local_region_box() is None:
+            self.localRegionROINode = self._add_helper_node("vtkMRMLMarkupsROINode", "Local region box")
         # Placed before it is shown, so that it is not first drawn where it was.
         self.localRegionROINode.GetDisplayNode().SetVisibility(False)
-        self._placeBoxOnBounds(self.localRegionROINode, modelNode)
+        self._place_box_on_bounds(self.localRegionROINode, modelNode)
         self.localRegionROINode.GetDisplayNode().SetVisibility(True)
 
-    def hideLocalRegionBox(self) -> None:
-        node = self.getLocalRegionBox()
+    def hide_local_region_box(self) -> None:
+        node = self.get_local_region_box()
         if node:
             node.GetDisplayNode().SetVisibility(False)
 

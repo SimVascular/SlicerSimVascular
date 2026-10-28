@@ -552,7 +552,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         "Segmentations" subfolder. Item ids, not nodes, unlike the listings above."""
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         segLogic = slicer.util.getModuleLogic("SVSegmentation")
-        return segLogic.listContourGroupItems(
+        return segLogic.list_contour_group_items(
             shNode.GetItemChildWithName(projectItemID, "Segmentations")
         )
 
@@ -675,7 +675,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
 
     def _save_legacy_segmentations_folder(self, folder_dir: Path) -> None:
         """Writes every SVContourGroup-tagged folder in the active project out as a legacy .ctgr
-        file (see SVSegmentationLogic.writeLegacyContourGroup)."""
+        file (see SVSegmentationLogic.write_legacy_contour_group)."""
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         projectItemID = self.get_active_project_item_id()
         group_item_ids = self.list_project_segmentations(projectItemID) if projectItemID else []
@@ -688,7 +688,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
             groupName = shNode.GetItemName(groupItemID)
             file_path = folder_dir / f"{groupName}.ctgr"
             try:
-                segLogic.writeLegacyContourGroup(groupItemID, file_path)
+                segLogic.write_legacy_contour_group(groupItemID, file_path)
             except Exception as e:
                 raise RuntimeError(f"Failed to save contour group '{groupName}' to {file_path}: {e}")
 
@@ -698,7 +698,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
 
     def _save_legacy_models_folder(self, folder_dir: Path) -> None:
         """Writes every model of the active project out as a legacy .vtp + .mdl pair (see
-        SVModelingLogic.writeLegacyModel)."""
+        SVModelingLogic.write_legacy_model)."""
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         projectItemID = self.get_active_project_item_id()
         if not projectItemID:
@@ -716,7 +716,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         for node in model_nodes:
             file_path = folder_dir / f"{node.GetName()}.vtp"
             try:
-                modelingLogic.writeLegacyModel(node, file_path)
+                modelingLogic.write_legacy_model(node, file_path)
             except Exception as e:
                 raise RuntimeError(f"Failed to save model '{node.GetName()}' to {file_path}: {e}")
 
@@ -760,13 +760,13 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
     def _load_model_folder(self, folder_dir: Path, shNode, modelsFolderItemID, projectItemID) -> None:
         """Loads each .vtp file in the Models folder as a model node of projectItemID, directly
         under modelsFolderItemID, described by the .mdl file of the same name if there is one (see
-        SVModelingLogic.readLegacyModel)."""
+        SVModelingLogic.read_legacy_model)."""
         modelingLogic = slicer.util.getModuleLogic("SVModeling")
         for f in sorted(folder_dir.iterdir()):
             if not f.is_file() or f.suffix.lower() != ".vtp":
                 continue
             try:
-                node = modelingLogic.readLegacyModel(f, projectItemID)
+                node = modelingLogic.read_legacy_model(f, projectItemID)
                 shNode.CreateItem(modelsFolderItemID, node)
             except Exception as e:
                 raise RuntimeError(f"Failed to load {f}: {e}")
@@ -889,7 +889,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         self, folder_dir: Path, shNode, segmentationsFolderItemID, projectItemID
     ) -> None:
         """Loads each .ctgr file in the Segmentations folder as a contour-group folder
-        (see SVSegmentationLogic.readLegacyContourGroup) under segmentationsFolderItemID.
+        (see SVSegmentationLogic.read_legacy_contour_group) under segmentationsFolderItemID.
 
         Contour groups are matched only against *this* project's paths: legacy path ids are unique
         within a project, not across the several a scene can hold at once (see _find_path_node).
@@ -905,7 +905,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                 logging.warning(f"Detected unknown file {f} in segmentations folder")
                 continue
             try:
-                groupItemID = segLogic.readLegacyContourGroup(
+                groupItemID = segLogic.read_legacy_contour_group(
                     f, segmentationsFolderItemID, path_nodes
                 )
                 if not groupItemID:
