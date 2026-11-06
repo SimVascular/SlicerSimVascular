@@ -10,7 +10,7 @@ set(EXTENSION_CONTRIBUTORS " (Kitware Inc), Anonymous (UT Austin)")
 set(EXTENSION_DESCRIPTION "Open-source platform for patient-specific cardiovascular modeling and simulation. ")
 set(EXTENSION_ICONURL "https://www.example.com/Slicer/Extensions/SlicerSimVascular.png")
 set(EXTENSION_SCREENSHOTURLS "https://www.example.com/Slicer/Extensions/SlicerSimVascular/Screenshots/1.png")
-set(EXTENSION_DEPENDS "NA") # Specified as a list or "NA" if no dependencies
+set(EXTENSION_DEPENDS "SegmentMesher") # Specified as a list or "NA" if no dependencies. SVMeshing uses SegmentMesher when it is installed.
 set(EXTENSION_BUILD_SUBDIRECTORY inner-build)
 
 set(SUPERBUILD_TOPLEVEL_PROJECT inner)

@@ -17,14 +17,14 @@
       <string>Inputs</string>
      </property>
      <layout class="QFormLayout" name="inputsFormLayout">
-      <item row="0" column="0">
+      <item row="1" column="0">
        <widget class="QLabel" name="inputModelLabel">
         <property name="text">
          <string>Input model:</string>
         </property>
        </widget>
       </item>
-      <item row="0" column="1">
+      <item row="1" column="1">
        <widget class="qMRMLNodeComboBox" name="inputModelSelector">
         <property name="toolTip">
          <string>The SVModeling model to mesh. Its walls and caps are taken from the face types set in SVModeling.</string>
@@ -51,18 +51,31 @@
         </property>
        </widget>
       </item>
-      <item row="1" column="0">
+      <item row="0" column="0">
        <widget class="QLabel" name="meshTypeLabel">
         <property name="text">
          <string>Mesh type:</string>
         </property>
        </widget>
       </item>
-      <item row="1" column="1">
+      <item row="0" column="1">
        <widget class="QComboBox" name="meshTypeComboBox">
+        <property name="toolTip">
+         <string>TetGen (SimVascular) meshes an SVModeling model, with boundary layers, radius-based meshing and local refinement. SegmentMesher meshes segments of a segmentation directly with TetGen or Cleaver2.</string>
+        </property>
         <item>
          <property name="text">
-          <string>TetGen</string>
+          <string>TetGen (SimVascular)</string>
+         </property>
+        </item>
+        <item>
+         <property name="text">
+          <string>SegmentMesher: TetGen</string>
+         </property>
+        </item>
+        <item>
+         <property name="text">
+          <string>SegmentMesher: Cleaver</string>
          </property>
         </item>
        </widget>
@@ -124,6 +137,80 @@
         </property>
        </widget>
       </item>
+      <item row="4" column="0" colspan="2">
+       <widget class="QGroupBox" name="segmentationGroupBox">
+        <property name="title">
+         <string>Create model from segmentation</string>
+        </property>
+        <layout class="QFormLayout" name="segmentationFormLayout">
+         <item row="0" column="0">
+          <widget class="QLabel" name="segmentationLabel">
+           <property name="text">
+            <string>Segmentation:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="0" column="1">
+          <widget class="qMRMLNodeComboBox" name="segmentationSelector">
+           <property name="nodeTypes">
+            <stringlist notr="true">
+             <string>vtkMRMLSegmentationNode</string>
+            </stringlist>
+           </property>
+           <property name="addEnabled">
+            <bool>false</bool>
+           </property>
+           <property name="removeEnabled">
+            <bool>false</bool>
+           </property>
+           <property name="noneEnabled">
+            <bool>true</bool>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>inputSegmentation</string>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="0" colspan="2">
+          <widget class="qMRMLSegmentsTableView" name="segmentsTableView">
+           <property name="toolTip">
+            <string>The segments to use. Select one to create a model from it, or one or more to mesh with SegmentMesher.</string>
+           </property>
+          </widget>
+         </item>
+         <item row="2" column="0">
+          <widget class="QLabel" name="faceAngleLabel">
+           <property name="text">
+            <string>Face feature angle:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="2" column="1">
+          <widget class="ctkDoubleSpinBox" name="faceAngleSpinBox">
+           <property name="toolTip">
+            <string>Surface regions meeting at a sharper angle than this become separate faces, such as the flat ends of a cropped vessel. The largest face is typed wall and the others cap; change the types in SVModeling.</string>
+           </property>
+           <property name="suffix">
+            <string>°</string>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>faceFeatureAngle</string>
+           </property>
+          </widget>
+         </item>
+         <item row="3" column="0" colspan="2">
+          <widget class="QPushButton" name="createModelPushButton">
+           <property name="toolTip">
+            <string>Create an SVModeling model in the project's Models folder from the selected segment, and select it as the input model.</string>
+           </property>
+           <property name="text">
+            <string>Create model from segment</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
      </layout>
     </widget>
    </item>
@@ -145,6 +232,190 @@
      <property name="wordWrap">
       <bool>true</bool>
      </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="ctkCollapsibleButton" name="segmentMesherCollapsibleButton">
+     <property name="text">
+      <string>SegmentMesher Options</string>
+     </property>
+     <layout class="QVBoxLayout" name="segmentMesherLayout">
+      <item>
+       <widget class="QLabel" name="segmentMesherUnavailableLabel">
+        <property name="text">
+         <string>The SegmentMesher extension is not installed. Install it with the Extensions Manager to use this mesh type.</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QGroupBox" name="segmentMesherTetGenGroupBox">
+        <property name="title">
+         <string>TetGen</string>
+        </property>
+        <layout class="QFormLayout" name="segmentMesherTetGenFormLayout">
+         <item row="0" column="0">
+          <widget class="QLabel" name="smTetGenRatioLabel">
+           <property name="text">
+            <string>Max radius-edge ratio (-q):</string>
+           </property>
+          </widget>
+         </item>
+         <item row="0" column="1">
+          <widget class="ctkDoubleSpinBox" name="smTetGenRatioSpinBox">
+           <property name="SlicerParameterName" stdset="0">
+            <string>smTetGenRatio</string>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="0">
+          <widget class="QLabel" name="smTetGenAngleLabel">
+           <property name="text">
+            <string>Min dihedral angle (-q/):</string>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="1">
+          <widget class="ctkDoubleSpinBox" name="smTetGenAngleSpinBox">
+           <property name="suffix">
+            <string>°</string>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>smTetGenAngle</string>
+           </property>
+          </widget>
+         </item>
+         <item row="2" column="0" colspan="2">
+          <widget class="QLabel" name="smTetGenVolumeLabel">
+           <property name="toolTip">
+            <string>TetGen's max tetrahedron volume (-a) is that of a regular tetrahedron with the global max edge size.</string>
+           </property>
+           <property name="text">
+            <string/>
+           </property>
+          </widget>
+         </item>
+         <item row="3" column="0">
+          <widget class="QLabel" name="smTetGenAdditionalLabel">
+           <property name="text">
+            <string>Additional flags:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="3" column="1">
+          <widget class="QLineEdit" name="smTetGenAdditionalLineEdit">
+           <property name="toolTip">
+            <string>Extra TetGen switches appended after -k and the quality and volume switches, such as Y or O5.</string>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>smTetGenAdditional</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item>
+       <widget class="QGroupBox" name="segmentMesherCleaverGroupBox">
+        <property name="title">
+         <string>Cleaver</string>
+        </property>
+        <layout class="QFormLayout" name="segmentMesherCleaverFormLayout">
+         <item row="0" column="0">
+          <widget class="QLabel" name="smCleaverFeatureScaleLabel">
+           <property name="text">
+            <string>Feature scale:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="0" column="1">
+          <widget class="ctkDoubleSpinBox" name="smCleaverFeatureScaleSpinBox">
+           <property name="toolTip">
+            <string>Larger values give larger elements.</string>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>smCleaverFeatureScale</string>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="0">
+          <widget class="QLabel" name="smCleaverSamplingLabel">
+           <property name="text">
+            <string>Sampling rate:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="1">
+          <widget class="ctkDoubleSpinBox" name="smCleaverSamplingSpinBox">
+           <property name="SlicerParameterName" stdset="0">
+            <string>smCleaverSampling</string>
+           </property>
+          </widget>
+         </item>
+         <item row="2" column="0">
+          <widget class="QLabel" name="smCleaverRateLabel">
+           <property name="text">
+            <string>Rate of change:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="2" column="1">
+          <widget class="ctkDoubleSpinBox" name="smCleaverRateSpinBox">
+           <property name="toolTip">
+            <string>How fast element size may change. Smaller values give a more uniform mesh.</string>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>smCleaverRate</string>
+           </property>
+          </widget>
+         </item>
+         <item row="3" column="0">
+          <widget class="QLabel" name="smCleaverPaddingLabel">
+           <property name="text">
+            <string>Padding:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="3" column="1">
+          <widget class="ctkDoubleSpinBox" name="smCleaverPaddingSpinBox">
+           <property name="suffix">
+            <string>%</string>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>smCleaverPaddingPercent</string>
+           </property>
+          </widget>
+         </item>
+         <item row="4" column="0" colspan="2">
+          <widget class="QCheckBox" name="smCleaverRemoveBackgroundCheckBox">
+           <property name="text">
+            <string>Remove background mesh</string>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>smCleaverRemoveBackground</string>
+           </property>
+          </widget>
+         </item>
+         <item row="5" column="0">
+          <widget class="QLabel" name="smCleaverAdditionalLabel">
+           <property name="text">
+            <string>Additional flags:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="5" column="1">
+          <widget class="QLineEdit" name="smCleaverAdditionalLineEdit">
+           <property name="SlicerParameterName" stdset="0">
+            <string>smCleaverAdditional</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+     </layout>
     </widget>
    </item>
    <item>
@@ -638,6 +909,11 @@
    <header>qMRMLNodeComboBox.h</header>
   </customwidget>
   <customwidget>
+   <class>qMRMLSegmentsTableView</class>
+   <extends>qMRMLWidget</extends>
+   <header>qMRMLSegmentsTableView.h</header>
+  </customwidget>
+  <customwidget>
    <class>qMRMLWidget</class>
    <extends>QWidget</extends>
    <header>qMRMLWidget.h</header>
@@ -661,6 +937,18 @@
      <y>61</y>
     </hint>
    </hints>
+  </connection>
+  <connection>
+   <sender>SVMeshing</sender>
+   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
+   <receiver>segmentationSelector</receiver>
+   <slot>setMRMLScene(vtkMRMLScene*)</slot>
+  </connection>
+  <connection>
+   <sender>SVMeshing</sender>
+   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
+   <receiver>segmentsTableView</receiver>
+   <slot>setMRMLScene(vtkMRMLScene*)</slot>
   </connection>
  </connections>
 </ui>

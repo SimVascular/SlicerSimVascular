@@ -8,7 +8,7 @@ from typing import Annotated
 import numpy as np
 import qt
 import vtk
-from vtk.util.numpy_support import vtk_to_numpy
+from vtk.util.numpy_support import numpy_to_vtk, vtk_to_numpy
 
 import slicer
 from slicer.i18n import tr as _
@@ -21,9 +21,9 @@ from slicer.parameterNodeWrapper import (
     WithinRange,
 )
 
-from slicer import vtkMRMLModelNode
+from slicer import vtkMRMLModelNode, vtkMRMLSegmentationNode
 
-from SVModelingLib.models import getModelFaceSettings, updateFaceColorTable
+from SVModelingLib.models import getModelFaceSettings, set_model_project, updateFaceColorTable
 
 
 #
@@ -40,22 +40,36 @@ class SVMeshing(ScriptedLoadableModule):
         ScriptedLoadableModule.__init__(self, parent)
         self.parent.title = _("SVMeshing")
         self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular-Kitware")]
+        # SegmentMesher is optional: its mesh types are disabled when it is not installed.
         self.parent.dependencies = ["SVHome", "SVModeling"]
         self.parent.contributors = ["Kitware Inc."]
         self.parent.helpText = _("""
-Creates a tetrahedral mesh of an SVModeling model with TetGen, through SimVascular's sv.meshing API.
-The model's faces typed "wall" in SVModeling are the walls, used for boundary layer meshing.
-The mesh's surface (with the model's ModelFaceID face labels) and volume are placed in a folder
-under the project's Meshes folder.
+Creates finite element meshes of SVModeling models and segmentations.
+<ul>
+<li><b>TetGen (SimVascular)</b> meshes an SVModeling model with TetGen through SimVascular's sv.meshing API,
+with boundary layers on the faces typed wall, radius-based meshing, and local and sphere refinement.
+A model can be created here from a segment of a segmentation.</li>
+<li><b>SegmentMesher: TetGen</b> and <b>SegmentMesher: Cleaver</b> mesh segments of a segmentation directly with
+the SegmentMesher extension.</li>
+</ul>
+The mesh's surface and volume are placed in a folder under the project's Meshes folder.
 """)
         self.parent.acknowledgementText = _("""
 TetGen meshing is provided by SimVascular (https://simvascular.github.io) and TetGen (https://wias-berlin.de/software/tetgen/).
+Segmentation meshing is provided by the SegmentMesher extension (https://github.com/lassoan/SlicerSegmentMesher).
 """)
 
 
 #
 # Meshing options
 #
+
+
+# The mesh types, in the order of meshTypeComboBox.
+MESH_TYPE_SV_TETGEN = "sv_tetgen"
+MESH_TYPE_SEGMENTMESHER_TETGEN = "segmentmesher_tetgen"
+MESH_TYPE_SEGMENTMESHER_CLEAVER = "segmentmesher_cleaver"
+MESH_TYPES = [MESH_TYPE_SV_TETGEN, MESH_TYPE_SEGMENTMESHER_TETGEN, MESH_TYPE_SEGMENTMESHER_CLEAVER]
 
 
 @dataclass
@@ -89,12 +103,43 @@ class TetGenMeshingOptions:
 
 
 @dataclass
+class SegmentMesherOptions:
+    """The options create_mesh_with_segment_mesher meshes with, as SegmentMesher takes them.
+
+    method is "tetgen" or "cleaver". For TetGen, the max tetrahedron volume is that of a regular
+    tetrahedron with edge length global_edge_size.
+    """
+
+    method: str
+    global_edge_size: float = 0.0
+    tetgen_ratio: float = 5.0
+    tetgen_angle: float = 5.0
+    tetgen_additional: str = ""
+    cleaver_feature_scale: float = 2.0
+    cleaver_sampling: float = 0.2
+    cleaver_rate: float = 0.2
+    cleaver_padding_percent: float = 10.0
+    cleaver_remove_background: bool = True
+    cleaver_additional: str = ""
+
+
+@dataclass
 class MeshResult:
     """A generated mesh: its surface, with the model's ModelFaceID face labels, and its volume, or
     None if volume meshing was off."""
 
     surface: vtk.vtkPolyData
     volume: vtk.vtkUnstructuredGrid | None
+
+
+def regular_tetrahedron_volume(edgeSize: float) -> float:
+    """The volume of a regular tetrahedron with edges of length edgeSize."""
+    return edgeSize**3 / (6 * math.sqrt(2))
+
+
+def segment_mesher_available() -> bool:
+    """Whether the SegmentMesher extension's module is loaded."""
+    return hasattr(slicer.modules, "segmentmesher")
 
 
 #
@@ -104,13 +149,20 @@ class MeshResult:
 
 @parameterNodeWrapper
 class SVMeshingParameterNode:
-    """The meshing panel's settings. See TetGenMeshingOptions for what they mean.
+    """The meshing panel's settings. See TetGenMeshingOptions and SegmentMesherOptions for what
+    they mean.
 
-    inputModel - The SVModeling model to mesh.
+    meshType - One of MESH_TYPES.
+    inputModel - The SVModeling model to mesh with TetGen (SimVascular).
+    inputSegmentation - The segmentation to create a model from, or to mesh with SegmentMesher.
+    faceFeatureAngle - The angle at which a segment's surface is split into faces.
     meshName - The name of the mesh folder created under the project's Meshes folder.
     """
 
+    meshType: str = MESH_TYPE_SV_TETGEN
     inputModel: vtkMRMLModelNode
+    inputSegmentation: vtkMRMLSegmentationNode
+    faceFeatureAngle: Annotated[float, WithinRange(1.0, 180.0), Decimals(1)] = 50.0
     meshName: str = ""
     globalEdgeSize: Annotated[float, WithinRange(0.0, 1.0e5), Decimals(4)] = 0.0
     surfaceMeshing: bool = True
@@ -131,11 +183,26 @@ class SVMeshingParameterNode:
     minDihedralAngle: Annotated[float, WithinRange(0.0, 70.0), Decimals(1)] = 0.0
     noBisect: bool = True
     noMerge: bool = True
+    smTetGenRatio: Annotated[float, WithinRange(1.0, 20.0), Decimals(2)] = 5.0
+    smTetGenAngle: Annotated[float, WithinRange(0.0, 70.0), Decimals(1)] = 5.0
+    smTetGenAdditional: str = ""
+    smCleaverFeatureScale: Annotated[float, WithinRange(0.01, 100.0), Decimals(2)] = 2.0
+    smCleaverSampling: Annotated[float, WithinRange(0.01, 10.0), Decimals(3)] = 0.2
+    smCleaverRate: Annotated[float, WithinRange(0.01, 10.0), Decimals(3)] = 0.2
+    smCleaverPaddingPercent: Annotated[float, WithinRange(0.0, 100.0), Decimals(1)] = 10.0
+    smCleaverRemoveBackground: bool = True
+    smCleaverAdditional: str = ""
 
 
 # Model node attributes holding the per-model meshing settings that are not in the parameter node.
 LOCAL_EDGE_SIZES_ATTRIBUTE = "SVMeshing.LocalEdgeSizes"  # JSON {face ID: max edge size}
 SPHERES_ATTRIBUTE = "SVMeshing.Spheres"  # JSON [[r, a, s, radius, max edge size], ...]
+
+# Face colors given to models created from segments, by face ID - 1.
+FACE_COLORS = [
+    (0.85, 0.85, 0.85), (0.89, 0.29, 0.20), (0.20, 0.53, 0.84), (0.30, 0.69, 0.29),
+    (0.95, 0.62, 0.14), (0.60, 0.31, 0.64), (0.10, 0.75, 0.75), (0.85, 0.40, 0.65),
+]
 
 
 def get_local_edge_sizes(modelNode) -> dict[int, float]:
@@ -169,6 +236,7 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._parameterNode = None
         self._parameterNodeGuiTag = None
         self._observedModelNode = None
+        self._observedSegmentationNode = None
         self._updatingTables = False
 
     def setup(self) -> None:
@@ -185,11 +253,21 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         for table in (self.ui.faceSizeTableWidget, self.ui.sphereTableWidget):
             table.horizontalHeader().setSectionResizeMode(qt.QHeaderView.Stretch)
 
+        segmentsTable = self.ui.segmentsTableView
+        segmentsTable.selectionMode = qt.QAbstractItemView.ExtendedSelection
+        segmentsTable.readOnly = True
+        for column in ("visibilityColumnVisible", "opacityColumnVisible", "statusColumnVisible", "layerColumnVisible"):
+            if hasattr(segmentsTable, column):
+                setattr(segmentsTable, column, False)
+        segmentsTable.connect("selectionChanged(QItemSelection,QItemSelection)", self._onSegmentSelectionChanged)
+
         # These connections ensure that we update parameter node when scene is closed
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartCloseEvent, self.onSceneStartClose)
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.EndCloseEvent, self.onSceneEndClose)
 
+        self.ui.meshTypeComboBox.connect("currentIndexChanged(int)", self.onMeshTypeChanged)
         self.ui.createMeshPushButton.connect("clicked(bool)", self.onCreateMesh)
+        self.ui.createModelPushButton.connect("clicked(bool)", self.onCreateModelFromSegment)
         self.ui.estimateEdgeSizePushButton.connect("clicked(bool)", self.onEstimateEdgeSize)
         self.ui.boundaryLayerGroupBox.connect("toggled(bool)", self.onBoundaryLayerToggled)
         self.ui.addSpherePushButton.connect("clicked(bool)", self.onAddSphere)
@@ -250,10 +328,28 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         projectID = shNode.GetItemAttribute(projectItemID, "SVProjectID") if projectItemID else ""
         self.ui.inputModelSelector.addAttribute("vtkMRMLModelNode", "SVModeling", projectID)
 
+    def _meshType(self) -> str:
+        return self._parameterNode.meshType if self._parameterNode else MESH_TYPE_SV_TETGEN
+
+    def _selectedSegmentIDs(self) -> list[str]:
+        if self._observedSegmentationNode is None:
+            return []
+        return list(self.ui.segmentsTableView.selectedSegmentIDs())
+
+    def onMeshTypeChanged(self, index: int) -> None:
+        if self._parameterNode and 0 <= index < len(MESH_TYPES):
+            self._parameterNode.meshType = MESH_TYPES[index]
+
     def _onParameterNodeModified(self, caller=None, event=None) -> None:
-        """Updates what the parameter node does not drive directly: the boundary layer group box,
-        the tables of the selected model, and whether a mesh can be created."""
+        """Updates what the parameter node does not drive directly: the mesh type's sections, the
+        boundary layer group box, the tables of the selected model, and the buttons."""
         p = self._parameterNode
+        meshType = self._meshType()
+
+        wasBlocked = self.ui.meshTypeComboBox.blockSignals(True)
+        self.ui.meshTypeComboBox.currentIndex = MESH_TYPES.index(meshType) if meshType in MESH_TYPES else 0
+        self.ui.meshTypeComboBox.blockSignals(wasBlocked)
+
         wasBlocked = self.ui.boundaryLayerGroupBox.blockSignals(True)
         self.ui.boundaryLayerGroupBox.checked = bool(p and p.boundaryLayer)
         self.ui.boundaryLayerGroupBox.blockSignals(wasBlocked)
@@ -261,18 +357,84 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         modelNode = p.inputModel if p else None
         if modelNode is not self._observedModelNode:
             self._onInputModelChanged(modelNode)
+        segmentationNode = p.inputSegmentation if p else None
+        if segmentationNode is not self._observedSegmentationNode:
+            self._observedSegmentationNode = segmentationNode
+            self.ui.segmentsTableView.setSegmentationNode(segmentationNode)
 
-        canCreate = bool(p and modelNode and p.globalEdgeSize > 0 and (p.surfaceMeshing or p.volumeMeshing))
-        self.ui.createMeshPushButton.enabled = canCreate
-        if not modelNode:
-            self.ui.createMeshPushButton.toolTip = _("Select a model to mesh")
-        elif not p.globalEdgeSize > 0:
-            self.ui.createMeshPushButton.toolTip = _("Set the global max edge size")
-        elif not (p.surfaceMeshing or p.volumeMeshing):
-            self.ui.createMeshPushButton.toolTip = _("Turn on surface or volume meshing")
+        self._updateMeshTypeSections()
+        self._updateButtons()
+
+    def _updateMeshTypeSections(self) -> None:
+        """Shows the inputs and options of the selected mesh type."""
+        meshType = self._meshType()
+        svTetGen = meshType == MESH_TYPE_SV_TETGEN
+        cleaver = meshType == MESH_TYPE_SEGMENTMESHER_CLEAVER
+        segmentMesher = not svTetGen
+
+        for widget in (self.ui.inputModelLabel, self.ui.inputModelSelector):
+            widget.visible = svTetGen
+        for widget in (self.ui.globalEdgeSizeLabel, self.ui.globalEdgeSizeSpinBox, self.ui.estimateEdgeSizePushButton):
+            widget.visible = not cleaver
+        self.ui.segmentationGroupBox.title = _("Create model from segmentation") if svTetGen else _("Segmentation")
+        for widget in (self.ui.faceAngleLabel, self.ui.faceAngleSpinBox, self.ui.createModelPushButton):
+            widget.visible = svTetGen
+        for widget in (
+            self.ui.meshingOptionsCollapsibleButton,
+            self.ui.localSizeCollapsibleButton,
+            self.ui.regionalRefinementCollapsibleButton,
+            self.ui.advancedFlagsCollapsibleButton,
+        ):
+            widget.visible = svTetGen
+
+        available = segment_mesher_available()
+        self.ui.segmentMesherCollapsibleButton.visible = segmentMesher
+        self.ui.segmentMesherUnavailableLabel.visible = not available
+        self.ui.segmentMesherTetGenGroupBox.visible = available and meshType == MESH_TYPE_SEGMENTMESHER_TETGEN
+        self.ui.segmentMesherCleaverGroupBox.visible = available and cleaver
+        p = self._parameterNode
+        if p and p.globalEdgeSize > 0:
+            self.ui.smTetGenVolumeLabel.text = _("Max tetrahedron volume (-a): {volume:.4g}").format(
+                volume=regular_tetrahedron_volume(p.globalEdgeSize)
+            )
         else:
-            self.ui.createMeshPushButton.toolTip = _("Mesh the model with TetGen")
-        self.ui.estimateEdgeSizePushButton.enabled = modelNode is not None
+            self.ui.smTetGenVolumeLabel.text = _("Set the global max edge size to limit the tetrahedron volume (-a).")
+
+    def _updateButtons(self) -> None:
+        """Enables Create mesh, Create model and Estimate when their inputs are set, explaining in
+        Create mesh's tooltip what is missing."""
+        p = self._parameterNode
+        meshType = self._meshType()
+        segmentIDs = self._selectedSegmentIDs()
+
+        reason = None
+        if p is None:
+            reason = _("No parameter node")
+        elif meshType == MESH_TYPE_SV_TETGEN:
+            if not p.inputModel:
+                reason = _("Select a model to mesh")
+            elif not p.globalEdgeSize > 0:
+                reason = _("Set the global max edge size")
+            elif not (p.surfaceMeshing or p.volumeMeshing):
+                reason = _("Turn on surface or volume meshing")
+        else:
+            if not segment_mesher_available():
+                reason = _("Install the SegmentMesher extension")
+            elif not p.inputSegmentation or not segmentIDs:
+                reason = _("Select a segmentation and the segments to mesh")
+            elif meshType == MESH_TYPE_SEGMENTMESHER_TETGEN and not p.globalEdgeSize > 0:
+                reason = _("Set the global max edge size")
+        self.ui.createMeshPushButton.enabled = reason is None
+        self.ui.createMeshPushButton.toolTip = reason or _("Create the mesh")
+
+        self.ui.createModelPushButton.enabled = len(segmentIDs) == 1
+        if meshType == MESH_TYPE_SV_TETGEN:
+            self.ui.estimateEdgeSizePushButton.enabled = bool(p and p.inputModel)
+        else:
+            self.ui.estimateEdgeSizePushButton.enabled = bool(segmentIDs)
+
+    def _onSegmentSelectionChanged(self, *args) -> None:
+        self._updateButtons()
 
     def _onInputModelChanged(self, modelNode) -> None:
         """Fills in the tables, mesh name and, if unset, the edge size for a newly selected model."""
@@ -291,9 +453,27 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self._parameterNode.boundaryLayer = checked
 
     def onEstimateEdgeSize(self) -> None:
-        modelNode = self._parameterNode.inputModel if self._parameterNode else None
-        if modelNode:
-            self._parameterNode.globalEdgeSize = self.logic.estimate_edge_size(modelNode)
+        p = self._parameterNode
+        if self._meshType() == MESH_TYPE_SV_TETGEN:
+            if p.inputModel:
+                p.globalEdgeSize = self.logic.estimate_edge_size(p.inputModel)
+        elif p.inputSegmentation:
+            p.globalEdgeSize = self.logic.estimate_segment_edge_size(p.inputSegmentation, self._selectedSegmentIDs())
+
+    def onCreateModelFromSegment(self) -> None:
+        """Creates an SVModeling model from the selected segment and selects it as the input."""
+        p = self._parameterNode
+        segmentIDs = self._selectedSegmentIDs()
+        with slicer.util.tryWithErrorDisplay(_("Failed to create a model from the segment."), waitCursor=True):
+            modelNode = self.logic.create_model_from_segment(p.inputSegmentation, segmentIDs[0], p.faceFeatureAngle)
+            p.globalEdgeSize = 0.0  # re-estimated for the new model
+            p.inputModel = modelNode
+            faces = getModelFaceSettings(modelNode)
+            self.ui.meshInfoLabel.text = _("Created model {name} with {walls} wall and {caps} cap faces.").format(
+                name=modelNode.GetName(),
+                walls=sum(face["type"] == "wall" for face in faces.values()),
+                caps=sum(face["type"] == "cap" for face in faces.values()),
+            )
 
     #
     # Local size table
@@ -392,7 +572,8 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     #
 
     def meshing_options(self) -> TetGenMeshingOptions:
-        """The panel's settings for the selected model, as generate_mesh takes them."""
+        """The panel's TetGen (SimVascular) settings for the selected model, as generate_mesh
+        takes them."""
         p = self._parameterNode
         modelNode = p.inputModel
         return TetGenMeshingOptions(
@@ -418,16 +599,45 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             spheres=[(tuple(s[:3]), s[3], s[4]) for s in get_spheres(modelNode)] if p.sphereRefinement else [],
         )
 
-    def onCreateMesh(self) -> None:
-        """Meshes the selected model and puts the mesh in the project's Meshes folder."""
+    def segment_mesher_options(self) -> SegmentMesherOptions:
+        """The panel's SegmentMesher settings."""
         p = self._parameterNode
+        return SegmentMesherOptions(
+            method="cleaver" if p.meshType == MESH_TYPE_SEGMENTMESHER_CLEAVER else "tetgen",
+            global_edge_size=p.globalEdgeSize,
+            tetgen_ratio=p.smTetGenRatio,
+            tetgen_angle=p.smTetGenAngle,
+            tetgen_additional=p.smTetGenAdditional,
+            cleaver_feature_scale=p.smCleaverFeatureScale,
+            cleaver_sampling=p.smCleaverSampling,
+            cleaver_rate=p.smCleaverRate,
+            cleaver_padding_percent=p.smCleaverPaddingPercent,
+            cleaver_remove_background=p.smCleaverRemoveBackground,
+            cleaver_additional=p.smCleaverAdditional,
+        )
+
+    def onCreateMesh(self) -> None:
+        """Meshes the selected model or segments and puts the mesh in the project's Meshes
+        folder."""
+        p = self._parameterNode
+        meshType = self._meshType()
+        self.ui.meshInfoLabel.text = _("Meshing...")
+        slicer.app.processEvents()
+        succeeded = False
         with slicer.util.tryWithErrorDisplay(_("Failed to create the mesh."), waitCursor=True):
-            self.ui.meshInfoLabel.text = _("Meshing...")
-            slicer.app.processEvents()
             startTime = time.time()
-            surfaceNode, volumeNode = self.logic.create_mesh(p.inputModel, self.meshing_options(), p.meshName or p.inputModel.GetName())
+            if meshType == MESH_TYPE_SV_TETGEN:
+                meshName = p.meshName or p.inputModel.GetName()
+                surfaceNode, volumeNode = self.logic.create_mesh(p.inputModel, self.meshing_options(), meshName)
+            else:
+                segmentIDs = self._selectedSegmentIDs()
+                meshName = p.meshName or p.inputSegmentation.GetName()
+                surfaceNode, volumeNode = self.logic.create_mesh_with_segment_mesher(
+                    p.inputSegmentation, segmentIDs, self.segment_mesher_options(), meshName
+                )
             self.ui.meshInfoLabel.text = self.logic.mesh_summary(surfaceNode, volumeNode, time.time() - startTime)
-        if self.ui.meshInfoLabel.text == _("Meshing..."):
+            succeeded = True
+        if not succeeded:
             self.ui.meshInfoLabel.text = ""
 
 
@@ -437,7 +647,8 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
 
 class SVMeshingLogic(ScriptedLoadableModuleLogic):
-    """Meshes SVModeling models with TetGen through SimVascular's sv.meshing Python API.
+    """Meshes SVModeling models with TetGen through SimVascular's sv.meshing Python API, and
+    segmentations with the SegmentMesher extension.
     Uses ScriptedLoadableModuleLogic base class, available at:
     https://github.com/Slicer/Slicer/blob/main/Base/Python/slicer/ScriptedLoadableModule.py
     """
@@ -470,6 +681,136 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
         return round(math.dist(bounds[0::2], bounds[1::2]) / 50, 4)
 
     @staticmethod
+    def estimate_segment_edge_size(segmentationNode, segmentIDs: list[str]) -> float:
+        """A starting global max edge size for meshing segments: 2% of their bounding box
+        diagonal."""
+        bounds = np.array([np.inf, -np.inf] * 3)
+        segmentBounds = [0.0] * 6
+        for segmentID in segmentIDs:
+            segmentationNode.GetSegmentation().GetSegment(segmentID).GetBounds(segmentBounds)
+            bounds[0::2] = np.minimum(bounds[0::2], segmentBounds[0::2])
+            bounds[1::2] = np.maximum(bounds[1::2], segmentBounds[1::2])
+        if not np.all(np.isfinite(bounds)):
+            return 0.0
+        return round(math.dist(bounds[0::2], bounds[1::2]) / 50, 4)
+
+    #
+    # Models from segments
+    #
+
+    @staticmethod
+    def split_faces(surface: vtk.vtkPolyData, featureAngle: float) -> np.ndarray:
+        """Labels a closed triangulated surface's cells with face IDs from 1: regions bounded by
+        edges sharper than featureAngle, numbered from the largest by area."""
+        numberOfCells = surface.GetNumberOfCells()
+        labeled = vtk.vtkPolyData()
+        labeled.ShallowCopy(surface)
+        cellIDs = numpy_to_vtk(np.arange(numberOfCells, dtype=np.int64), deep=True, array_type=vtk.VTK_ID_TYPE)
+        cellIDs.SetName("SVMeshingCellID")
+        labeled.GetCellData().AddArray(cellIDs)
+
+        # Splitting the points along sharp edges leaves each face a separate connected region.
+        normals = vtk.vtkPolyDataNormals()
+        normals.SetInputData(labeled)
+        normals.SetFeatureAngle(featureAngle)
+        normals.SplittingOn()
+        normals.ConsistencyOff()
+        normals.ComputeCellNormalsOff()
+        connectivity = vtk.vtkPolyDataConnectivityFilter()
+        connectivity.SetInputConnection(normals.GetOutputPort())
+        connectivity.SetExtractionModeToAllRegions()
+        connectivity.ColorRegionsOn()
+        connectivity.Update()
+        output = connectivity.GetOutput()
+
+        # RegionId is point data. The split leaves each face its own points, so a cell's region is
+        # that of its first point.
+        polys = output.GetPolys()
+        firstPointIDs = vtk_to_numpy(polys.GetConnectivityArray())[vtk_to_numpy(polys.GetOffsetsArray())[:-1]]
+        pointRegions = vtk_to_numpy(output.GetPointData().GetArray("RegionId"))
+        regions = np.empty(numberOfCells, dtype=np.int64)
+        regions[vtk_to_numpy(output.GetCellData().GetArray("SVMeshingCellID"))] = pointRegions[firstPointIDs]
+
+        sizes = vtk.vtkCellSizeFilter()
+        sizes.SetInputData(surface)
+        sizes.ComputeAreaOn()
+        sizes.ComputeLengthOff()
+        sizes.ComputeVolumeOff()
+        sizes.ComputeVertexCountOff()
+        sizes.Update()
+        areas = vtk_to_numpy(sizes.GetOutput().GetCellData().GetArray("Area"))
+        regionAreas = np.bincount(regions, weights=areas)
+        faceIDByRegion = np.empty(len(regionAreas), dtype=np.int32)
+        faceIDByRegion[np.argsort(-regionAreas, kind="stable")] = np.arange(1, len(regionAreas) + 1)
+        return faceIDByRegion[regions]
+
+    def create_model_from_segment(self, segmentationNode, segmentID: str, featureAngle: float = 50.0):
+        """Creates an SVModeling model from a segment's closed surface, split into faces at edges
+        sharper than featureAngle. The largest face is typed wall and the others cap. The model is
+        placed in the active project's Models folder."""
+        segmentation = segmentationNode.GetSegmentation()
+        segment = segmentation.GetSegment(segmentID)
+        if segment is None:
+            raise ValueError(_("The segmentation has no segment {segmentID}.").format(segmentID=segmentID))
+
+        closedSurfaceName = slicer.vtkSegmentationConverter.GetSegmentationClosedSurfaceRepresentationName()
+        hadClosedSurface = segmentation.ContainsRepresentation(closedSurfaceName)
+        segmentationNode.CreateClosedSurfaceRepresentation()
+        segmentSurface = vtk.vtkPolyData()
+        segmentationNode.GetClosedSurfaceRepresentation(segmentID, segmentSurface)
+        if not hadClosedSurface:
+            segmentation.RemoveRepresentation(closedSurfaceName)
+        if segmentSurface.GetNumberOfCells() == 0:
+            raise ValueError(_("The segment {name} is empty.").format(name=segment.GetName()))
+
+        triangulator = vtk.vtkTriangleFilter()
+        triangulator.SetInputData(segmentSurface)
+        triangulator.PassLinesOff()
+        triangulator.PassVertsOff()
+        cleaner = vtk.vtkCleanPolyData()
+        cleaner.SetInputConnection(triangulator.GetOutputPort())
+        cleaner.Update()
+        surface = vtk.vtkPolyData()
+        surface.DeepCopy(cleaner.GetOutput())
+        surface.GetPointData().Initialize()
+        surface.GetCellData().Initialize()
+
+        faceIDs = self.split_faces(surface, featureAngle)
+        faceIDArray = numpy_to_vtk(faceIDs, deep=True, array_type=vtk.VTK_INT)
+        faceIDArray.SetName("ModelFaceID")
+        surface.GetCellData().AddArray(faceIDArray)
+
+        modelNode = slicer.modules.models.logic().AddModel(surface)
+        modelNode.SetName(slicer.mrmlScene.GenerateUniqueName(segment.GetName()))
+        faces = {}
+        capNumber = 0
+        for faceID in range(1, int(faceIDs.max()) + 1):
+            if faceID == 1:
+                name, faceType = "wall", "wall"
+            else:
+                capNumber += 1
+                name, faceType = f"cap_{capNumber}", "cap"
+            faces[faceID] = {"name": name, "type": faceType, "color": FACE_COLORS[(faceID - 1) % len(FACE_COLORS)]}
+        updateFaceColorTable(modelNode, faces)
+
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        projectItemID = slicer.util.getModuleLogic("SVHome").get_active_project_item_id()
+        if projectItemID:
+            set_model_project(modelNode, projectItemID)
+            modelsFolderItemID = shNode.GetItemChildWithName(projectItemID, "Models") or shNode.CreateFolderItem(
+                projectItemID, "Models"
+            )
+            shNode.SetItemParent(shNode.GetItemByDataNode(modelNode), modelsFolderItemID)
+        else:
+            # Matches the model selectors' filter when no project is active.
+            modelNode.SetAttribute("SVModeling", "")
+        return modelNode
+
+    #
+    # TetGen (SimVascular)
+    #
+
+    @staticmethod
     def generate_mesh(surface: vtk.vtkPolyData, wallFaceIDs: list[int], options: TetGenMeshingOptions) -> MeshResult:
         """Meshes a closed, triangulated model surface with TetGen.
 
@@ -486,8 +827,8 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
             raise ValueError(_("The global max edge size must be greater than zero."))
         if not (options.surface_meshing or options.volume_meshing):
             raise ValueError(_("Surface or volume meshing must be on."))
-        if options.boundary_layer and not wallFaceIDs:
-            raise ValueError(_("Boundary layer meshing needs at least one face of type wall."))
+        if not wallFaceIDs:
+            raise ValueError(_("TetGen meshing needs at least one face of type wall. Set the face types in SVModeling."))
         if options.boundary_layer and not options.volume_meshing:
             raise ValueError(_("Boundary layer meshing needs volume meshing."))
 
@@ -501,8 +842,7 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
 
         mesher = sv.meshing.TetGen()
         mesher.set_model(sv.modeling.PolyData(modelSurface))
-        if wallFaceIDs:
-            mesher.set_walls(list(wallFaceIDs))
+        mesher.set_walls(list(wallFaceIDs))
 
         tetgenOptions = sv.meshing.TetGenOptions(
             global_edge_size=options.global_edge_size,
@@ -556,21 +896,87 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
         return MeshResult(meshSurface, meshVolume)
 
     def create_mesh(self, modelNode, options: TetGenMeshingOptions, meshName: str) -> tuple:
-        """Meshes modelNode and stores the result as the mesh meshName: a folder of that name under
-        the project's Meshes folder (or the scene, outside a project) holding a surface model node,
-        colored by the model's faces, and a volume model node if volume meshing is on. An existing
-        mesh of that name is replaced. Returns (surface node, volume node or None)."""
+        """Meshes modelNode with TetGen (SimVascular) and stores the result as the mesh meshName
+        (see _store_mesh), its surface colored by the model's faces. Returns (surface node, volume
+        node or None)."""
         faces = getModelFaceSettings(modelNode)
         wallFaceIDs = [faceID for faceID, face in faces.items() if face["type"] == "wall"]
         result = self.generate_mesh(modelNode.GetPolyData(), wallFaceIDs, options)
+        surfaceNode, volumeNode = self._store_mesh(meshName, result, json.dumps(asdict(options)), modelNode)
+        if faces:
+            updateFaceColorTable(surfaceNode, faces)
+        return surfaceNode, volumeNode
 
-        folderItemID = self._mesh_folder(modelNode, meshName)
-        optionsJSON = json.dumps(asdict(options))
+    #
+    # SegmentMesher
+    #
+
+    def create_mesh_with_segment_mesher(self, segmentationNode, segmentIDs: list[str], options: SegmentMesherOptions, meshName: str) -> tuple:
+        """Meshes segments of segmentationNode with the SegmentMesher extension's TetGen or
+        Cleaver, and stores the result as the mesh meshName (see _store_mesh), with the volume
+        mesh's outer surface as its surface. Returns (surface node, volume node)."""
+        if not segment_mesher_available():
+            raise RuntimeError(_("The SegmentMesher extension is not installed."))
+        if not segmentIDs:
+            raise ValueError(_("Select the segments to mesh."))
+        if options.method == "tetgen" and options.global_edge_size <= 0:
+            raise ValueError(_("The global max edge size must be greater than zero."))
+
+        segmentMesherLogic = slicer.util.getModuleLogic("SegmentMesher")
+        outputNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", slicer.mrmlScene.GenerateUniqueName("SegmentMesher output"))
+        try:
+            if options.method == "tetgen":
+                segmentMesherLogic.createMeshFromSegmentationTetGen(
+                    segmentationNode,
+                    outputNode,
+                    segments=list(segmentIDs),
+                    additionalParameters=options.tetgen_additional,
+                    ratio=options.tetgen_ratio,
+                    angle=options.tetgen_angle,
+                    volume=regular_tetrahedron_volume(options.global_edge_size),
+                )
+            elif options.method == "cleaver":
+                segmentMesherLogic.createMeshFromSegmentationCleaver(
+                    segmentationNode,
+                    outputNode,
+                    segments=list(segmentIDs),
+                    additionalParameters=options.cleaver_additional,
+                    removeBackgroundMesh=options.cleaver_remove_background,
+                    paddingRatio=options.cleaver_padding_percent / 100,
+                    featureScale=options.cleaver_feature_scale,
+                    samplingRate=options.cleaver_sampling,
+                    rateOfChange=options.cleaver_rate,
+                )
+            else:
+                raise ValueError(f"Unknown SegmentMesher method {options.method}")
+            mesh = outputNode.GetMesh()
+            if mesh is None or mesh.GetNumberOfCells() == 0:
+                raise RuntimeError(_("SegmentMesher returned an empty mesh."))
+            volume = vtk.vtkUnstructuredGrid()
+            volume.DeepCopy(mesh)
+        finally:
+            slicer.mrmlScene.RemoveNode(outputNode)
+
+        surfacer = vtk.vtkDataSetSurfaceFilter()
+        surfacer.SetInputData(volume)
+        surfacer.Update()
+        surface = vtk.vtkPolyData()
+        surface.DeepCopy(surfacer.GetOutput())
+        return self._store_mesh(meshName, MeshResult(surface, volume), json.dumps(asdict(options)), segmentationNode)
+
+    #
+    # Mesh nodes
+    #
+
+    def _store_mesh(self, meshName: str, result: MeshResult, optionsJSON: str, sourceNode) -> tuple:
+        """Stores a mesh as the mesh meshName: a folder of that name under the project's Meshes
+        folder (or the scene, outside a project) holding a surface model node and, if there is a
+        volume, a volume model node. An existing mesh of that name is replaced. The nodes record
+        the options and reference the node meshed. Returns (surface node, volume node or None)."""
+        folderItemID = self._mesh_folder(meshName)
         surfaceNode = self._mesh_node(folderItemID, "surface", f"{meshName} surface")
         surfaceNode.SetAndObservePolyData(result.surface)
         surfaceNode.CreateDefaultDisplayNodes()
-        if faces:
-            updateFaceColorTable(surfaceNode, faces)
         surfaceNode.GetDisplayNode().SetEdgeVisibility(True)
 
         volumeNode = None
@@ -584,7 +990,7 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
 
         for node in filter(None, (surfaceNode, volumeNode)):
             node.SetAttribute("SVMeshing.Options", optionsJSON)
-            node.SetNodeReferenceID("SVMeshingModel", modelNode.GetID())
+            node.SetNodeReferenceID("SVMeshingSource", sourceNode.GetID())
         return surfaceNode, volumeNode
 
     @staticmethod
@@ -600,7 +1006,7 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
         return text + " " + _("({seconds:.1f} s)").format(seconds=seconds)
 
     @staticmethod
-    def _mesh_folder(modelNode, meshName: str) -> int:
+    def _mesh_folder(meshName: str) -> int:
         """The subject hierarchy folder for the mesh meshName: under the Meshes folder of the
         active project, or of the scene if no project is active. Created if absent."""
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
@@ -643,9 +1049,13 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
 #
 
 
-def make_test_cylinder(radius: float = 1.0, height: float = 6.0, resolution: int = 48) -> vtk.vtkPolyData:
+def make_test_cylinder(radius: float = 1.0, height: float = 6.0, resolution: int = 48, edgeSize: float | None = 0.25) -> vtk.vtkPolyData:
     """A closed, triangulated cylinder along the A axis with ModelFaceID 1 on the wall, 2 on the
-    +A cap and 3 on the -A cap."""
+    +A cap and 3 on the -A cap, like a lofted SVModeling model.
+
+    With an edgeSize, it is remeshed by MMG to well-shaped triangles about that size, as
+    SimVascular's size controls (local sizes, spheres) act on the model's surface points. Without
+    one, it has only the points of its two rims, so the side is long thin triangles."""
     source = vtk.vtkCylinderSource()
     source.SetRadius(radius)
     source.SetHeight(height)
@@ -665,13 +1075,18 @@ def make_test_cylinder(radius: float = 1.0, height: float = 6.0, resolution: int
     surface.DeepCopy(normals.GetOutput())
     cellNormals = vtk_to_numpy(surface.GetCellData().GetNormals())
     faceIDs = np.where(cellNormals[:, 1] > 0.9, 2, np.where(cellNormals[:, 1] < -0.9, 3, 1)).astype(np.int32)
-    surface.GetCellData().SetNormals(None)
-    faceIDArray = vtk.vtkIntArray()
+    surface.GetCellData().Initialize()
+    faceIDArray = numpy_to_vtk(faceIDs, deep=True, array_type=vtk.VTK_INT)
     faceIDArray.SetName("ModelFaceID")
-    for faceID in faceIDs:
-        faceIDArray.InsertNextValue(int(faceID))
     surface.GetCellData().AddArray(faceIDArray)
-    return surface
+    if edgeSize is None:
+        return surface
+
+    import sv
+
+    remeshed = vtk.vtkPolyData()
+    remeshed.DeepCopy(sv.mesh_utils.remesh(surface, hmin=0.8 * edgeSize, hmax=edgeSize))
+    return remeshed
 
 
 class SVMeshingTest(ScriptedLoadableModuleTest):
@@ -684,12 +1099,26 @@ class SVMeshingTest(ScriptedLoadableModuleTest):
         slicer.mrmlScene.Clear()
 
     def runTest(self):
-        self.setUp()
-        self.test_generate_mesh()
-        self.setUp()
-        self.test_boundary_layer()
-        self.setUp()
-        self.test_create_mesh()
+        for test in (
+            self.test_generate_mesh,
+            self.test_refinement,
+            self.test_boundary_layer,
+            self.test_create_mesh,
+            self.test_model_from_segment,
+            self.test_segment_mesher,
+        ):
+            self.setUp()
+            test()
+
+    def _cylinderModel(self):
+        modelNode = slicer.modules.models.logic().AddModel(make_test_cylinder())
+        modelNode.SetName("cylinder")
+        updateFaceColorTable(modelNode, {
+            1: {"name": "wall", "type": "wall"},
+            2: {"name": "inlet", "type": "cap"},
+            3: {"name": "outlet", "type": "cap"},
+        })
+        return modelNode
 
     def assertPositiveTetVolumes(self, mesh):
         quality = vtk.vtkMeshQuality()
@@ -703,15 +1132,21 @@ class SVMeshingTest(ScriptedLoadableModuleTest):
         faceIDs = vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID"))
         self.assertEqual(set(faceIDs.tolist()), expected)
 
-    def _cylinderModel(self):
-        modelNode = slicer.modules.models.logic().AddModel(make_test_cylinder())
-        modelNode.SetName("cylinder")
-        updateFaceColorTable(modelNode, {
-            1: {"name": "wall", "type": "wall"},
-            2: {"name": "inlet", "type": "cap"},
-            3: {"name": "outlet", "type": "cap"},
-        })
-        return modelNode
+    @staticmethod
+    def medianEdgeLengthNear(mesh, center, radius) -> float:
+        """The median edge length, from tetrahedron volume, of mesh's elements centered within
+        radius of center."""
+        centers = vtk.vtkCellCenters()
+        centers.SetInputData(mesh)
+        centers.Update()
+        points = vtk_to_numpy(centers.GetOutput().GetPoints().GetData())
+        quality = vtk.vtkMeshQuality()
+        quality.SetInputData(mesh)
+        quality.SetTetQualityMeasureToVolume()
+        quality.Update()
+        volumes = vtk_to_numpy(quality.GetOutput().GetCellData().GetArray("Quality"))
+        near = np.linalg.norm(points - np.asarray(center), axis=1) < radius
+        return float(np.median((6 * math.sqrt(2) * volumes[near]) ** (1 / 3)))
 
     def test_generate_mesh(self):
         """The mesh has tetrahedra, and its surface keeps the model's face IDs."""
@@ -725,18 +1160,30 @@ class SVMeshingTest(ScriptedLoadableModuleTest):
         self.assertGreater(result.surface.GetNumberOfCells(), 100)
         self.assertFaceIDs(result.surface, {1, 2, 3})
 
-        self.delayDisplay("Meshing a cylinder with a finer inlet")
-        refined = SVMeshingLogic.generate_mesh(
-            make_test_cylinder(), [1], TetGenMeshingOptions(global_edge_size=0.3, local_edge_sizes={2: 0.1})
-        )
-        self.assertGreater(refined.volume.GetNumberOfCells(), result.volume.GetNumberOfCells())
-
         self.delayDisplay("Meshing only the surface of a cylinder")
         surfaceOnly = SVMeshingLogic.generate_mesh(
             make_test_cylinder(), [1], TetGenMeshingOptions(global_edge_size=0.3, volume_meshing=False)
         )
         self.assertIsNone(surfaceOnly.volume)
         self.assertFaceIDs(surfaceOnly.surface, {1, 2, 3})
+
+        with self.assertRaises(ValueError):
+            SVMeshingLogic.generate_mesh(make_test_cylinder(), [], TetGenMeshingOptions(global_edge_size=0.3))
+        self.delayDisplay("Test passed")
+
+    def test_refinement(self):
+        """Sphere refinement makes the elements smaller inside the sphere only."""
+        self.delayDisplay("Meshing a cylinder with sphere refinement")
+        center = (1.0, 0.0, 0.0)
+        plain = SVMeshingLogic.generate_mesh(make_test_cylinder(), [1], TetGenMeshingOptions(global_edge_size=0.3))
+        refined = SVMeshingLogic.generate_mesh(
+            make_test_cylinder(), [1], TetGenMeshingOptions(global_edge_size=0.3, spheres=[(center, 0.8, 0.1)])
+        )
+        plainSize = self.medianEdgeLengthNear(plain.volume, center, 0.8)
+        refinedSize = self.medianEdgeLengthNear(refined.volume, center, 0.8)
+        self.assertLess(refinedSize, 0.7 * plainSize)
+        farSize = self.medianEdgeLengthNear(refined.volume, (0.0, 2.5, 0.0), 0.8)
+        self.assertGreater(farSize, 0.8 * self.medianEdgeLengthNear(plain.volume, (0.0, 2.5, 0.0), 0.8))
         self.delayDisplay("Test passed")
 
     def test_boundary_layer(self):
@@ -749,8 +1196,6 @@ class SVMeshingTest(ScriptedLoadableModuleTest):
         self.assertGreater(layered.volume.GetNumberOfCells(), plain.volume.GetNumberOfCells())
         self.assertPositiveTetVolumes(layered.volume)
         self.assertFaceIDs(layered.surface, {1, 2, 3})
-        with self.assertRaises(ValueError):
-            SVMeshingLogic.generate_mesh(make_test_cylinder(), [], TetGenMeshingOptions(global_edge_size=0.3, boundary_layer=True))
         self.delayDisplay("Test passed")
 
     def test_create_mesh(self):
@@ -762,6 +1207,7 @@ class SVMeshingTest(ScriptedLoadableModuleTest):
         surfaceNode, volumeNode = logic.create_mesh(modelNode, TetGenMeshingOptions(global_edge_size=0.3), "cylinder")
         self.assertIsNotNone(volumeNode)
         self.assertEqual(surfaceNode.GetName(), "cylinder surface")
+        self.assertIs(surfaceNode.GetNodeReference("SVMeshingSource"), modelNode)
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         folderItemID = shNode.GetItemParent(shNode.GetItemByDataNode(surfaceNode))
         self.assertEqual(shNode.GetItemName(folderItemID), "cylinder")
@@ -773,4 +1219,45 @@ class SVMeshingTest(ScriptedLoadableModuleTest):
         self.assertIs(surfaceNode2, surfaceNode)
         self.assertIsNone(volumeNode2)
         self.assertIsNone(slicer.mrmlScene.GetNodeByID(volumeNode.GetID()))
+        self.delayDisplay("Test passed")
+
+    def _cylinderSegmentation(self):
+        segmentationNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLSegmentationNode", "vessels")
+        surface = make_test_cylinder()
+        surface.GetCellData().Initialize()
+        segmentID = segmentationNode.AddSegmentFromClosedSurfaceRepresentation(surface, "vessel", [0.8, 0.2, 0.2])
+        return segmentationNode, segmentID
+
+    def test_model_from_segment(self):
+        """A segment's closed surface becomes a model with a wall and two caps, which meshes."""
+        self.delayDisplay("Creating a model from a segment")
+        segmentationNode, segmentID = self._cylinderSegmentation()
+        logic = SVMeshingLogic()
+        modelNode = logic.create_model_from_segment(segmentationNode, segmentID, 50.0)
+        faces = getModelFaceSettings(modelNode)
+        self.assertEqual({faceID: face["type"] for faceID, face in faces.items()}, {1: "wall", 2: "cap", 3: "cap"})
+        faceIDs = vtk_to_numpy(modelNode.GetPolyData().GetCellData().GetArray("ModelFaceID"))
+        self.assertEqual(set(faceIDs.tolist()), {1, 2, 3})
+        self.assertEqual(modelNode.GetAttribute("SVModeling"), "")
+
+        surfaceNode, volumeNode = logic.create_mesh(modelNode, TetGenMeshingOptions(global_edge_size=0.3), "vessel")
+        self.assertGreater(volumeNode.GetMesh().GetNumberOfCells(), 1000)
+        self.assertFaceIDs(surfaceNode.GetPolyData(), {1, 2, 3})
+        self.delayDisplay("Test passed")
+
+    def test_segment_mesher(self):
+        """SegmentMesher's TetGen meshes a segment into a mesh folder, when SegmentMesher is
+        installed."""
+        if not segment_mesher_available():
+            self.delayDisplay("SegmentMesher is not installed: skipping its test")
+            return
+        self.delayDisplay("Meshing a segment with SegmentMesher's TetGen")
+        segmentationNode, segmentID = self._cylinderSegmentation()
+        logic = SVMeshingLogic()
+        surfaceNode, volumeNode = logic.create_mesh_with_segment_mesher(
+            segmentationNode, [segmentID], SegmentMesherOptions(method="tetgen", global_edge_size=0.3), "vessel"
+        )
+        self.assertGreater(volumeNode.GetMesh().GetNumberOfCells(), 100)
+        self.assertGreater(surfaceNode.GetPolyData().GetNumberOfCells(), 100)
+        self.assertIs(surfaceNode.GetNodeReference("SVMeshingSource"), segmentationNode)
         self.delayDisplay("Test passed")
