@@ -6,8 +6,8 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>519</width>
-    <height>1157</height>
+    <width>420</width>
+    <height>900</height>
    </rect>
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
@@ -16,7 +16,7 @@
      <property name="text">
       <string>Inputs</string>
      </property>
-     <layout class="QFormLayout" name="formLayout_2">
+     <layout class="QFormLayout" name="inputsFormLayout">
       <item row="0" column="0">
        <widget class="QLabel" name="inputModelLabel">
         <property name="text">
@@ -27,11 +27,11 @@
       <item row="0" column="1">
        <widget class="qMRMLNodeComboBox" name="inputModelSelector">
         <property name="toolTip">
-         <string>Pick the input to the algorithm.</string>
+         <string>The SVModeling model to mesh. Its walls and caps are taken from the face types set in SVModeling.</string>
         </property>
         <property name="nodeTypes">
          <stringlist notr="true">
-          <string>vtkMRMLScalarVolumeNode</string>
+          <string>vtkMRMLModelNode</string>
          </stringlist>
         </property>
         <property name="showChildNodeTypes">
@@ -43,20 +43,23 @@
         <property name="removeEnabled">
          <bool>false</bool>
         </property>
+        <property name="noneEnabled">
+         <bool>true</bool>
+        </property>
         <property name="SlicerParameterName" stdset="0">
-         <string>inputVolume</string>
+         <string>inputModel</string>
         </property>
        </widget>
       </item>
       <item row="1" column="0">
-       <widget class="QLabel" name="mesTypeLabel">
+       <widget class="QLabel" name="meshTypeLabel">
         <property name="text">
          <string>Mesh type:</string>
         </property>
        </widget>
       </item>
       <item row="1" column="1">
-       <widget class="ctkComboBox" name="meshTypeComboBox">
+       <widget class="QComboBox" name="meshTypeComboBox">
         <item>
          <property name="text">
           <string>TetGen</string>
@@ -64,161 +67,294 @@
         </item>
        </widget>
       </item>
+      <item row="2" column="0">
+       <widget class="QLabel" name="globalEdgeSizeLabel">
+        <property name="text">
+         <string>Global max edge size:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="1">
+       <layout class="QHBoxLayout" name="globalEdgeSizeLayout">
+        <item>
+         <widget class="ctkDoubleSpinBox" name="globalEdgeSizeSpinBox">
+          <property name="toolTip">
+           <string>The largest edge length of the mesh, in the model's units (mm).</string>
+          </property>
+          <property name="decimals">
+           <number>4</number>
+          </property>
+          <property name="maximum">
+           <double>100000.000000000000000</double>
+          </property>
+          <property name="singleStep">
+           <double>0.010000000000000</double>
+          </property>
+          <property name="SlicerParameterName" stdset="0">
+           <string>globalEdgeSize</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="estimateEdgeSizePushButton">
+          <property name="toolTip">
+           <string>Set the global max edge size from the model: a fifth of the radius of its smallest cap, or 2% of its bounding box diagonal if it has no caps.</string>
+          </property>
+          <property name="text">
+           <string>Estimate</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item row="3" column="0">
+       <widget class="QLabel" name="meshNameLabel">
+        <property name="text">
+         <string>Mesh name:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="3" column="1">
+       <widget class="QLineEdit" name="meshNameLineEdit">
+        <property name="toolTip">
+         <string>The name of the mesh's folder under the project's Meshes folder. Creating a mesh with the name of an existing one replaces it.</string>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>meshName</string>
+        </property>
+       </widget>
+      </item>
      </layout>
     </widget>
    </item>
    <item>
-    <widget class="ctkPushButton" name="createMeshPushButton">
+    <widget class="QPushButton" name="createMeshPushButton">
+     <property name="enabled">
+      <bool>false</bool>
+     </property>
      <property name="text">
       <string>Create mesh</string>
      </property>
     </widget>
    </item>
    <item>
-    <widget class="QLabel" name="initGlobalMaxEdgeSizeLabel">
+    <widget class="QLabel" name="meshInfoLabel">
      <property name="text">
-      <string>Global Max Edge Size:</string>
+      <string/>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
      </property>
     </widget>
    </item>
    <item>
-    <widget class="ctkCollapsibleButton" name="advancedOptionsCollapsibleButton">
+    <widget class="ctkCollapsibleButton" name="meshingOptionsCollapsibleButton">
      <property name="text">
-      <string>Advanced Options</string>
+      <string>Meshing Options</string>
      </property>
-     <layout class="QVBoxLayout" name="verticalLayout_2">
+     <layout class="QVBoxLayout" name="meshingOptionsLayout">
       <item>
-       <widget class="QGroupBox" name="miscAdvOptionsGroupBox">
-        <property name="title">
-         <string/>
+       <layout class="QHBoxLayout" name="meshingTypeLayout">
+        <item>
+         <widget class="QCheckBox" name="surfaceMeshingCheckBox">
+          <property name="toolTip">
+           <string>Remesh the model's surface to the requested edge sizes before volume meshing.</string>
+          </property>
+          <property name="text">
+           <string>Surface meshing</string>
+          </property>
+          <property name="SlicerParameterName" stdset="0">
+           <string>surfaceMeshing</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QCheckBox" name="volumeMeshingCheckBox">
+          <property name="toolTip">
+           <string>Fill the surface with tetrahedra.</string>
+          </property>
+          <property name="text">
+           <string>Volume meshing</string>
+          </property>
+          <property name="SlicerParameterName" stdset="0">
+           <string>volumeMeshing</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="fastMeshingCheckBox">
+        <property name="toolTip">
+         <string>Remesh the surface with TetGen rather than MMG. Faster, but the cap meshes may be poorer.</string>
         </property>
-        <layout class="QFormLayout" name="formLayout">
+        <property name="text">
+         <string>Fast meshing (cap mesh may not be desirable)</string>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>fastMeshing</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="multipleRegionsCheckBox">
+        <property name="toolTip">
+         <string>Mesh each closed region of the model as its own domain.</string>
+        </property>
+        <property name="text">
+         <string>Allow multiple regions</string>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>allowMultipleRegions</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="radiusMeshingLayout">
+        <item>
+         <widget class="QCheckBox" name="radiusMeshingCheckBox">
+          <property name="toolTip">
+           <string>Scale the edge size with the vessel radius, computed from the model's centerlines.</string>
+          </property>
+          <property name="text">
+           <string>Radius-based meshing, scale:</string>
+          </property>
+          <property name="SlicerParameterName" stdset="0">
+           <string>radiusMeshing</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="ctkDoubleSpinBox" name="radiusMeshingScaleSpinBox">
+          <property name="toolTip">
+           <string>The edge size as a fraction of the local vessel radius.</string>
+          </property>
+          <property name="decimals">
+           <number>3</number>
+          </property>
+          <property name="minimum">
+           <double>0.001000000000000</double>
+          </property>
+          <property name="maximum">
+           <double>10.000000000000000</double>
+          </property>
+          <property name="singleStep">
+           <double>0.050000000000000</double>
+          </property>
+          <property name="SlicerParameterName" stdset="0">
+           <string>radiusMeshingScale</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item>
+       <widget class="QGroupBox" name="boundaryLayerGroupBox">
+        <property name="toolTip">
+         <string>Add prismatic-like layers of elements along the walls. Needs at least one face of type wall.</string>
+        </property>
+        <property name="title">
+         <string>Boundary layer meshing</string>
+        </property>
+        <property name="checkable">
+         <bool>true</bool>
+        </property>
+        <layout class="QFormLayout" name="boundaryLayerFormLayout">
          <item row="0" column="0">
-          <widget class="ctkCheckBox" name="boundaryLayerMeshingCheckBox">
-           <property name="text">
-            <string>Boundary layer meshing</string>
-           </property>
-          </widget>
-         </item>
-         <item row="1" column="0">
-          <widget class="QLabel" name="label_7">
+          <widget class="QLabel" name="boundaryLayerFractionLabel">
            <property name="text">
             <string>Portion of edge size:</string>
            </property>
           </widget>
          </item>
-         <item row="2" column="0">
-          <widget class="QLabel" name="label_8">
+         <item row="0" column="1">
+          <widget class="ctkDoubleSpinBox" name="portionEdgeSizeDoubleSpinBox">
+           <property name="toolTip">
+            <string>The thickness of the first layer as a fraction of the edge size.</string>
+           </property>
+           <property name="decimals">
+            <number>3</number>
+           </property>
+           <property name="minimum">
+            <double>0.001000000000000</double>
+           </property>
+           <property name="maximum">
+            <double>1.000000000000000</double>
+           </property>
+           <property name="singleStep">
+            <double>0.050000000000000</double>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>boundaryLayerEdgeSizeFraction</string>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="0">
+          <widget class="QLabel" name="boundaryLayerCountLabel">
            <property name="text">
             <string>Number of layers:</string>
            </property>
           </widget>
          </item>
-         <item row="3" column="0">
-          <widget class="QLabel" name="label_9">
+         <item row="1" column="1">
+          <widget class="QSpinBox" name="numberOfLayersSpinBox">
+           <property name="minimum">
+            <number>1</number>
+           </property>
+           <property name="maximum">
+            <number>20</number>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>boundaryLayerCount</string>
+           </property>
+          </widget>
+         </item>
+         <item row="2" column="0">
+          <widget class="QLabel" name="layerDecreasingRatioLabel">
            <property name="text">
             <string>Layer decreasing ratio:</string>
            </property>
           </widget>
          </item>
-         <item row="4" column="0">
-          <widget class="ctkCheckBox" name="extrudeBoundaryLayerCheckBox">
+         <item row="2" column="1">
+          <widget class="ctkDoubleSpinBox" name="layerDecreasingRatioDoubleSpinBox">
+           <property name="toolTip">
+            <string>The thickness of each layer relative to the one before it.</string>
+           </property>
+           <property name="decimals">
+            <number>3</number>
+           </property>
+           <property name="minimum">
+            <double>0.010000000000000</double>
+           </property>
+           <property name="maximum">
+            <double>1.000000000000000</double>
+           </property>
+           <property name="singleStep">
+            <double>0.050000000000000</double>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>boundaryLayerDecreasingRatio</string>
+           </property>
+          </widget>
+         </item>
+         <item row="3" column="0" colspan="2">
+          <widget class="QCheckBox" name="extrudeBoundaryLayerCheckBox">
            <property name="text">
             <string>Extrude boundary layer inward from wall</string>
            </property>
-          </widget>
-         </item>
-         <item row="5" column="0">
-          <widget class="ctkCheckBox" name="constantBoundaryCheckBox">
-           <property name="text">
-            <string>Use constant boundary later thickness</string>
+           <property name="SlicerParameterName" stdset="0">
+            <string>boundaryLayerInside</string>
            </property>
           </widget>
          </item>
-         <item row="6" column="0">
-          <widget class="ctkCheckBox" name="convertBoundaryLayerCheckBox">
+         <item row="4" column="0" colspan="2">
+          <widget class="QCheckBox" name="constantBoundaryCheckBox">
            <property name="text">
-            <string>Convert boundary layer to new region/domain</string>
+            <string>Use constant boundary layer thickness</string>
            </property>
-          </widget>
-         </item>
-         <item row="1" column="1">
-          <widget class="ctkDoubleSpinBox" name="portionEdgeSizeDoubleSpinBox"/>
-         </item>
-         <item row="2" column="1">
-          <widget class="ctkDoubleSpinBox" name="numberOfLayersDoubleSpinBox"/>
-         </item>
-         <item row="3" column="1">
-          <widget class="ctkDoubleSpinBox" name="layerDecreasingRatioDoubleSpinBox"/>
-         </item>
-        </layout>
-       </widget>
-      </item>
-      <item>
-       <widget class="QGroupBox" name="radiusBasedMeshingGroupBox">
-        <property name="title">
-         <string/>
-        </property>
-        <layout class="QFormLayout" name="formLayout_4">
-         <item row="0" column="0">
-          <widget class="ctkCheckBox" name="CheckBox_5">
-           <property name="text">
-            <string>Radius-based meshing</string>
-           </property>
-          </widget>
-         </item>
-        </layout>
-       </widget>
-      </item>
-      <item>
-       <widget class="QGroupBox" name="meshingTypeGroupBox">
-        <property name="title">
-         <string/>
-        </property>
-        <layout class="QGridLayout" name="gridLayout">
-         <item row="0" column="0">
-          <widget class="ctkCheckBox" name="surfaceMeshingCheckBox">
-           <property name="text">
-            <string>Surface meshing</string>
-           </property>
-          </widget>
-         </item>
-         <item row="0" column="1">
-          <widget class="ctkCheckBox" name="volumeMeshingCheckBox">
-           <property name="text">
-            <string>Volume meshing</string>
-           </property>
-          </widget>
-         </item>
-        </layout>
-       </widget>
-      </item>
-      <item>
-       <widget class="QGroupBox" name="fastMeshingGroupBox">
-        <property name="title">
-         <string/>
-        </property>
-        <layout class="QFormLayout" name="formLayout_5">
-         <item row="0" column="0">
-          <widget class="ctkCheckBox" name="fastMeshingCheckBox">
-           <property name="text">
-            <string>Fast meshing (cap mesh may not be desirable)</string>
-           </property>
-          </widget>
-         </item>
-        </layout>
-       </widget>
-      </item>
-      <item>
-       <widget class="QGroupBox" name="multipleRegionsGroupBox">
-        <property name="title">
-         <string/>
-        </property>
-        <layout class="QFormLayout" name="formLayout_6">
-         <item row="0" column="0">
-          <widget class="ctkCheckBox" name="CheckBox_9">
-           <property name="text">
-            <string>Allow multiple regions</string>
+           <property name="SlicerParameterName" stdset="0">
+            <string>boundaryLayerConstantThickness</string>
            </property>
           </widget>
          </item>
@@ -233,39 +369,52 @@
      <property name="text">
       <string>Local Size</string>
      </property>
-     <property name="contentsFrameShape">
-      <enum>QFrame::StyledPanel</enum>
+     <property name="collapsed">
+      <bool>true</bool>
      </property>
-     <layout class="QVBoxLayout" name="verticalLayout_3">
+     <layout class="QVBoxLayout" name="localSizeLayout">
       <item>
-       <widget class="qMRMLSubjectHierarchyTreeView" name="localSizeSubjectHierarchyTreeView">
-        <property name="levelFilter">
-         <stringlist notr="true"/>
+       <widget class="QLabel" name="localSizeHelpLabel">
+        <property name="text">
+         <string>Max edge size on individual faces. 0 uses the global max edge size.</string>
         </property>
-        <property name="nodeTypes">
-         <stringlist notr="true"/>
+        <property name="wordWrap">
+         <bool>true</bool>
         </property>
-        <property name="hideChildNodeTypes">
-         <stringlist notr="true"/>
+       </widget>
+      </item>
+      <item>
+       <widget class="QTableWidget" name="faceSizeTableWidget">
+        <property name="editTriggers">
+         <set>QAbstractItemView::NoEditTriggers</set>
         </property>
-        <property name="pluginAllowList">
-         <stringlist notr="true"/>
+        <property name="selectionMode">
+         <enum>QAbstractItemView::NoSelection</enum>
         </property>
-        <property name="pluginBlockList">
-         <stringlist notr="true"/>
+        <property name="columnCount">
+         <number>3</number>
         </property>
-        <property name="includeItemAttributeNamesFilter">
-         <stringlist notr="true"/>
-        </property>
-        <property name="includeNodeAttributeNamesFilter">
-         <stringlist notr="true"/>
-        </property>
-        <property name="excludeItemAttributeNamesFilter">
-         <stringlist notr="true"/>
-        </property>
-        <property name="excludeNodeAttributeNamesFilter">
-         <stringlist notr="true"/>
-        </property>
+        <attribute name="horizontalHeaderStretchLastSection">
+         <bool>true</bool>
+        </attribute>
+        <attribute name="verticalHeaderVisible">
+         <bool>false</bool>
+        </attribute>
+        <column>
+         <property name="text">
+          <string>Face</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>Type</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>Max edge size</string>
+         </property>
+        </column>
        </widget>
       </item>
      </layout>
@@ -276,26 +425,84 @@
      <property name="text">
       <string>Regional Refinement</string>
      </property>
-     <property name="contentsFrameShape">
-      <enum>QFrame::StyledPanel</enum>
+     <property name="collapsed">
+      <bool>true</bool>
      </property>
-     <layout class="QGridLayout" name="gridLayout_3">
-      <item row="0" column="1">
-       <widget class="ctkCheckBox" name="sphereCheckBox">
+     <layout class="QVBoxLayout" name="regionalRefinementLayout">
+      <item>
+       <widget class="QCheckBox" name="sphereRefinementCheckBox">
+        <property name="toolTip">
+         <string>Use a smaller max edge size inside each sphere listed below.</string>
+        </property>
         <property name="text">
-         <string>Sphere</string>
+         <string>Sphere refinement</string>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>sphereRefinement</string>
         </property>
        </widget>
       </item>
-      <item row="1" column="1">
-       <widget class="ctkPushButton" name="localRefinementAddPushButton">
-        <property name="text">
-         <string>Add</string>
+      <item>
+       <widget class="QTableWidget" name="sphereTableWidget">
+        <property name="selectionBehavior">
+         <enum>QAbstractItemView::SelectRows</enum>
         </property>
+        <property name="columnCount">
+         <number>5</number>
+        </property>
+        <attribute name="horizontalHeaderStretchLastSection">
+         <bool>true</bool>
+        </attribute>
+        <attribute name="verticalHeaderVisible">
+         <bool>false</bool>
+        </attribute>
+        <column>
+         <property name="text">
+          <string>R</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>A</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>S</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>Radius</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>Max edge size</string>
+         </property>
+        </column>
        </widget>
       </item>
-      <item row="0" column="0" rowspan="2">
-       <widget class="qMRMLNodeAttributeTableView" name="MRMLNodeAttributeTableView"/>
+      <item>
+       <layout class="QHBoxLayout" name="sphereButtonsLayout">
+        <item>
+         <widget class="QPushButton" name="addSpherePushButton">
+          <property name="toolTip">
+           <string>Add a sphere at the center of the model.</string>
+          </property>
+          <property name="text">
+           <string>Add</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="removeSpherePushButton">
+          <property name="text">
+           <string>Remove</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
       </item>
      </layout>
     </widget>
@@ -303,244 +510,97 @@
    <item>
     <widget class="ctkCollapsibleButton" name="advancedFlagsCollapsibleButton">
      <property name="text">
-      <string>Advanced flags</string>
+      <string>TetGen Flags</string>
      </property>
-     <property name="contentsFrameShape">
-      <enum>QFrame::StyledPanel</enum>
+     <property name="collapsed">
+      <bool>true</bool>
      </property>
-     <layout class="QFormLayout" name="formLayout_3">
-      <item row="1" column="0">
-       <widget class="ctkCheckBox" name="optimizationLevelCheckBox">
-        <property name="text">
-         <string>Optimization level (-O)</string>
-        </property>
-       </widget>
-      </item>
-      <item row="1" column="1">
-       <widget class="qMRMLSliderWidget" name="optimizationLevelMRMLSliderWidget">
-        <property name="quantity">
-         <string notr="true"/>
-        </property>
-       </widget>
-      </item>
-      <item row="2" column="0">
-       <widget class="ctkCheckBox" name="minRadiusEdgeRatioCheckBox">
-        <property name="text">
-         <string>Minimum radius-edge ratio (-q)</string>
-        </property>
-       </widget>
-      </item>
-      <item row="3" column="0">
-       <widget class="ctkCheckBox" name="minDihedralAngleCheckBox">
-        <property name="text">
-         <string>Minimum dihedral angle</string>
-        </property>
-       </widget>
-      </item>
-      <item row="4" column="0">
-       <widget class="ctkCheckBox" name="toleranceCoplanarTestCheckBox">
-        <property name="text">
-         <string>Tolerance for coplanar test (-T)</string>
-        </property>
-       </widget>
-      </item>
-      <item row="5" column="0">
-       <widget class="ctkCheckBox" name="retainExtractSurfMeshCheckBox">
-        <property name="text">
-         <string>Retain extract surface mesh for volume mesh (-Y)</string>
-        </property>
-       </widget>
-      </item>
-      <item row="6" column="0">
-       <widget class="ctkCheckBox" name="notMergeCoplanarFacetsCheckBox">
-        <property name="text">
-         <string>Does not merge coplanar facets (-M)</string>
-        </property>
-       </widget>
-      </item>
-      <item row="7" column="0">
-       <widget class="ctkCheckBox" name="detectIntersectionsOfPLCFacetsCheckBox">
-        <property name="text">
-         <string>Detect intersections of PLC facets (-d)</string>
-        </property>
-       </widget>
-      </item>
-      <item row="8" column="0">
-       <widget class="ctkCheckBox" name="checkConsistencyCheckBox">
-        <property name="text">
-         <string>Check consistency of final mesh (-C)</string>
-        </property>
-       </widget>
-      </item>
-      <item row="9" column="0">
-       <widget class="ctkCheckBox" name="noTerminalOutputCheckBox">
-        <property name="text">
-         <string>No terminal output except for errors (-Q)</string>
-        </property>
-       </widget>
-      </item>
-      <item row="10" column="0">
-       <widget class="ctkCheckBox" name="verboseOutputCheckBox">
-        <property name="text">
-         <string>Verbose: detailed info and output to .tgs file (-V)</string>
-        </property>
-       </widget>
-      </item>
-      <item row="3" column="1">
-       <widget class="ctkDoubleSpinBox" name="minDihedralAngleDoubleSpinBox"/>
-      </item>
-      <item row="4" column="1">
-       <widget class="ctkDoubleSpinBox" name="toleranceCoplanarTestDoubleSpinBox"/>
-      </item>
-     </layout>
-    </widget>
-   </item>
-   <item>
-    <widget class="ctkCollapsibleButton" name="multiDomainCollapsibleButton">
-     <property name="text">
-      <string>Multi-Domain</string>
-     </property>
-     <property name="contentsFrameShape">
-      <enum>QFrame::StyledPanel</enum>
-     </property>
-     <layout class="QGridLayout" name="gridLayout_4">
-      <item row="0" column="1">
-       <widget class="ctkPushButton" name="addSubdomainPushButton">
-        <property name="text">
-         <string>Add subdomain</string>
-        </property>
-       </widget>
-      </item>
-      <item row="1" column="1">
-       <widget class="ctkPushButton" name="addHolePushButton">
-        <property name="text">
-         <string>Add Hole</string>
-        </property>
-       </widget>
-      </item>
-      <item row="0" column="0" rowspan="2">
-       <widget class="qMRMLNodeAttributeTableView" name="multiDomainMRMLNodeAttributeTableView"/>
-      </item>
-     </layout>
-    </widget>
-   </item>
-   <item>
-    <widget class="ctkCollapsibleButton" name="adaptCollapsibleButton">
-     <property name="text">
-      <string>Adapt</string>
-     </property>
-     <property name="contentsFrameShape">
-      <enum>QFrame::StyledPanel</enum>
-     </property>
-     <layout class="QFormLayout" name="formLayout_7">
+     <layout class="QFormLayout" name="advancedFlagsFormLayout">
       <item row="0" column="0">
-       <widget class="QLabel" name="adaptOptionsLabel">
+       <widget class="QLabel" name="optimizationLevelLabel">
         <property name="text">
-         <string>Options:</string>
-        </property>
-       </widget>
-      </item>
-      <item row="1" column="0">
-       <widget class="QLabel" name="adaptStrategyLabel">
-        <property name="text">
-         <string>Strategy:</string>
-        </property>
-       </widget>
-      </item>
-      <item row="2" column="0">
-       <widget class="QLabel" name="adaptResultFileLabel">
-        <property name="text">
-         <string>Result file (vtu):</string>
-        </property>
-       </widget>
-      </item>
-      <item row="3" column="0">
-       <widget class="QLabel" name="adaptStepNumberLabel">
-        <property name="text">
-         <string>Step number:</string>
-        </property>
-       </widget>
-      </item>
-      <item row="6" column="0">
-       <widget class="QLabel" name="globalMaxEdgeSizeLabel">
-        <property name="text">
-         <string>Golbal max edge size:</string>
-        </property>
-       </widget>
-      </item>
-      <item row="5" column="0">
-       <widget class="QLabel" name="globalMinEdgeSizeLabel">
-        <property name="text">
-         <string>Global min edge size:</string>
-        </property>
-       </widget>
-      </item>
-      <item row="4" column="0">
-       <widget class="QLabel" name="errorReductionFactorLabel">
-        <property name="text">
-         <string>Error reduction factor:</string>
-        </property>
-       </widget>
-      </item>
-      <item row="7" column="0" colspan="2">
-       <widget class="ctkPushButton" name="createAdaptedMeshPushButton">
-        <property name="text">
-         <string>Create adapted mesh</string>
+         <string>Optimization level (-O):</string>
         </property>
        </widget>
       </item>
       <item row="0" column="1">
-       <widget class="ctkComboBox" name="adaptOptionsComboBox">
-        <item>
-         <property name="text">
-          <string>Use one step</string>
-         </property>
-        </item>
-        <item>
-         <property name="text">
-          <string>Use multiple steps</string>
-         </property>
-        </item>
+       <widget class="QSpinBox" name="optimizationLevelSpinBox">
+        <property name="maximum">
+         <number>10</number>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>optimizationLevel</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="qualityRatioLabel">
+        <property name="text">
+         <string>Max radius-edge ratio (-q):</string>
+        </property>
        </widget>
       </item>
       <item row="1" column="1">
-       <widget class="ctkComboBox" name="strategyComboBox">
-        <item>
-         <property name="text">
-          <string>Anisotropic</string>
-         </property>
-        </item>
-        <item>
-         <property name="text">
-          <string>Isotropic</string>
-         </property>
-        </item>
+       <widget class="ctkDoubleSpinBox" name="qualityRatioSpinBox">
+        <property name="decimals">
+         <number>3</number>
+        </property>
+        <property name="minimum">
+         <double>1.000000000000000</double>
+        </property>
+        <property name="maximum">
+         <double>10.000000000000000</double>
+        </property>
+        <property name="singleStep">
+         <double>0.100000000000000</double>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>qualityRatio</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="0">
+       <widget class="QLabel" name="minDihedralAngleLabel">
+        <property name="text">
+         <string>Min dihedral angle (-q/):</string>
+        </property>
        </widget>
       </item>
       <item row="2" column="1">
-       <widget class="qMRMLNodeComboBox" name="resultFileMRMLNodeComboBox">
-        <property name="nodeTypes">
-         <stringlist notr="true"/>
+       <widget class="ctkDoubleSpinBox" name="minDihedralAngleDoubleSpinBox">
+        <property name="toolTip">
+         <string>0 leaves the dihedral angle unconstrained.</string>
         </property>
-        <property name="hideChildNodeTypes">
-         <stringlist notr="true"/>
+        <property name="maximum">
+         <double>70.000000000000000</double>
         </property>
-        <property name="interactionNodeSingletonTag">
-         <string notr="true"/>
+        <property name="suffix">
+         <string>°</string>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>minDihedralAngle</string>
         </property>
        </widget>
       </item>
-      <item row="3" column="1">
-       <widget class="QDoubleSpinBox" name="stepNumberDoubleSpinBox"/>
+      <item row="3" column="0" colspan="2">
+       <widget class="QCheckBox" name="noBisectCheckBox">
+        <property name="text">
+         <string>Keep the surface mesh: no Steiner points on the boundary (-Y)</string>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>noBisect</string>
+        </property>
+       </widget>
       </item>
-      <item row="4" column="1">
-       <widget class="QDoubleSpinBox" name="errorReductionDoubleSpinBox"/>
-      </item>
-      <item row="5" column="1">
-       <widget class="QDoubleSpinBox" name="globalMinEdgeSizeDoubleSpinBox"/>
-      </item>
-      <item row="6" column="1">
-       <widget class="QDoubleSpinBox" name="globalMaxEdgeSizeDoubleSpinBox"/>
+      <item row="4" column="0" colspan="2">
+       <widget class="QCheckBox" name="noMergeCheckBox">
+        <property name="text">
+         <string>Do not merge coplanar facets (-M)</string>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>noMerge</string>
+        </property>
+       </widget>
       </item>
      </layout>
     </widget>
@@ -562,20 +622,10 @@
  </widget>
  <customwidgets>
   <customwidget>
-   <class>ctkCheckBox</class>
-   <extends>QCheckBox</extends>
-   <header>ctkCheckBox.h</header>
-  </customwidget>
-  <customwidget>
    <class>ctkCollapsibleButton</class>
    <extends>QWidget</extends>
    <header>ctkCollapsibleButton.h</header>
    <container>1</container>
-  </customwidget>
-  <customwidget>
-   <class>ctkComboBox</class>
-   <extends>QComboBox</extends>
-   <header>ctkComboBox.h</header>
   </customwidget>
   <customwidget>
    <class>ctkDoubleSpinBox</class>
@@ -583,40 +633,15 @@
    <header>ctkDoubleSpinBox.h</header>
   </customwidget>
   <customwidget>
-   <class>ctkPushButton</class>
-   <extends>QPushButton</extends>
-   <header>ctkPushButton.h</header>
-  </customwidget>
-  <customwidget>
-   <class>ctkSliderWidget</class>
-   <extends>QWidget</extends>
-   <header>ctkSliderWidget.h</header>
-  </customwidget>
-  <customwidget>
-   <class>qMRMLNodeAttributeTableView</class>
-   <extends>QWidget</extends>
-   <header>qMRMLNodeAttributeTableView.h</header>
-  </customwidget>
-  <customwidget>
    <class>qMRMLNodeComboBox</class>
    <extends>QWidget</extends>
    <header>qMRMLNodeComboBox.h</header>
-  </customwidget>
-  <customwidget>
-   <class>qMRMLSliderWidget</class>
-   <extends>ctkSliderWidget</extends>
-   <header>qMRMLSliderWidget.h</header>
   </customwidget>
   <customwidget>
    <class>qMRMLWidget</class>
    <extends>QWidget</extends>
    <header>qMRMLWidget.h</header>
    <container>1</container>
-  </customwidget>
-  <customwidget>
-   <class>qMRMLSubjectHierarchyTreeView</class>
-   <extends>QTreeView</extends>
-   <header>qMRMLSubjectHierarchyTreeView.h</header>
   </customwidget>
  </customwidgets>
  <resources/>
