@@ -142,6 +142,23 @@ def segment_mesher_available() -> bool:
     return hasattr(slicer.modules, "segmentmesher")
 
 
+def source_representation_name(segmentationNode) -> str:
+    """The representation segmentationNode's segments are stored in (called the master
+    representation before Slicer 5.4)."""
+    segmentation = segmentationNode.GetSegmentation()
+    if hasattr(segmentation, "GetSourceRepresentationName"):
+        return segmentation.GetSourceRepresentationName()
+    return segmentation.GetMasterRepresentationName()
+
+
+def set_source_representation_name(segmentationNode, name: str) -> None:
+    segmentation = segmentationNode.GetSegmentation()
+    if hasattr(segmentation, "SetSourceRepresentationName"):
+        segmentation.SetSourceRepresentationName(name)
+    else:
+        segmentation.SetMasterRepresentationName(name)
+
+
 #
 # SVMeshingParameterNode
 #
@@ -924,16 +941,32 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
 
         segmentMesherLogic = slicer.util.getModuleLogic("SegmentMesher")
         outputNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", slicer.mrmlScene.GenerateUniqueName("SegmentMesher output"))
+        meshedSegmentationNode = segmentationNode
+        closedSurfaceName = slicer.vtkSegmentationConverter.GetSegmentationClosedSurfaceRepresentationName()
+        if options.method == "tetgen" and source_representation_name(segmentationNode) == closedSurfaceName:
+            # SegmentMesher's TetGen removes the closed surface representation when done, which
+            # would delete the segments when it is their source. Mesh a copy of them instead.
+            meshedSegmentationNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLSegmentationNode", "SVMeshing segments")
+            meshedSegmentationNode.HideFromEditorsOn()
+            meshedSegmentation = meshedSegmentationNode.GetSegmentation()
+            set_source_representation_name(meshedSegmentationNode, closedSurfaceName)
+            for segmentID in segmentIDs:
+                meshedSegmentation.CopySegmentFromSegmentation(segmentationNode.GetSegmentation(), segmentID)
         try:
             if options.method == "tetgen":
+                volume = regular_tetrahedron_volume(options.global_edge_size)
+                # SegmentMesher writes the volume switch with two decimals, so volumes under
+                # 0.005 become a0.00, which makes TetGen refine without end. TetGen takes the
+                # last -a switch, so append one with the volume in full.
+                volumeSwitch = "a" + f"{volume:.12f}".rstrip("0").rstrip(".")
                 segmentMesherLogic.createMeshFromSegmentationTetGen(
-                    segmentationNode,
+                    meshedSegmentationNode,
                     outputNode,
                     segments=list(segmentIDs),
-                    additionalParameters=options.tetgen_additional,
+                    additionalParameters=options.tetgen_additional + volumeSwitch,
                     ratio=options.tetgen_ratio,
                     angle=options.tetgen_angle,
-                    volume=regular_tetrahedron_volume(options.global_edge_size),
+                    volume=volume,
                 )
             elif options.method == "cleaver":
                 segmentMesherLogic.createMeshFromSegmentationCleaver(
@@ -956,6 +989,8 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
             volume.DeepCopy(mesh)
         finally:
             slicer.mrmlScene.RemoveNode(outputNode)
+            if meshedSegmentationNode is not segmentationNode:
+                slicer.mrmlScene.RemoveNode(meshedSegmentationNode)
 
         surfacer = vtk.vtkDataSetSurfaceFilter()
         surfacer.SetInputData(volume)
@@ -1184,6 +1219,32 @@ class SVMeshingTest(ScriptedLoadableModuleTest):
         self.assertLess(refinedSize, 0.7 * plainSize)
         farSize = self.medianEdgeLengthNear(refined.volume, (0.0, 2.5, 0.0), 0.8)
         self.assertGreater(farSize, 0.8 * self.medianEdgeLengthNear(plain.volume, (0.0, 2.5, 0.0), 0.8))
+
+        self.delayDisplay("Meshing a cylinder with a finer cap")
+        capRefined = SVMeshingLogic.generate_mesh(
+            make_test_cylinder(), [1], TetGenMeshingOptions(global_edge_size=0.3, local_edge_sizes={2: 0.1})
+        )
+        plainFaceIDs = vtk_to_numpy(plain.surface.GetCellData().GetArray("ModelFaceID"))
+        refinedFaceIDs = vtk_to_numpy(capRefined.surface.GetCellData().GetArray("ModelFaceID"))
+        self.assertGreater((refinedFaceIDs == 2).sum(), 4 * (plainFaceIDs == 2).sum())
+        self.assertLess((refinedFaceIDs == 3).sum(), 2 * (plainFaceIDs == 3).sum())
+
+        self.delayDisplay("Meshing a cylinder with radius-based meshing")
+        fineRadius = SVMeshingLogic.generate_mesh(
+            make_test_cylinder(), [1], TetGenMeshingOptions(global_edge_size=0.3, radius_meshing=True, radius_meshing_scale=0.1)
+        )
+        coarseRadius = SVMeshingLogic.generate_mesh(
+            make_test_cylinder(), [1], TetGenMeshingOptions(global_edge_size=0.3, radius_meshing=True, radius_meshing_scale=0.5)
+        )
+        self.assertPositiveTetVolumes(fineRadius.volume)
+        self.assertGreater(fineRadius.volume.GetNumberOfCells(), coarseRadius.volume.GetNumberOfCells())
+
+        self.delayDisplay("Meshing a cylinder with fast meshing")
+        fast = SVMeshingLogic.generate_mesh(
+            make_test_cylinder(), [1], TetGenMeshingOptions(global_edge_size=0.3, fast_meshing=True)
+        )
+        self.assertPositiveTetVolumes(fast.volume)
+        self.assertFaceIDs(fast.surface, {1, 2, 3})
         self.delayDisplay("Test passed")
 
     def test_boundary_layer(self):
@@ -1222,7 +1283,12 @@ class SVMeshingTest(ScriptedLoadableModuleTest):
         self.delayDisplay("Test passed")
 
     def _cylinderSegmentation(self):
+        """The test cylinder as a segment stored as a closed surface, as an imported surface
+        is."""
         segmentationNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLSegmentationNode", "vessels")
+        set_source_representation_name(
+            segmentationNode, slicer.vtkSegmentationConverter.GetSegmentationClosedSurfaceRepresentationName()
+        )
         surface = make_test_cylinder()
         surface.GetCellData().Initialize()
         segmentID = segmentationNode.AddSegmentFromClosedSurfaceRepresentation(surface, "vessel", [0.8, 0.2, 0.2])
@@ -1245,19 +1311,59 @@ class SVMeshingTest(ScriptedLoadableModuleTest):
         self.assertFaceIDs(surfaceNode.GetPolyData(), {1, 2, 3})
         self.delayDisplay("Test passed")
 
+    def _cylinderLabelmapSegmentation(self, spacing: float = 0.1):
+        """The test cylinder as a segment stored as a binary labelmap of spacing mm voxels, as
+        Segment Editor makes them."""
+        segmentationNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLSegmentationNode", "vessels")
+        margin = 3 * spacing
+        origin = (-1.0 - margin, -3.0 - margin, -1.0 - margin)
+        imageData = vtk.vtkImageData()
+        imageData.SetDimensions([int(math.ceil(2 * -o / spacing)) + 1 for o in origin])
+        imageData.AllocateScalars(vtk.VTK_UNSIGNED_CHAR, 1)
+        referenceNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeNode", "reference")
+        referenceNode.SetOrigin(origin)
+        referenceNode.SetSpacing(spacing, spacing, spacing)
+        referenceNode.SetAndObserveImageData(imageData)
+        # The geometry the closed surface is converted to the labelmap with, on adding it.
+        segmentationNode.SetReferenceImageGeometryParameterFromVolumeNode(referenceNode)
+        slicer.mrmlScene.RemoveNode(referenceNode)
+        surface = make_test_cylinder()
+        surface.GetCellData().Initialize()
+        segmentID = segmentationNode.AddSegmentFromClosedSurfaceRepresentation(surface, "vessel", [0.8, 0.2, 0.2])
+        segmentationNode.GetSegmentation().RemoveRepresentation(
+            slicer.vtkSegmentationConverter.GetSegmentationClosedSurfaceRepresentationName()
+        )
+        return segmentationNode, segmentID
+
     def test_segment_mesher(self):
         """SegmentMesher's TetGen meshes a segment into a mesh folder, when SegmentMesher is
-        installed."""
+        installed, and leaves the segment as it was.
+
+        Cleaver is not tested: on the 2 mm test cylinder its blurring removes the vessel ("No zero
+        crossing in indicator function"), and on a 20 mm one it returned empty or misplaced meshes.
+        """
         if not segment_mesher_available():
             self.delayDisplay("SegmentMesher is not installed: skipping its test")
             return
-        self.delayDisplay("Meshing a segment with SegmentMesher's TetGen")
-        segmentationNode, segmentID = self._cylinderSegmentation()
         logic = SVMeshingLogic()
+        segmentationNode, segmentID = self._cylinderLabelmapSegmentation()
+        self.delayDisplay("Meshing a labelmap segment with SegmentMesher's TetGen")
         surfaceNode, volumeNode = logic.create_mesh_with_segment_mesher(
-            segmentationNode, [segmentID], SegmentMesherOptions(method="tetgen", global_edge_size=0.3), "vessel"
+            segmentationNode, [segmentID], SegmentMesherOptions(method="tetgen", global_edge_size=0.3), "vessel tetgen"
         )
-        self.assertGreater(volumeNode.GetMesh().GetNumberOfCells(), 100)
+        self.assertGreater(volumeNode.GetMesh().GetNumberOfCells(), 1000)
         self.assertGreater(surfaceNode.GetPolyData().GetNumberOfCells(), 100)
         self.assertIs(surfaceNode.GetNodeReference("SVMeshingSource"), segmentationNode)
+        self.assertPositiveTetVolumes(volumeNode.GetMesh())
+
+        self.delayDisplay("Meshing a closed surface segment with SegmentMesher's TetGen")
+        surfaceSegmentationNode, surfaceSegmentID = self._cylinderSegmentation()
+        closedSurfaceName = slicer.vtkSegmentationConverter.GetSegmentationClosedSurfaceRepresentationName()
+        surfaceNode, volumeNode = logic.create_mesh_with_segment_mesher(
+            surfaceSegmentationNode, [surfaceSegmentID], SegmentMesherOptions(method="tetgen", global_edge_size=0.3), "vessel surface"
+        )
+        self.assertGreater(volumeNode.GetMesh().GetNumberOfCells(), 100)
+        segmentSurface = surfaceSegmentationNode.GetSegmentation().GetSegment(surfaceSegmentID).GetRepresentation(closedSurfaceName)
+        self.assertIsNotNone(segmentSurface)
+        self.assertGreater(segmentSurface.GetNumberOfCells(), 100)
         self.delayDisplay("Test passed")
