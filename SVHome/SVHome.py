@@ -484,16 +484,19 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         return None
 
     def apply_active_project_visibility(self, activeProjectName: str) -> None:
-        """Hides every node belonging to a non-active project and updates the
-        slice-viewer background to the active project's image, if it has
-        one."""
+        """Shows the active project's folder and hides every other project's folder, and updates the
+        slice-viewer background to the active project's image, if it has one.
+
+        A hidden folder hides everything under it in the views whatever the nodes' own visibility,
+        so the modules can set their nodes' visibility without showing another project's nodes, and
+        a project shows again as it was left when it is made active."""
+        folderPlugin = slicer.qSlicerSubjectHierarchyPluginHandler.instance().pluginByName("Folder")
         activeVolumeNode = None
         for name, projectItemID in self.list_project_items():
-            if name == activeProjectName:
+            active = name == activeProjectName
+            folderPlugin.setDisplayVisibility(projectItemID, active)
+            if active:
                 activeVolumeNode = self.get_project_volume(projectItemID)
-            else:
-                # Hide any visible nodes from other projects
-                self._hide_project_content(projectItemID)
 
         if activeVolumeNode is not None:
             slicer.util.setSliceViewerLayers(background=activeVolumeNode)
@@ -507,21 +510,6 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         slicer.util.setSliceViewerLayers(fit=True)
         slicer.util.resetSliceViews()
         slicer.util.resetThreeDViews()
-
-    def _hide_project_content(self, projectItemID: int) -> None:
-        """Walks projectItemID's SH subtree and hides every display node of every
-        node found that is currently visible."""
-        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        childItemIDs = vtk.vtkIdList()
-        shNode.GetItemChildren(projectItemID, childItemIDs, True)  # recursive
-        for i in range(childItemIDs.GetNumberOfIds()):
-            node = shNode.GetItemDataNode(childItemIDs.GetId(i))
-            if node is None or not hasattr(node, "GetNumberOfDisplayNodes"):
-                continue
-            for j in range(node.GetNumberOfDisplayNodes()):
-                displayNode = node.GetNthDisplayNode(j)
-                if displayNode is not None and displayNode.GetVisibility():
-                    displayNode.SetVisibility(False)
 
     def _list_folder_nodes(self, projectItemID: int, folderName: str, nodeClass: str) -> list:
         """Returns every direct child of projectItemID's `folderName` subfolder whose node
