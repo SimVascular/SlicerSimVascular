@@ -1060,16 +1060,22 @@
               </widget>
              </item>
              <item row="3" column="0" colspan="2">
-              <widget class="ctkPushButton" name="cutAbovePushButton">
+              <widget class="ctkPushButton" name="keepAbovePushButton">
+               <property name="toolTip">
+                <string>Cuts the model with the plane and keeps the part above it.</string>
+               </property>
                <property name="text">
-                <string>Cut above</string>
+                <string>Cut - Keep Above</string>
                </property>
               </widget>
              </item>
              <item row="4" column="0" colspan="2">
-              <widget class="ctkPushButton" name="cutBelowPushButton">
+              <widget class="ctkPushButton" name="keepBelowPushButton">
+               <property name="toolTip">
+                <string>Cuts the model with the plane and keeps the part below it.</string>
+               </property>
                <property name="text">
-                <string>Cut below</string>
+                <string>Cut - Keep Below</string>
                </property>
               </widget>
              </item>

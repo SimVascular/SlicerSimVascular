@@ -279,8 +279,8 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.showBoxCheckBox.toggled.connect(self.onShowBoxToggled)
         self.ui.pathByPlaneSliderWidget.valueChanged.connect(self._placeTrimPlane)
         self.ui.pathByBoxSliderWidget.valueChanged.connect(self._placeTrimBox)
-        self.ui.cutAbovePushButton.clicked.connect(lambda: self.onCutByPlaneButtonClicked(above=True))
-        self.ui.cutBelowPushButton.clicked.connect(lambda: self.onCutByPlaneButtonClicked(above=False))
+        self.ui.keepAbovePushButton.clicked.connect(lambda: self.onCutByPlaneButtonClicked(keepAbove=True))
+        self.ui.keepBelowPushButton.clicked.connect(lambda: self.onCutByPlaneButtonClicked(keepAbove=False))
         self.ui.cutBoxPushButton.clicked.connect(self.onCutByBoxButtonClicked)
 
         # Extract center lines
@@ -691,10 +691,10 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 self.ui.inputModelSelector.currentNode(), self.ui.numSubdivLoopLocalSpinBox.value, **region
             )
 
-    def onCutByPlaneButtonClicked(self, above: bool) -> None:
+    def onCutByPlaneButtonClicked(self, keepAbove: bool) -> None:
         with slicer.util.tryWithErrorDisplay(_("Failed to cut the model."), waitCursor=True):
             self.logic.cut_by_plane(
-                self.ui.inputModelSelector.currentNode(), self.logic.get_trim_node("vtkMRMLMarkupsPlaneNode"), above
+                self.ui.inputModelSelector.currentNode(), self.logic.get_trim_node("vtkMRMLMarkupsPlaneNode"), keepAbove
             )
 
     def onExtractCenterlinesButtonClicked(self) -> None:
@@ -978,8 +978,8 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         hasSurface = modelNode is not None and modelNode.GetPolyData() is not None
         self.ui.showPlaneCheckBox.enabled = hasSurface
         self.ui.showBoxCheckBox.enabled = hasSurface
-        self.ui.cutAbovePushButton.enabled = self.ui.showPlaneCheckBox.checked
-        self.ui.cutBelowPushButton.enabled = self.ui.showPlaneCheckBox.checked
+        self.ui.keepAbovePushButton.enabled = self.ui.showPlaneCheckBox.checked
+        self.ui.keepBelowPushButton.enabled = self.ui.showPlaneCheckBox.checked
         self.ui.cutBoxPushButton.enabled = self.ui.showBoxCheckBox.checked
 
     def _updateFaceHighlight(self) -> None:
@@ -1326,8 +1326,12 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
 
     def extract_faces(self, modelNode, angle: float) -> None:
         """Replaces the faces with the regions the model divides into where neighboring cells meet at
-        more than angle degrees. Faces are numbered from 1, named noname_<face ID> and have no type."""
-        surface, _faces = self._get_surface_and_faces(modelNode)
+        more than angle degrees. Faces are numbered from 1. Each takes the name and type of the old face
+        most of its cells belonged to, with _2, _3, ... added when several take the same face, or is
+        named noname_<face ID>, with no type, if those cells had no face."""
+        surface, oldFaces = self._get_surface_and_faces(modelNode)
+        oldFaceIDArray = surface.GetCellData().GetArray("ModelFaceID")
+        oldCellFaceIDs = vtk_to_numpy(oldFaceIDArray).copy() if oldFaceIDArray else None
         # Splitting gives each side of a sharp edge its own points, which disconnects the regions.
         # The cells stay in order.
         split = vtk.vtkPolyDataNormals()
@@ -1339,6 +1343,21 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         cellFaceIDs = self._label_connected_regions(split.GetOutput()) + 1
         self._set_face_ids(surface, cellFaceIDs)
         faces = {int(faceID): {"name": f"noname_{faceID}", "type": ""} for faceID in np.unique(cellFaceIDs)}
+        if oldCellFaceIDs is not None:
+            # Each new face votes with the old faces of its cells.
+            votes, counts = np.unique(np.column_stack([cellFaceIDs, oldCellFaceIDs]), axis=0, return_counts=True)
+            # How many new faces have taken each old face so far.
+            timesTaken = {}
+            for faceID in faces:
+                isFace = votes[:, 0] == faceID
+                oldFaceID = int(votes[isFace][np.argmax(counts[isFace]), 1])
+                if oldFaceID not in oldFaces:
+                    continue
+                timesTaken[oldFaceID] = timesTaken.get(oldFaceID, 0) + 1
+                name = oldFaces[oldFaceID]["name"]
+                if timesTaken[oldFaceID] > 1:
+                    name = f"{name}_{timesTaken[oldFaceID]}"
+                faces[faceID] = {"name": name, "type": oldFaces[oldFaceID]["type"]}
         self._update_model_node_surface(modelNode, surface, faces)
         logging.info(f"extract_faces: {modelNode.GetName()}, angle={angle}")
 
@@ -1674,34 +1693,33 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
             f"faceIDs={faceIDs}, roiNode={roiNode.GetName() if roiNode else None}, blendRadii={blendRadii}"
         )
 
-    def cut_by_plane(self, modelNode, planeNode, above: bool) -> None:
-        """Keeps the part of the model behind planeNode's normal (above) or in front of it, then fills
-        the openings smaller than vtkFillHolesFilter's default hole size. The faces are cleared, so they
-        are extracted again afterwards."""
-        surface, _faces = self._get_surface_and_faces(modelNode)
+    def cut_by_plane(self, modelNode, planeNode, keepAbove: bool) -> None:
+        """Keeps the part of the model above planeNode (keepAbove) or below it, then fills the openings
+        smaller than vtkFillHolesFilter's default hole size. Each fill joins the face of the cells
+        nearest to it. Faces left without cells are removed; the others are kept."""
+        surface, faces = self._get_surface_and_faces(modelNode)
         cut = self._run_dynamic_modeler_cut(
             surface,
             "Plane cut",
             {"PlaneCut.InputModel": None, "PlaneCut.InputPlane": planeNode},
             {"CapSurface": "0"},
-            "PlaneCut.OutputNegativeModel" if above else "PlaneCut.OutputPositiveModel",
+            "PlaneCut.OutputNegativeModel" if keepAbove else "PlaneCut.OutputPositiveModel",
         )
         fillHoles = vtk.vtkFillHolesFilter()
         fillHoles.SetInputData(cut)
         fillHoles.Update()
         surface = fillHoles.GetOutput()
-        # The face IDs left on the cells no longer name any face.
-        surface.GetCellData().RemoveArray("ModelFaceID")
-        self._update_model_node_surface(modelNode, surface, {})
+        self._transfer_face_labels(cut, surface, "ModelFaceID")
+        self._update_model_node_surface(modelNode, surface, faces)
         logging.info(
             f"cut_by_plane: {modelNode.GetName()}, "
-            f"planeNode={planeNode.GetName() if planeNode else None}, above={above}"
+            f"planeNode={planeNode.GetName() if planeNode else None}, keepAbove={keepAbove}"
         )
 
     def cut_by_box(self, modelNode, roiNode) -> None:
-        """Removes the part of the model inside roiNode, leaving the openings. The faces are cleared,
-        so they are extracted again afterwards."""
-        surface, _faces = self._get_surface_and_faces(modelNode)
+        """Removes the part of the model inside roiNode, leaving the openings. Faces left without cells
+        are removed; the others are kept."""
+        surface, faces = self._get_surface_and_faces(modelNode)
         cut = self._run_dynamic_modeler_cut(
             surface,
             "ROI cut",
@@ -1713,9 +1731,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         triangulate.SetInputData(cut)
         triangulate.Update()
         surface = triangulate.GetOutput()
-        # The face IDs left on the cells no longer name any face.
-        surface.GetCellData().RemoveArray("ModelFaceID")
-        self._update_model_node_surface(modelNode, surface, {})
+        self._update_model_node_surface(modelNode, surface, faces)
         logging.info(f"cut_by_box: {modelNode.GetName()}, roiNode={roiNode.GetName() if roiNode else None}")
 
     def get_blend_parameters(self, modelNode) -> dict[str, str]:
