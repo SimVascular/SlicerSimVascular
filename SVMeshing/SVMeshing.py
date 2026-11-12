@@ -49,8 +49,8 @@ Creates finite element meshes of SVModeling models and segmentations.
 <li><b>TetGen (SimVascular)</b> meshes an SVModeling model with TetGen through SimVascular's sv.meshing API,
 with boundary layers on the faces typed wall, radius-based meshing, and local and sphere refinement.
 A model can be created here from a segment of a segmentation.</li>
-<li><b>SegmentMesher: TetGen</b> and <b>SegmentMesher: Cleaver</b> mesh segments of a segmentation directly with
-the SegmentMesher extension.</li>
+<li><b>SegmentMesher: TetGen</b> meshes segments of a segmentation directly with the SegmentMesher
+extension's TetGen.</li>
 </ul>
 The mesh's surface and volume are placed in a folder under the project's Meshes folder.
 """)
@@ -65,11 +65,11 @@ Segmentation meshing is provided by the SegmentMesher extension (https://github.
 #
 
 
-# The mesh types, in the order of meshTypeComboBox.
+# The mesh types, in the order of meshTypeComboBox. SegmentMesher's Cleaver is not offered: it
+# returned errors, empty meshes or misplaced meshes for test vessels.
 MESH_TYPE_SV_TETGEN = "sv_tetgen"
 MESH_TYPE_SEGMENTMESHER_TETGEN = "segmentmesher_tetgen"
-MESH_TYPE_SEGMENTMESHER_CLEAVER = "segmentmesher_cleaver"
-MESH_TYPES = [MESH_TYPE_SV_TETGEN, MESH_TYPE_SEGMENTMESHER_TETGEN, MESH_TYPE_SEGMENTMESHER_CLEAVER]
+MESH_TYPES = [MESH_TYPE_SV_TETGEN, MESH_TYPE_SEGMENTMESHER_TETGEN]
 
 
 @dataclass
@@ -104,23 +104,15 @@ class TetGenMeshingOptions:
 
 @dataclass
 class SegmentMesherOptions:
-    """The options create_mesh_with_segment_mesher meshes with, as SegmentMesher takes them.
-
-    method is "tetgen" or "cleaver". For TetGen, the max tetrahedron volume is that of a regular
-    tetrahedron with edge length global_edge_size.
+    """The options create_mesh_with_segment_mesher meshes with, as SegmentMesher's TetGen takes
+    them. The max tetrahedron volume is that of a regular tetrahedron with edge length
+    global_edge_size.
     """
 
-    method: str
-    global_edge_size: float = 0.0
+    global_edge_size: float
     tetgen_ratio: float = 5.0
     tetgen_angle: float = 5.0
     tetgen_additional: str = ""
-    cleaver_feature_scale: float = 2.0
-    cleaver_sampling: float = 0.2
-    cleaver_rate: float = 0.2
-    cleaver_padding_percent: float = 10.0
-    cleaver_remove_background: bool = True
-    cleaver_additional: str = ""
 
 
 @dataclass
@@ -203,12 +195,6 @@ class SVMeshingParameterNode:
     smTetGenRatio: Annotated[float, WithinRange(1.0, 20.0), Decimals(2)] = 5.0
     smTetGenAngle: Annotated[float, WithinRange(0.0, 70.0), Decimals(1)] = 5.0
     smTetGenAdditional: str = ""
-    smCleaverFeatureScale: Annotated[float, WithinRange(0.01, 100.0), Decimals(2)] = 2.0
-    smCleaverSampling: Annotated[float, WithinRange(0.01, 10.0), Decimals(3)] = 0.2
-    smCleaverRate: Annotated[float, WithinRange(0.01, 10.0), Decimals(3)] = 0.2
-    smCleaverPaddingPercent: Annotated[float, WithinRange(0.0, 100.0), Decimals(1)] = 10.0
-    smCleaverRemoveBackground: bool = True
-    smCleaverAdditional: str = ""
 
 
 # Model node attributes holding the per-model meshing settings that are not in the parameter node.
@@ -346,7 +332,10 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.inputModelSelector.addAttribute("vtkMRMLModelNode", "SVModeling", projectID)
 
     def _meshType(self) -> str:
-        return self._parameterNode.meshType if self._parameterNode else MESH_TYPE_SV_TETGEN
+        """The selected mesh type. One no longer offered, such as SegmentMesher's Cleaver in a
+        saved scene, is TetGen (SimVascular)."""
+        meshType = self._parameterNode.meshType if self._parameterNode else MESH_TYPE_SV_TETGEN
+        return meshType if meshType in MESH_TYPES else MESH_TYPE_SV_TETGEN
 
     def _selectedSegmentIDs(self) -> list[str]:
         if self._observedSegmentationNode is None:
@@ -386,13 +375,10 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         """Shows the inputs and options of the selected mesh type."""
         meshType = self._meshType()
         svTetGen = meshType == MESH_TYPE_SV_TETGEN
-        cleaver = meshType == MESH_TYPE_SEGMENTMESHER_CLEAVER
         segmentMesher = not svTetGen
 
         for widget in (self.ui.inputModelLabel, self.ui.inputModelSelector):
             widget.visible = svTetGen
-        for widget in (self.ui.globalEdgeSizeLabel, self.ui.globalEdgeSizeSpinBox, self.ui.estimateEdgeSizePushButton):
-            widget.visible = not cleaver
         self.ui.segmentationGroupBox.title = _("Create model from segmentation") if svTetGen else _("Segmentation")
         for widget in (self.ui.faceAngleLabel, self.ui.faceAngleSpinBox, self.ui.createModelPushButton):
             widget.visible = svTetGen
@@ -407,8 +393,7 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         available = segment_mesher_available()
         self.ui.segmentMesherCollapsibleButton.visible = segmentMesher
         self.ui.segmentMesherUnavailableLabel.visible = not available
-        self.ui.segmentMesherTetGenGroupBox.visible = available and meshType == MESH_TYPE_SEGMENTMESHER_TETGEN
-        self.ui.segmentMesherCleaverGroupBox.visible = available and cleaver
+        self.ui.segmentMesherTetGenGroupBox.visible = available
         p = self._parameterNode
         if p and p.globalEdgeSize > 0:
             self.ui.smTetGenVolumeLabel.text = _("Max tetrahedron volume (-a): {volume:.4g}").format(
@@ -439,7 +424,7 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 reason = _("Install the SegmentMesher extension")
             elif not p.inputSegmentation or not segmentIDs:
                 reason = _("Select a segmentation and the segments to mesh")
-            elif meshType == MESH_TYPE_SEGMENTMESHER_TETGEN and not p.globalEdgeSize > 0:
+            elif not p.globalEdgeSize > 0:
                 reason = _("Set the global max edge size")
         self.ui.createMeshPushButton.enabled = reason is None
         self.ui.createMeshPushButton.toolTip = reason or _("Create the mesh")
@@ -620,17 +605,10 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         """The panel's SegmentMesher settings."""
         p = self._parameterNode
         return SegmentMesherOptions(
-            method="cleaver" if p.meshType == MESH_TYPE_SEGMENTMESHER_CLEAVER else "tetgen",
             global_edge_size=p.globalEdgeSize,
             tetgen_ratio=p.smTetGenRatio,
             tetgen_angle=p.smTetGenAngle,
             tetgen_additional=p.smTetGenAdditional,
-            cleaver_feature_scale=p.smCleaverFeatureScale,
-            cleaver_sampling=p.smCleaverSampling,
-            cleaver_rate=p.smCleaverRate,
-            cleaver_padding_percent=p.smCleaverPaddingPercent,
-            cleaver_remove_background=p.smCleaverRemoveBackground,
-            cleaver_additional=p.smCleaverAdditional,
         )
 
     def onCreateMesh(self) -> None:
@@ -929,21 +907,21 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
     #
 
     def create_mesh_with_segment_mesher(self, segmentationNode, segmentIDs: list[str], options: SegmentMesherOptions, meshName: str) -> tuple:
-        """Meshes segments of segmentationNode with the SegmentMesher extension's TetGen or
-        Cleaver, and stores the result as the mesh meshName (see _store_mesh), with the volume
-        mesh's outer surface as its surface. Returns (surface node, volume node)."""
+        """Meshes segments of segmentationNode with the SegmentMesher extension's TetGen, and
+        stores the result as the mesh meshName (see _store_mesh), with the volume mesh's outer
+        surface as its surface. Returns (surface node, volume node)."""
         if not segment_mesher_available():
             raise RuntimeError(_("The SegmentMesher extension is not installed."))
         if not segmentIDs:
             raise ValueError(_("Select the segments to mesh."))
-        if options.method == "tetgen" and options.global_edge_size <= 0:
+        if options.global_edge_size <= 0:
             raise ValueError(_("The global max edge size must be greater than zero."))
 
         segmentMesherLogic = slicer.util.getModuleLogic("SegmentMesher")
         outputNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", slicer.mrmlScene.GenerateUniqueName("SegmentMesher output"))
         meshedSegmentationNode = segmentationNode
         closedSurfaceName = slicer.vtkSegmentationConverter.GetSegmentationClosedSurfaceRepresentationName()
-        if options.method == "tetgen" and source_representation_name(segmentationNode) == closedSurfaceName:
+        if source_representation_name(segmentationNode) == closedSurfaceName:
             # SegmentMesher's TetGen removes the closed surface representation when done, which
             # would delete the segments when it is their source. Mesh a copy of them instead.
             meshedSegmentationNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLSegmentationNode", "SVMeshing segments")
@@ -953,35 +931,20 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
             for segmentID in segmentIDs:
                 meshedSegmentation.CopySegmentFromSegmentation(segmentationNode.GetSegmentation(), segmentID)
         try:
-            if options.method == "tetgen":
-                volume = regular_tetrahedron_volume(options.global_edge_size)
-                # SegmentMesher writes the volume switch with two decimals, so volumes under
-                # 0.005 become a0.00, which makes TetGen refine without end. TetGen takes the
-                # last -a switch, so append one with the volume in full.
-                volumeSwitch = "a" + f"{volume:.12f}".rstrip("0").rstrip(".")
-                segmentMesherLogic.createMeshFromSegmentationTetGen(
-                    meshedSegmentationNode,
-                    outputNode,
-                    segments=list(segmentIDs),
-                    additionalParameters=options.tetgen_additional + volumeSwitch,
-                    ratio=options.tetgen_ratio,
-                    angle=options.tetgen_angle,
-                    volume=volume,
-                )
-            elif options.method == "cleaver":
-                segmentMesherLogic.createMeshFromSegmentationCleaver(
-                    segmentationNode,
-                    outputNode,
-                    segments=list(segmentIDs),
-                    additionalParameters=options.cleaver_additional,
-                    removeBackgroundMesh=options.cleaver_remove_background,
-                    paddingRatio=options.cleaver_padding_percent / 100,
-                    featureScale=options.cleaver_feature_scale,
-                    samplingRate=options.cleaver_sampling,
-                    rateOfChange=options.cleaver_rate,
-                )
-            else:
-                raise ValueError(f"Unknown SegmentMesher method {options.method}")
+            volume = regular_tetrahedron_volume(options.global_edge_size)
+            # SegmentMesher writes the volume switch with two decimals, so volumes under 0.005
+            # become a0.00, which makes TetGen refine without end. TetGen takes the last -a
+            # switch, so append one with the volume in full.
+            volumeSwitch = "a" + f"{volume:.12f}".rstrip("0").rstrip(".")
+            segmentMesherLogic.createMeshFromSegmentationTetGen(
+                meshedSegmentationNode,
+                outputNode,
+                segments=list(segmentIDs),
+                additionalParameters=options.tetgen_additional + volumeSwitch,
+                ratio=options.tetgen_ratio,
+                angle=options.tetgen_angle,
+                volume=volume,
+            )
             mesh = outputNode.GetMesh()
             if mesh is None or mesh.GetNumberOfCells() == 0:
                 raise RuntimeError(_("SegmentMesher returned an empty mesh."))
@@ -1337,11 +1300,7 @@ class SVMeshingTest(ScriptedLoadableModuleTest):
 
     def test_segment_mesher(self):
         """SegmentMesher's TetGen meshes a segment into a mesh folder, when SegmentMesher is
-        installed, and leaves the segment as it was.
-
-        Cleaver is not tested: on the 2 mm test cylinder its blurring removes the vessel ("No zero
-        crossing in indicator function"), and on a 20 mm one it returned empty or misplaced meshes.
-        """
+        installed, and leaves the segment as it was."""
         if not segment_mesher_available():
             self.delayDisplay("SegmentMesher is not installed: skipping its test")
             return
@@ -1349,7 +1308,7 @@ class SVMeshingTest(ScriptedLoadableModuleTest):
         segmentationNode, segmentID = self._cylinderLabelmapSegmentation()
         self.delayDisplay("Meshing a labelmap segment with SegmentMesher's TetGen")
         surfaceNode, volumeNode = logic.create_mesh_with_segment_mesher(
-            segmentationNode, [segmentID], SegmentMesherOptions(method="tetgen", global_edge_size=0.3), "vessel tetgen"
+            segmentationNode, [segmentID], SegmentMesherOptions(global_edge_size=0.3), "vessel tetgen"
         )
         self.assertGreater(volumeNode.GetMesh().GetNumberOfCells(), 1000)
         self.assertGreater(surfaceNode.GetPolyData().GetNumberOfCells(), 100)
@@ -1360,7 +1319,7 @@ class SVMeshingTest(ScriptedLoadableModuleTest):
         surfaceSegmentationNode, surfaceSegmentID = self._cylinderSegmentation()
         closedSurfaceName = slicer.vtkSegmentationConverter.GetSegmentationClosedSurfaceRepresentationName()
         surfaceNode, volumeNode = logic.create_mesh_with_segment_mesher(
-            surfaceSegmentationNode, [surfaceSegmentID], SegmentMesherOptions(method="tetgen", global_edge_size=0.3), "vessel surface"
+            surfaceSegmentationNode, [surfaceSegmentID], SegmentMesherOptions(global_edge_size=0.3), "vessel surface"
         )
         self.assertGreater(volumeNode.GetMesh().GetNumberOfCells(), 100)
         segmentSurface = surfaceSegmentationNode.GetSegmentation().GetSegment(surfaceSegmentID).GetRepresentation(closedSurfaceName)

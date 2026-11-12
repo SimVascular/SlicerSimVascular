@@ -61,7 +61,7 @@
       <item row="0" column="1">
        <widget class="QComboBox" name="meshTypeComboBox">
         <property name="toolTip">
-         <string>TetGen (SimVascular) meshes an SVModeling model, with boundary layers, radius-based meshing and local refinement. SegmentMesher meshes segments of a segmentation directly with TetGen or Cleaver2.</string>
+         <string>TetGen (SimVascular) meshes an SVModeling model, with boundary layers, radius-based meshing and local refinement. SegmentMesher: TetGen meshes segments of a segmentation directly with SegmentMesher's TetGen.</string>
         </property>
         <item>
          <property name="text">
@@ -71,11 +71,6 @@
         <item>
          <property name="text">
           <string>SegmentMesher: TetGen</string>
-         </property>
-        </item>
-        <item>
-         <property name="text">
-          <string>SegmentMesher: Cleaver</string>
          </property>
         </item>
        </widget>
@@ -311,104 +306,6 @@
            </property>
            <property name="SlicerParameterName" stdset="0">
             <string>smTetGenAdditional</string>
-           </property>
-          </widget>
-         </item>
-        </layout>
-       </widget>
-      </item>
-      <item>
-       <widget class="QGroupBox" name="segmentMesherCleaverGroupBox">
-        <property name="title">
-         <string>Cleaver</string>
-        </property>
-        <layout class="QFormLayout" name="segmentMesherCleaverFormLayout">
-         <item row="0" column="0">
-          <widget class="QLabel" name="smCleaverFeatureScaleLabel">
-           <property name="text">
-            <string>Feature scale:</string>
-           </property>
-          </widget>
-         </item>
-         <item row="0" column="1">
-          <widget class="ctkDoubleSpinBox" name="smCleaverFeatureScaleSpinBox">
-           <property name="toolTip">
-            <string>Larger values give larger elements.</string>
-           </property>
-           <property name="SlicerParameterName" stdset="0">
-            <string>smCleaverFeatureScale</string>
-           </property>
-          </widget>
-         </item>
-         <item row="1" column="0">
-          <widget class="QLabel" name="smCleaverSamplingLabel">
-           <property name="text">
-            <string>Sampling rate:</string>
-           </property>
-          </widget>
-         </item>
-         <item row="1" column="1">
-          <widget class="ctkDoubleSpinBox" name="smCleaverSamplingSpinBox">
-           <property name="SlicerParameterName" stdset="0">
-            <string>smCleaverSampling</string>
-           </property>
-          </widget>
-         </item>
-         <item row="2" column="0">
-          <widget class="QLabel" name="smCleaverRateLabel">
-           <property name="text">
-            <string>Rate of change:</string>
-           </property>
-          </widget>
-         </item>
-         <item row="2" column="1">
-          <widget class="ctkDoubleSpinBox" name="smCleaverRateSpinBox">
-           <property name="toolTip">
-            <string>How fast element size may change. Smaller values give a more uniform mesh.</string>
-           </property>
-           <property name="SlicerParameterName" stdset="0">
-            <string>smCleaverRate</string>
-           </property>
-          </widget>
-         </item>
-         <item row="3" column="0">
-          <widget class="QLabel" name="smCleaverPaddingLabel">
-           <property name="text">
-            <string>Padding:</string>
-           </property>
-          </widget>
-         </item>
-         <item row="3" column="1">
-          <widget class="ctkDoubleSpinBox" name="smCleaverPaddingSpinBox">
-           <property name="suffix">
-            <string>%</string>
-           </property>
-           <property name="SlicerParameterName" stdset="0">
-            <string>smCleaverPaddingPercent</string>
-           </property>
-          </widget>
-         </item>
-         <item row="4" column="0" colspan="2">
-          <widget class="QCheckBox" name="smCleaverRemoveBackgroundCheckBox">
-           <property name="text">
-            <string>Remove background mesh</string>
-           </property>
-           <property name="SlicerParameterName" stdset="0">
-            <string>smCleaverRemoveBackground</string>
-           </property>
-          </widget>
-         </item>
-         <item row="5" column="0">
-          <widget class="QLabel" name="smCleaverAdditionalLabel">
-           <property name="text">
-            <string>Additional flags:</string>
-           </property>
-          </widget>
-         </item>
-         <item row="5" column="1">
-          <widget class="QLineEdit" name="smCleaverAdditionalLineEdit">
-           <property name="SlicerParameterName" stdset="0">
-            <string>smCleaverAdditional</string>
            </property>
           </widget>
          </item>
