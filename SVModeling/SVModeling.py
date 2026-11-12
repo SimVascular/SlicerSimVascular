@@ -744,9 +744,10 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         }
 
     def _populateBlendTable(self) -> None:
-        """Rebuilds the blend table from the selected model's faces: a row for every pair of faces
-        that are not caps, with a radius of 0 until one is set with Set Radius. A pair blended before
-        starts unchecked with its radius, as in SimVascular. Also shows the model's blend parameters."""
+        """Rebuilds the blend table from the selected model's faces: a row for every pair of touching
+        faces that are not caps, with a radius of 0 until one is set with Set Radius. A pair blended
+        before is always listed and starts unchecked with its radius. Also shows the model's blend
+        parameters."""
         blendTable = self.ui.blendTableWidget
         blendTable.setRowCount(0)
         modelNode = self.ui.inputModelSelector.currentNode()
@@ -758,9 +759,13 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             (faceID1, faceID2): radius
             for faceID1, faceID2, radius in json.loads(modelNode.GetAttribute("SVModeling.BlendRadii") or "[]")
         }
+        touchingPairs = self.logic.get_touching_face_pairs(modelNode)
         faceIDs = [faceID for faceID, face in faces.items() if face["type"] != "cap"]
         for i, faceID1 in enumerate(faceIDs):
             for faceID2 in faceIDs[i + 1 :]:
+                pair = (min(faceID1, faceID2), max(faceID1, faceID2))
+                if pair not in touchingPairs and (faceID1, faceID2) not in radii:
+                    continue
                 row = blendTable.rowCount
                 blendTable.insertRow(row)
                 useItem = qt.QTableWidgetItem()
@@ -1291,6 +1296,25 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         modelNode.SetAndObservePolyData(surface)
         modelNode.CreateDefaultDisplayNodes()
         updateFaceColorTable(modelNode, faces)
+
+    @staticmethod
+    def get_touching_face_pairs(modelNode) -> set[tuple[int, int]]:
+        """Returns (face ID 1, face ID 2), lowest first, for each pair of faces whose cells share a point."""
+        surface = modelNode.GetPolyData()
+        polys = surface.GetPolys()
+        pointIDs = vtk_to_numpy(polys.GetConnectivityArray())
+        cellFaceIDs = vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID"))
+        pointFaces = np.unique(
+            np.stack([pointIDs, np.repeat(cellFaceIDs, np.diff(vtk_to_numpy(polys.GetOffsetsArray())))], axis=1),
+            axis=0,
+        )
+        # pointFaces is sorted by point, so each point's faces are a contiguous run.
+        _, starts, counts = np.unique(pointFaces[:, 0], return_index=True, return_counts=True)
+        pairs = set()
+        for start, count in zip(starts[counts > 1], counts[counts > 1]):
+            faceIDs = pointFaces[start : start + count, 1].tolist()
+            pairs.update((faceID1, faceID2) for i, faceID1 in enumerate(faceIDs) for faceID2 in faceIDs[i + 1 :])
+        return pairs
 
     def delete_faces(self, modelNode, faceIDs: list[int]) -> None:
         """Removes the cells of the faces in faceIDs, leaving holes in the model."""

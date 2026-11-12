@@ -1213,7 +1213,7 @@
       <item>
        <widget class="QTableWidget" name="blendTableWidget">
         <property name="toolTip">
-         <string>Pairs of faces that are not caps. Select rows to select their faces, set their radius with Set Radius, and tick Use to blend a pair.</string>
+         <string>Pairs of touching faces that are not caps. Select rows to select their faces, set their radius with Set Radius, and tick Use to blend a pair.</string>
         </property>
         <property name="selectionMode">
          <enum>QAbstractItemView::ExtendedSelection</enum>
