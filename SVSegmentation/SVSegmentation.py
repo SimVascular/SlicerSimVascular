@@ -212,10 +212,6 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # Copy/paste clipboard: the selected contour's shape as in-plane coordinates of its reslice
         # plane, so Paste can re-place it on another path point's plane. See onCopyContourButtonClicked.
         self._contourClipboard = None
-        # Lofting preview: the contour nodes currently observed for live re-lofting, and whether a
-        # contour is mid-drag (SimVascular's m_ContourChanging). See _setLoftObservers.
-        self._loftObservedNodes = []
-        self._contourChanging = False
         # Set while undo/redo rewrites the group's contours, so the point events that fires are not
         # recorded as new edits.
         self._restoringContours = False
@@ -687,9 +683,9 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._recordContourEdit()
 
     def _recordContourEdit(self, caller=None, event=None) -> None:
-        """Records the selected group's current contours as a new undo step, if they changed. Also
-        observes the point events of any newly created contours. A contour still being placed is
-        recorded once placement ends."""
+        """Records the selected group's current contours as a new undo step, if they changed, and
+        re-lofts the lofting preview. Also observes the point events of any newly created contours. A
+        contour still being placed is recorded once placement ends."""
         groupItemID = self._currentContourGroup()
         interactionNode = slicer.app.applicationLogic().GetInteractionNode()
         if (
@@ -701,6 +697,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic.undo_history(groupItemID).record()
         self._setUndoObservers()
         self._updateUndoRedoButtonStates()
+        self._updateLoftPreview()
 
     def _setUndoObservers(self) -> None:
         """Observes the selected group's contours for edits made in the views: dragging a control
@@ -752,6 +749,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self._showPathPoint(pathPointIndex, self.logic.find_contour_at_path_point(groupItemID, pathPointIndex))
         self._checkCanSmooth()
         self._updateUndoRedoButtonStates()
+        self._updateLoftPreview()
 
     def setParameterNode(self, inputParameterNode: SVSegmentationParameterNode | None) -> None:
         """
@@ -803,7 +801,6 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._updateReslice()
         self.ui.loftingParametersPushButton.enabled = bool(groupItemID)
         self._syncLoftingPreviewCheckBox(groupItemID)
-        self._setLoftObservers()
         self._updateLoftPreview()
         if groupItemID:
             self.logic.undo_history(groupItemID).reset()
@@ -873,7 +870,6 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             itemID = shNode.GetItemParent(itemID)
 
     def onLoftingPreviewToggled(self, checked: bool) -> None:
-        self._setLoftObservers()
         self._updateLoftPreview()
 
     def onLoftingParametersButtonClicked(self) -> None:
@@ -901,13 +897,12 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         that group's preview visible. unchecking hides every lofted surface in the scene. Also shows
         in loftModelStatusLabel whether the selected group has a lofted model.
 
-        Only the re-loft is skipped while a contour is being dragged (so a drag re-lofts once on
-        release rather than on every mouse move); visibility is always applied, or unchecking the box
-        mid-drag would leave a stale surface on screen."""
+        Contour edits re-loft through _recordContourEdit and _restoreContours, so a drag re-lofts
+        once on release."""
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         groupItemID = self._currentContourGroup()
         showPreview = self.ui.loftingPreviewCheckBox.checked
-        if groupItemID and showPreview and not self._contourChanging:
+        if groupItemID and showPreview:
             self.logic.loft_contour_group(groupItemID)
         selectedGroupName = shNode.GetItemName(groupItemID) if groupItemID else None
         for loftNode in slicer.util.getNodesByClass("vtkMRMLModelNode"):
@@ -925,64 +920,6 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self.ui.loftModelStatusLabel.text = "No lofted model"
         else:
             self.ui.loftModelStatusLabel.text = loftNode.GetName()
-
-    def _loftObserverEvents(self) -> tuple:
-        """(event, handler) pairs observed on each contour node while the lofting preview is on."""
-        return (
-            (slicer.vtkMRMLMarkupsNode.PointStartInteractionEvent, self._onContourChangingStart),
-            (slicer.vtkMRMLMarkupsNode.PointEndInteractionEvent, self._onContourChangingEnd),
-            (slicer.vtkMRMLMarkupsNode.PointModifiedEvent, self._onContourModified),
-        )
-
-    def _setLoftObservers(self) -> None:
-        """(Re)attaches the observers that keep the lofting preview live, or removes them all when the
-        preview is off: point edits on each of the selected group's contours, plus scene node
-        adds/removes so contours created or deleted later are picked up too."""
-        for contourNode in self._loftObservedNodes:
-            for event, handler in self._loftObserverEvents():
-                self.removeObserver(contourNode, event, handler)
-        self._loftObservedNodes = []
-        self.removeObserver(slicer.mrmlScene, slicer.mrmlScene.NodeAddedEvent, self._onSceneNodeAdded)
-        self.removeObserver(slicer.mrmlScene, slicer.mrmlScene.NodeRemovedEvent, self._onSceneNodeRemoved)
-
-        groupItemID = self._currentContourGroup()
-        if not self.ui.loftingPreviewCheckBox.checked or not groupItemID:
-            return
-        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        for contourNode in find_group_contour_nodes(shNode.GetItemName(groupItemID)):
-            self._observeContourForLoft(contourNode)
-        self.addObserver(slicer.mrmlScene, slicer.mrmlScene.NodeAddedEvent, self._onSceneNodeAdded)
-        self.addObserver(slicer.mrmlScene, slicer.mrmlScene.NodeRemovedEvent, self._onSceneNodeRemoved)
-
-    def _observeContourForLoft(self, contourNode) -> None:
-        for event, handler in self._loftObserverEvents():
-            self.addObserver(contourNode, event, handler)
-        self._loftObservedNodes.append(contourNode)
-
-    def _onSceneNodeAdded(self, caller, event, callData=None) -> None:
-        """Starts watching a newly added markups node, so the preview follows it as its points land.
-
-        The node is deliberately not filtered on its SVContour attributes here: this fires from inside
-        AddNewNodeByClass, before contours.create_contour_node has had the chance to set them. Whether
-        the node really belongs to the selected group is re-decided at loft time, which does read the
-        attributes."""
-        if isinstance(callData, slicer.vtkMRMLMarkupsNode) and callData not in self._loftObservedNodes:
-            self._observeContourForLoft(callData)
-
-    def _onSceneNodeRemoved(self, caller, event, callData=None) -> None:
-        if callData in self._loftObservedNodes:
-            self._loftObservedNodes.remove(callData)
-            self._updateLoftPreview()
-
-    def _onContourChangingStart(self, caller, event) -> None:
-        self._contourChanging = True
-
-    def _onContourChangingEnd(self, caller, event) -> None:
-        self._contourChanging = False
-        self._updateLoftPreview()
-
-    def _onContourModified(self, caller, event) -> None:
-        self._updateLoftPreview()
 
     def onNewGroupButtonClicked(self) -> None:
         dlg = CreateContourGroupDialog()
@@ -1047,7 +984,6 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.contourGroupSHTreeView.setCurrentNode(newContourNode)
         self._recordContourEdit()  # To support undo/redo of the conversion.
         self._checkCanSmooth()
-        self._updateLoftPreview()
 
     def onPlaceContourButtonClicked(self) -> None:
         interactionNode = slicer.app.applicationLogic().GetInteractionNode()
@@ -1127,7 +1063,6 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 slicer.util.warningDisplay(f"No contour found at path point {pathPointIndices[0]}.")
             return
         self._recordContourEdit()
-        self._updateLoftPreview()
         # New contours are shown in 2D; this hides those at other path points.
         self._updateReslice()
         self.ui.contourGroupSHTreeView.setCurrentNode(contourNode)
@@ -1261,9 +1196,6 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             ):
                 self._clearContourSelection()  # So the tree doesn't reslice onto a neighbouring contour.
                 slicer.mrmlScene.RemoveNode(contourNode)
-            # A contour just finished being placed -- loft it in now, rather than re-lofting after
-            # every click while it is still being drawn.
-            self._updateLoftPreview()
             self._recordContourEdit()
 
     def onInputVolumeChanged(self, volumeNode) -> None:
