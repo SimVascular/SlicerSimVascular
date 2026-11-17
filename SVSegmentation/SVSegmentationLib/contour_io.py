@@ -223,7 +223,6 @@ def _loadContour(
         # orientation explicitly.
         contourNode.SetNormalWorld(list(frame.tangent))
 
-    contourNode.GetDisplayNode().SetVisibility(False)
     set_contour_method(contourNode, contour_element.get("method", "Manual"))
     # The file's own path-point id, kept for reference; SVSegmentation.PathPointIndex holds the index
     # re-derived against the loaded curve (see _resolveContourPathPointIndex).

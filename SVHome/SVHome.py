@@ -718,9 +718,10 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         meshesFolderItemID. .vtp/.vtu files are loaded as model nodes via
         slicer.util.loadModel (source file name stored as a node attribute,
         since same-stem model nodes otherwise share the same default name).
-        .msh files are loaded into a vtkMRMLTextNode."""
+        .msh files are loaded into a vtkMRMLTextNode. Each group's subfolder starts hidden."""
 
         mesh_extensions = {".vtp", ".vtu", ".msh"}
+        folderPlugin = slicer.qSlicerSubjectHierarchyPluginHandler.instance().pluginByName("Folder")
 
         groups: dict[str, list[Path]] = {}
         for f in sorted(folder_dir.iterdir()):
@@ -744,6 +745,8 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                     shNode.CreateItem(groupFolderItemID, node)
                 except Exception as e:
                     raise RuntimeError(f"Failed to load {f}: {e}")
+
+            folderPlugin.setDisplayVisibility(groupFolderItemID, False)
 
     def _load_model_folder(self, folder_dir: Path, shNode, modelsFolderItemID, projectItemID) -> None:
         """Loads each .vtp file in the Models folder as a model node of projectItemID, directly
@@ -883,9 +886,12 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         within a project, not across the several a scene can hold at once (see _find_path_node).
         SV_PROJECT_FOLDERS puts Paths before Segmentations, so they are already loaded by now.
 
+        Each group's folder starts hidden and collapsed.
+
         TODO: extension to read: .s3d"""
         path_nodes = self.list_project_paths(projectItemID)
         segLogic = slicer.util.getModuleLogic("SVSegmentation")
+        folderPlugin = slicer.qSlicerSubjectHierarchyPluginHandler.instance().pluginByName("Folder")
         for f in folder_dir.iterdir():
             if not f.is_file():
                 continue
@@ -898,8 +904,8 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                 )
                 if not groupItemID:
                     continue
-                # Collapsed by default
                 shNode.SetItemExpanded(groupItemID, False)
+                folderPlugin.setDisplayVisibility(groupItemID, False)
             except Exception as e:
                 raise RuntimeError(f"Failed to load {f}: {e}")
 
