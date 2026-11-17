@@ -1,5 +1,6 @@
 import qt
 import slicer
+import vtk
 from SubjectHierarchyPlugins import AbstractScriptedSubjectHierarchyPlugin
 
 from SVHome import ImportDialog
@@ -114,7 +115,10 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         folderItemID = slicer.qSlicerSubjectHierarchyPluginHandler.instance().currentItem()
         importType = shNode.GetItemName(folderItemID)
-        returncode, filePath, name = ImportDialog(importType).customexec_()
+        childItemIDs = vtk.vtkIdList()
+        shNode.GetItemChildren(folderItemID, childItemIDs)
+        existingNames = {shNode.GetItemName(childItemIDs.GetId(i)) for i in range(childItemIDs.GetNumberOfIds())}
+        returncode, filePath, name = ImportDialog(importType, existingNames).customexec_()
         if not returncode:
             return
 

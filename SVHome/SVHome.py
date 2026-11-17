@@ -88,7 +88,8 @@ class CreateSVProjectDialog(qt.QDialog):
 class ImportDialog(qt.QDialog):
     """Dialog for importing a SimVascular file into a project folder: prompts for the file and the
     name to give it. importType is the folder's name ("Paths", "Segmentations" or "Models"), which
-    sets the title and file filter."""
+    sets the title and file filter. A name in existingNames, the names already in the folder, is
+    refused while the dialog stays open."""
 
     IMPORT_TYPES = {
         "Paths": ("Import Path", "SimVascular Paths (*.pth)"),
@@ -96,8 +97,9 @@ class ImportDialog(qt.QDialog):
         "Models": ("Import Solid Model", "Models (*.vtp *.vtk *.stl *.ply *.mdl)"),
     }
 
-    def __init__(self, importType: str, parent="mainWindow"):
+    def __init__(self, importType: str, existingNames: set[str], parent="mainWindow"):
         super().__init__(slicer.util.mainWindow() if parent == "mainWindow" else parent)
+        self.existingNames = existingNames
         title, self.fileFilter = self.IMPORT_TYPES[importType]
         self.setWindowTitle(title)
         self.setWindowModality(qt.Qt.WindowModal)
@@ -139,8 +141,12 @@ class ImportDialog(qt.QDialog):
         if not self.fileLineEdit.text:
             slicer.util.warningDisplay("Please choose a file to import.", windowTitle="No File Selected")
             return
-        if not self.nameLineEdit.text.strip():
+        name = self.nameLineEdit.text.strip()
+        if not name:
             slicer.util.warningDisplay("Please enter a name.", windowTitle="Invalid Name")
+            return
+        if name in self.existingNames:
+            slicer.util.warningDisplay(f"'{name}' already exists. Please use a different name.", windowTitle="Invalid Name")
             return
         self.accept()
 
