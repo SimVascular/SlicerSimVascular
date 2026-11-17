@@ -85,6 +85,71 @@ class CreateSVProjectDialog(qt.QDialog):
         return (returncode, name, location)
 
 
+class ImportDialog(qt.QDialog):
+    """Dialog for importing a SimVascular file into a project folder: prompts for the file and the
+    name to give it. importType is the folder's name ("Paths", "Segmentations" or "Models"), which
+    sets the title and file filter."""
+
+    IMPORT_TYPES = {
+        "Paths": ("Import Path", "SimVascular Paths (*.pth)"),
+        "Segmentations": ("Import Segmentation", "SimVascular Segmentations (*.ctgr)"),
+        "Models": ("Import Solid Model", "Models (*.vtp *.vtk *.stl *.ply *.mdl)"),
+    }
+
+    def __init__(self, importType: str, parent="mainWindow"):
+        super().__init__(slicer.util.mainWindow() if parent == "mainWindow" else parent)
+        title, self.fileFilter = self.IMPORT_TYPES[importType]
+        self.setWindowTitle(title)
+        self.setWindowModality(qt.Qt.WindowModal)
+        self.setWindowFlags(self.windowFlags() & ~qt.Qt.WindowContextHelpButtonHint)
+        self.setup()
+
+    def setup(self) -> None:
+        formLayout = qt.QFormLayout()
+
+        self.fileLineEdit = qt.QLineEdit()
+        self.fileLineEdit.setReadOnly(True)
+        browseButton = qt.QPushButton("Browse...")
+        browseButton.clicked.connect(self._onBrowse)
+        fileLayout = qt.QHBoxLayout()
+        fileLayout.addWidget(self.fileLineEdit)
+        fileLayout.addWidget(browseButton)
+        formLayout.addRow("File:", fileLayout)
+
+        self.nameLineEdit = qt.QLineEdit()
+        formLayout.addRow("Name:", self.nameLineEdit)
+
+        buttonBox = qt.QDialogButtonBox()
+        buttonBox.setStandardButtons(qt.QDialogButtonBox.Ok | qt.QDialogButtonBox.Cancel)
+        mainLayout = qt.QVBoxLayout()
+        mainLayout.addLayout(formLayout)
+        mainLayout.addWidget(buttonBox)
+        self.setLayout(mainLayout)
+
+        buttonBox.accepted.connect(self.validateInputs)
+        buttonBox.rejected.connect(self.reject)
+
+    def _onBrowse(self) -> None:
+        filePath: str = qt.QFileDialog.getOpenFileName(self, self.windowTitle, "", self.fileFilter)
+        if filePath:
+            self.fileLineEdit.text = filePath
+            self.nameLineEdit.text = Path(filePath).stem
+
+    def validateInputs(self) -> None:
+        if not self.fileLineEdit.text:
+            slicer.util.warningDisplay("Please choose a file to import.", windowTitle="No File Selected")
+            return
+        if not self.nameLineEdit.text.strip():
+            slicer.util.warningDisplay("Please enter a name.", windowTitle="Invalid Name")
+            return
+        self.accept()
+
+    def customexec_(self) -> tuple:
+        """Returns (returncode, filePath, name)."""
+        returncode = self.exec_()
+        return (returncode, Path(self.fileLineEdit.text), self.nameLineEdit.text.strip())
+
+
 #
 # SVHome
 #
@@ -604,7 +669,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
             if folder == "Meshes":
                 self._load_mesh_folder(folder_dir, shNode, folderItemID)
             elif folder == "Models":
-                self._load_model_folder(folder_dir, shNode, folderItemID, projectItemID)
+                self._load_model_folder(folder_dir, folderItemID)
             elif folder == "Images":
                 volume_node = self._load_image_folder(folder_dir, shNode, folderItemID)
 
@@ -612,9 +677,9 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                 slicer.util.setSliceViewerLayers(background=volume_node)
 
             elif folder == "Paths":
-                self._load_paths_folder(folder_dir, shNode, folderItemID)
+                self._load_paths_folder(folder_dir, folderItemID)
             elif folder == "Segmentations":
-                self._load_segmentations_folder(folder_dir, shNode, folderItemID, projectItemID)
+                self._load_segmentations_folder(folder_dir, folderItemID)
             elif folder == "Simulations":
                 self._load_simulations_folder(folder_dir, shNode, folderItemID)
 
@@ -748,19 +813,67 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
 
             folderPlugin.setDisplayVisibility(groupFolderItemID, False)
 
-    def _load_model_folder(self, folder_dir: Path, shNode, modelsFolderItemID, projectItemID) -> None:
-        """Loads each .vtp file in the Models folder as a model node of projectItemID, directly
-        under modelsFolderItemID, described by the .mdl file of the same name if there is one (see
-        SVModelingLogic.read_legacy_model)."""
-        modelingLogic = slicer.util.getModuleLogic("SVModeling")
+    def _load_model_folder(self, folder_dir: Path, modelsFolderItemID) -> None:
+        """Loads each .vtp file in the Models folder with import_model."""
         for f in sorted(folder_dir.iterdir()):
             if not f.is_file() or f.suffix.lower() != ".vtp":
                 continue
             try:
-                node = modelingLogic.read_legacy_model(f, projectItemID)
-                shNode.CreateItem(modelsFolderItemID, node)
+                self.import_model(f, modelsFolderItemID, f.stem)
             except Exception as e:
                 raise RuntimeError(f"Failed to load {f}: {e}")
+
+    @staticmethod
+    def _check_name_available(folderItemID: int, name: str) -> None:
+        """Raises ValueError if folderItemID already has a child named name, since a project save
+        writes each node to a file named after it."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        if shNode.GetItemChildWithName(folderItemID, name):
+            raise ValueError(f"'{name}' already exists in {shNode.GetItemName(folderItemID)}. Please use a different name.")
+
+    def import_path(self, filePath: Path, pathsFolderItemID: int, name: str) -> slicer.vtkMRMLMarkupsCurveNode | None:
+        """Loads a .pth file as a path named name under pathsFolderItemID. Returns the node, or None
+        if the file holds no path."""
+        self._check_name_available(pathsFolderItemID, name)
+        node = self._read_data_from_pth_file(filePath)
+        if node is None:
+            return None
+        node.SetName(name)
+        slicer.mrmlScene.GetSubjectHierarchyNode().CreateItem(pathsFolderItemID, node)
+        return node
+
+    def import_contour_group(self, filePath: Path, segmentationsFolderItemID: int, name: str) -> int:
+        """Loads a .ctgr file as a contour group named name under segmentationsFolderItemID, matched
+        against the paths of the folder's project. The group starts collapsed and hidden. Returns its
+        item id, or 0 if no project path matches.
+
+        Legacy path ids are unique within a project, not across the several a scene can hold at
+        once (see _find_path_node), so only this project's paths are searched."""
+        self._check_name_available(segmentationsFolderItemID, name)
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        projectItemID = shNode.GetItemParent(segmentationsFolderItemID)
+        groupItemID = slicer.util.getModuleLogic("SVSegmentation").read_legacy_contour_group(
+            filePath, segmentationsFolderItemID, self.list_project_paths(projectItemID), name
+        )
+        if groupItemID:
+            shNode.SetItemExpanded(groupItemID, False)
+            folderPlugin = slicer.qSlicerSubjectHierarchyPluginHandler.instance().pluginByName("Folder")
+            folderPlugin.setDisplayVisibility(groupItemID, False)
+        return groupItemID
+
+    def import_model(self, filePath: Path, modelsFolderItemID: int, name: str) -> slicer.vtkMRMLModelNode:
+        """Loads a surface file as a model named name under modelsFolderItemID, of the folder's
+        project. For a .mdl file, the .vtp next to it is loaded. A .mdl next to the surface describes
+        its faces (see SVModelingLogic.read_legacy_model)."""
+        self._check_name_available(modelsFolderItemID, name)
+        if filePath.suffix.lower() == ".mdl":
+            filePath = filePath.with_suffix(".vtp")
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        projectItemID = shNode.GetItemParent(modelsFolderItemID)
+        node = slicer.util.getModuleLogic("SVModeling").read_legacy_model(filePath, projectItemID)
+        node.SetName(name)
+        shNode.CreateItem(modelsFolderItemID, node)
+        return node
 
     def _load_image_folder(self, folder_dir: Path, shNode, imagesFolderItemID) -> vtkMRMLScalarVolumeNode:
         """Loads the Images folder. If Images/image_information.xml
@@ -860,9 +973,8 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
             "image_name": text("image_name") or Path(image_file_name).stem,
         }
 
-    def _load_paths_folder(self, folder_dir: Path, shNode, pathsFolderItemID) -> None:
-        """Loads each .pth file in the Paths folder as a markups curve node
-        (see read_data_from_pth_file) and adds it under pathsFolderItemID."""
+    def _load_paths_folder(self, folder_dir: Path, pathsFolderItemID) -> None:
+        """Loads each .pth file in the Paths folder with import_path."""
         for f in folder_dir.iterdir():
             if not f.is_file():
                 continue
@@ -870,28 +982,15 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                 logging.warning(f"Detected unknown file {f} in paths folder")
                 continue
             try:
-                node = self._read_data_from_pth_file(f)
-                if node is not None:
-                    shNode.CreateItem(pathsFolderItemID, node)
+                self.import_path(f, pathsFolderItemID, f.stem)
             except Exception as e:
                 raise RuntimeError(f"Failed to load {f}: {e}")
 
-    def _load_segmentations_folder(
-        self, folder_dir: Path, shNode, segmentationsFolderItemID, projectItemID
-    ) -> None:
-        """Loads each .ctgr file in the Segmentations folder as a contour-group folder
-        (see SVSegmentationLogic.read_legacy_contour_group) under segmentationsFolderItemID.
-
-        Contour groups are matched only against *this* project's paths: legacy path ids are unique
-        within a project, not across the several a scene can hold at once (see _find_path_node).
-        SV_PROJECT_FOLDERS puts Paths before Segmentations, so they are already loaded by now.
-
-        Each group's folder starts hidden and collapsed.
+    def _load_segmentations_folder(self, folder_dir: Path, segmentationsFolderItemID) -> None:
+        """Loads each .ctgr file in the Segmentations folder with import_contour_group.
+        SV_PROJECT_FOLDERS puts Paths before Segmentations, so the paths are already loaded by now.
 
         TODO: extension to read: .s3d"""
-        path_nodes = self.list_project_paths(projectItemID)
-        segLogic = slicer.util.getModuleLogic("SVSegmentation")
-        folderPlugin = slicer.qSlicerSubjectHierarchyPluginHandler.instance().pluginByName("Folder")
         for f in folder_dir.iterdir():
             if not f.is_file():
                 continue
@@ -899,13 +998,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                 logging.warning(f"Detected unknown file {f} in segmentations folder")
                 continue
             try:
-                groupItemID = segLogic.read_legacy_contour_group(
-                    f, segmentationsFolderItemID, path_nodes
-                )
-                if not groupItemID:
-                    continue
-                shNode.SetItemExpanded(groupItemID, False)
-                folderPlugin.setDisplayVisibility(groupItemID, False)
+                self.import_contour_group(f, segmentationsFolderItemID, f.stem)
             except Exception as e:
                 raise RuntimeError(f"Failed to load {f}: {e}")
 

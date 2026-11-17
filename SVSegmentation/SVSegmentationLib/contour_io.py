@@ -44,10 +44,13 @@ _BOUNDARY_SAMPLE_COUNT = 36  # Circle/Ellipse <contour_points> density
 _CONTOUR_SNAP_WARN_MM = 1.0
 
 def read_legacy_ctgr_file(
-    file_path: Path, segmentations_folder_item_id: int, path_nodes: list | None = None
+    file_path: Path,
+    segmentations_folder_item_id: int,
+    path_nodes: list | None = None,
+    name: str | None = None,
 ) -> int:
-    """Parses a SimVascular .ctgr file into a contour group -- a subject hierarchy folder under
-    `segmentations_folder_item_id`, linked via its SVSegmentation.PathNodeID item attribute to the
+    """Parses a SimVascular .ctgr file into a contour group named `name` (the file stem by default) -- a
+    subject hierarchy folder under `segmentations_folder_item_id`, linked via its SVSegmentation.PathNodeID item attribute to the
     path curve node it reslices along (matched by the legacy path id, falling back to path name,
     among `path_nodes` -- see _find_path_node). Returns the folder's item id, or 0 on failure.
 
@@ -101,7 +104,7 @@ def read_legacy_ctgr_file(
         return 0
 
     shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-    group_item_id = create_contour_group(file_path.stem, path_node, segmentations_folder_item_id)
+    group_item_id = create_contour_group(name or file_path.stem, path_node, segmentations_folder_item_id)
 
     reslice_size = group_element.get("reslice_size")
     if reslice_size and not path_node.GetAttribute("reslice_size"):

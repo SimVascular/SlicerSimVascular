@@ -2,6 +2,8 @@ import qt
 import slicer
 from SubjectHierarchyPlugins import AbstractScriptedSubjectHierarchyPlugin
 
+from SVHome import ImportDialog
+
 
 class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
     """Adds right-click context-menu actions for SimVascular project folders
@@ -33,13 +35,8 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
 
         self.importPathsAction = qt.QAction("SV: Import Paths", scriptedPlugin)
         self.importPathsAction.objectName = "SVImportPaths"
-        self.importPathsAction.connect("triggered()", self.onImportPaths)
+        self.importPathsAction.triggered.connect(self.onImport)
         setPos(self.importPathsAction, svSection)
-
-        self.exportLegacyPathsAction = qt.QAction("SV: Export All as Legacy Paths", scriptedPlugin)
-        self.exportLegacyPathsAction.objectName = "SVExportLegacyPaths"
-        self.exportLegacyPathsAction.connect("triggered()", self.onExportLegacyPaths)
-        setPos(self.exportLegacyPathsAction, svSection)
 
         # Segmentations folder actions
         self.createContourGroupAction = qt.QAction("SV: Create Contour Group", scriptedPlugin)
@@ -49,7 +46,7 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
 
         self.importSegmentationsAction = qt.QAction("SV: Import Segmentations", scriptedPlugin)
         self.importSegmentationsAction.objectName = "SVImportSegmentations"
-        self.importSegmentationsAction.connect("triggered()", self.onImportSegmentations)
+        self.importSegmentationsAction.triggered.connect(self.onImport)
         setPos(self.importSegmentationsAction, svSection)
 
         # Models folder actions
@@ -60,7 +57,7 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
 
         self.importSolidModelAction = qt.QAction("SV: Import Solid Model", scriptedPlugin)
         self.importSolidModelAction.objectName = "SVImportSolidModel"
-        self.importSolidModelAction.connect("triggered()", self.onImportSolidModel)
+        self.importSolidModelAction.triggered.connect(self.onImport)
         setPos(self.importSolidModelAction, svSection)
 
         # Meshes folder actions
@@ -91,7 +88,6 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
             self.addReplaceImageAction,
             self.createPathAction,
             self.importPathsAction,
-            self.exportLegacyPathsAction,
             self.createContourGroupAction,
             self.importSegmentationsAction,
             self.createModelAction,
@@ -104,7 +100,7 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
 
         self._folderActions = {
             "Images": [self.addReplaceImageAction],
-            "Paths": [self.createPathAction, self.importPathsAction, self.exportLegacyPathsAction],
+            "Paths": [self.createPathAction, self.importPathsAction],
             "Segmentations": [self.createContourGroupAction, self.importSegmentationsAction],
             "Models": [self.createModelAction, self.importSolidModelAction],
             "Meshes": [self.createMeshAction],
@@ -112,6 +108,49 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
             "svFSI": [self.createMultiPhysicsJobAction],
             "ROMSimulations": [self.createROMSimulationJobAction],
         }
+
+    def onImport(self):
+        """Imports a file into the right-clicked Paths, Segmentations or Models folder."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        folderItemID = slicer.qSlicerSubjectHierarchyPluginHandler.instance().currentItem()
+        importType = shNode.GetItemName(folderItemID)
+        returncode, filePath, name = ImportDialog(importType).customexec_()
+        if not returncode:
+            return
+
+        logic = slicer.util.getModuleLogic("SVHome")
+        importFile = {
+            "Paths": logic.import_path,
+            "Segmentations": logic.import_contour_group,
+            "Models": logic.import_model,
+        }[importType]
+        with slicer.util.tryWithErrorDisplay(f"Failed to import {filePath.name}.", waitCursor=True):
+            result = importFile(filePath, folderItemID, name)
+            if not result:
+                slicer.util.warningDisplay(
+                    f"Nothing was imported from {filePath.name}. For a segmentation, its path must be in this project.",
+                    windowTitle="Import Failed",
+                )
+            elif importType == "Models" and not result.GetPolyData().GetCellData().GetArray("ModelFaceID"):
+                self._offerExtractFaces(result)
+
+    @staticmethod
+    def _offerExtractFaces(modelNode):
+        """Asks whether to extract faces for a model imported without any, and at what separation
+        angle."""
+        if not slicer.util.confirmYesNoDisplay(
+            "No face info found. Would you like to extract faces for the model?", windowTitle="No Face Info"
+        ):
+            return
+        angleDialog = qt.QInputDialog(slicer.util.mainWindow())
+        angleDialog.setWindowTitle("Extract Faces")
+        angleDialog.setLabelText("Separation Angle:")
+        angleDialog.setInputMode(qt.QInputDialog.DoubleInput)
+        angleDialog.setDoubleRange(0, 90)
+        angleDialog.setDoubleDecimals(0)
+        angleDialog.setDoubleValue(50)
+        if angleDialog.exec_():
+            slicer.util.getModuleLogic("SVModeling").extract_faces(modelNode, angleDialog.doubleValue)
 
     # Place holder callbacks
 
@@ -121,23 +160,11 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
     def onCreatePath(self):
         slicer.util.infoDisplay("Create Path — not yet implemented")
 
-    def onImportPaths(self):
-        slicer.util.infoDisplay("Import Paths — not yet implemented")
-
-    def onExportLegacyPaths(self):
-        slicer.util.infoDisplay("Export All as Legacy Paths — not yet implemented")
-
     def onCreateContourGroup(self):
         slicer.util.infoDisplay("Create Contour Group — not yet implemented")
 
-    def onImportSegmentations(self):
-        slicer.util.infoDisplay("Import Segmentations — not yet implemented")
-
     def onCreateModel(self):
         slicer.util.infoDisplay("Create Model — not yet implemented")
-
-    def onImportSolidModel(self):
-        slicer.util.infoDisplay("Import Solid Model — not yet implemented")
 
     def onCreateMesh(self):
         slicer.util.infoDisplay("Create Mesh — not yet implemented")

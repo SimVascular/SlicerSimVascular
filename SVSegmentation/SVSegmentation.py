@@ -1330,11 +1330,11 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         return list_contour_group_items(segmentationsFolderItemID)
 
     def read_legacy_contour_group(
-        self, filePath, segmentationsFolderItemID: int, pathNodes: list | None = None
+        self, filePath, segmentationsFolderItemID: int, pathNodes: list | None = None, name: str | None = None
     ) -> int:
-        """Load a SimVascular .ctgr file as a contour group, returning its folder item id (0 on
-        failure). SVHome calls this while loading a legacy project."""
-        return read_legacy_ctgr_file(filePath, segmentationsFolderItemID, pathNodes)
+        """Load a SimVascular .ctgr file as a contour group named name (the file stem by default),
+        returning its folder item id (0 on failure). SVHome calls this to load or import a legacy file."""
+        return read_legacy_ctgr_file(filePath, segmentationsFolderItemID, pathNodes, name)
 
     def write_legacy_contour_group(self, groupItemID: int, filePath) -> None:
         """Write a contour group out as a SimVascular .ctgr file. SVHome calls this while saving a
