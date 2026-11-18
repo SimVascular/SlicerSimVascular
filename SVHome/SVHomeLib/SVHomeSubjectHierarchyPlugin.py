@@ -64,24 +64,6 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
         self.importSolidModelAction.triggered.connect(self.onImport)
         setPos(self.importSolidModelAction, svSection)
 
-        # Meshes folder actions
-        self.createMeshAction = qt.QAction("SV: Create Mesh", scriptedPlugin)
-        self.createMeshAction.objectName = "SVCreateMesh"
-        self.createMeshAction.connect("triggered()", self.onCreateMesh)
-        setPos(self.createMeshAction, svSection)
-
-        # Simulations folder actions
-        self.createSimulationJobAction = qt.QAction("SV: Create Simulation Job", scriptedPlugin)
-        self.createSimulationJobAction.objectName = "SVCreateSimulationJob"
-        self.createSimulationJobAction.connect("triggered()", self.onCreateSimulationJob)
-        setPos(self.createSimulationJobAction, svSection)
-
-        # svFSI (MultiPhysics) folder actions
-        self.createMultiPhysicsJobAction = qt.QAction("SV: Create MultiPhysics Job", scriptedPlugin)
-        self.createMultiPhysicsJobAction.objectName = "SVCreateMultiPhysicsJob"
-        self.createMultiPhysicsJobAction.connect("triggered()", self.onCreateMultiPhysicsJob)
-        setPos(self.createMultiPhysicsJobAction, svSection)
-
         # ROMSimulations folder actions
         self.createROMSimulationJobAction = qt.QAction("SV: Create ROM Simulation Job", scriptedPlugin)
         self.createROMSimulationJobAction.objectName = "SVCreateROMSimulationJob"
@@ -96,9 +78,6 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
             self.importSegmentationsAction,
             self.createPolyDataModelAction,
             self.importSolidModelAction,
-            self.createMeshAction,
-            self.createSimulationJobAction,
-            self.createMultiPhysicsJobAction,
             self.createROMSimulationJobAction,
         ]
 
@@ -107,9 +86,6 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
             "Paths": [self.createPathAction, self.importPathsAction],
             "Segmentations": [self.createContourGroupAction, self.importSegmentationsAction],
             "Models": [self.createPolyDataModelAction, self.importSolidModelAction],
-            "Meshes": [self.createMeshAction],
-            "Simulations": [self.createSimulationJobAction],
-            "svFSI": [self.createMultiPhysicsJobAction],
             "ROMSimulations": [self.createROMSimulationJobAction],
         }
 
@@ -190,15 +166,6 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
 
     def onAddReplaceImage(self):
         slicer.util.infoDisplay("Add/Replace Image — not yet implemented")
-
-    def onCreateMesh(self):
-        slicer.util.infoDisplay("Create Mesh — not yet implemented")
-
-    def onCreateSimulationJob(self):
-        slicer.util.infoDisplay("Create Simulation Job — not yet implemented")
-
-    def onCreateMultiPhysicsJob(self):
-        slicer.util.infoDisplay("Create MultiPhysics Job — not yet implemented")
 
     def onCreateROMSimulationJob(self):
         slicer.util.infoDisplay("Create ROM Simulation Job — not yet implemented")
