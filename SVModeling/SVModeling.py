@@ -23,6 +23,7 @@ from SVModelingLib.models import (
     get_blend_parameters,
     getModelFaceSettings,
     set_model_node_attributes,
+    set_model_project,
     updateFaceColorTable,
 )
 
@@ -157,6 +158,49 @@ class SegmentationSelectionDialog(qt.QDialog):
         returncode = self.exec_()
         uniformParameters = self._uniformLoftingParameters if self.useUniformLoftingParamCheckBox.checked else None
         return (returncode, self._getUsedGroupItemIDs(), self.numSamplingPointsSpinBox.value, uniformParameters)
+
+
+class CreateModelDialog(qt.QDialog):
+    """Dialog for creating a new, empty PolyData model: prompts for its name. A name in existingNames,
+    the names already in the Models folder, is refused while the dialog stays open."""
+
+    def __init__(self, existingNames: set[str], parent="mainWindow"):
+        super().__init__(slicer.util.mainWindow() if parent == "mainWindow" else parent)
+        self.existingNames = existingNames
+        self.setWindowTitle("Create PolyData Model")
+        self.setWindowModality(qt.Qt.WindowModal)
+        self.setWindowFlags(self.windowFlags() & ~qt.Qt.WindowContextHelpButtonHint)
+        self.setup()
+
+    def setup(self) -> None:
+        formLayout = qt.QFormLayout()
+        self.nameLineEdit = qt.QLineEdit()
+        formLayout.addRow("Model Name:", self.nameLineEdit)
+
+        buttonBox = qt.QDialogButtonBox()
+        buttonBox.setStandardButtons(qt.QDialogButtonBox.Ok | qt.QDialogButtonBox.Cancel)
+        buttonBox.accepted.connect(self.validateInputs)
+        buttonBox.rejected.connect(self.reject)
+
+        mainLayout = qt.QVBoxLayout()
+        mainLayout.addLayout(formLayout)
+        mainLayout.addWidget(buttonBox)
+        self.setLayout(mainLayout)
+
+    def validateInputs(self) -> None:
+        name = self.nameLineEdit.text.strip()
+        if not name:
+            slicer.util.warningDisplay("Please enter a model name.", windowTitle="Invalid Name")
+            return
+        if name in self.existingNames:
+            slicer.util.warningDisplay(f"'{name}' already exists. Please use a different name.", windowTitle="Invalid Name")
+            return
+        self.accept()
+
+    def customexec_(self) -> tuple:
+        """Returns (returncode, name)."""
+        returncode = self.exec_()
+        return (returncode, self.nameLineEdit.text.strip())
 
 
 #
@@ -1127,6 +1171,15 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         node of the project at projectItemID, returning the node. SVHome calls this while loading a
         legacy project."""
         return read_legacy_model_file(vtpPath, projectItemID)
+
+    def create_model(self, name: str, modelsFolderItemID: int):
+        """Creates an empty model named name under modelsFolderItemID, as a model of the folder's
+        project. Its surface is generated afterwards with generate_polydata_model."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        modelNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", name)
+        set_model_project(modelNode, shNode.GetItemParent(modelsFolderItemID))
+        shNode.CreateItem(modelsFolderItemID, modelNode)
+        return modelNode
 
     def write_legacy_model(self, modelNode, vtpPath) -> None:
         """Write a model node out as a SimVascular .vtp surface with the .mdl file next to it. SVHome

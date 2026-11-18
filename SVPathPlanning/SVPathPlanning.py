@@ -96,8 +96,9 @@ class EnterPointCoordinatesDialog(qt.QDialog):
         return (returncode, [self.spinBoxes[0].value, self.spinBoxes[1].value, self.spinBoxes[2].value])
 
 
-class ChangeTypeDialog(qt.QDialog):
-    """Dialog for creating a path or changing the path curve type and subdivision settings."""
+class CreatePathDialog(qt.QDialog):
+    """Dialog for creating a path: its name, curve type and subdivision settings. Given a curveNode,
+    it changes that path's curve type and subdivision settings instead."""
 
     CURVE_TYPES = {
         "Linear": 0,
@@ -728,34 +729,22 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._updateResliceGradientVolume()
 
     def onNewPathButtonClicked(self) -> None:
-        dlg = ChangeTypeDialog()
+        dlg = CreatePathDialog()
         returncode, name, curveType, subdivType, value = dlg.customexec_()
         if not returncode:
             return
-        curveNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsCurveNode", name)
-        curveNode.SetAttribute("SVPath", "1")
-        curveNode.SetAttribute("SVPathPlanning.SubdivisionType", subdivType)
-        curveNode.SetAttribute("SVPathPlanning.SubdivisionValue", str(value))
-        pointsPerSegment = self.logic.compute_points_per_segment(curveNode, subdivType, value)
-        curveNode.SetCurveType(curveType)
-        curveNode.SetNumberOfPointsPerInterpolatingSegment(pointsPerSegment)
-        self._addNodeToPathsFolder(curveNode)
-        self.ui.pathSelectorSHTreeView.setCurrentNode(curveNode)
-
-    def _addNodeToPathsFolder(self, node: slicer.vtkMRMLNode) -> None:
-        """Places the added path node under the active SimVascular project's "Paths" subject
-        hierarchy folder"""
+        # The path goes under the active project's Paths folder.
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        svHomeLogic = slicer.util.getModuleLogic("SVHome")
-        parentItemID = svHomeLogic.get_active_project_item_id() or shNode.GetSceneItemID()
-        pathsFolderItemID = shNode.GetItemChildWithName(parentItemID, "Paths")
-        shNode.CreateItem(pathsFolderItemID, node)
+        projectItemID = slicer.util.getModuleLogic("SVHome").get_active_project_item_id() or shNode.GetSceneItemID()
+        pathsFolderItemID = shNode.GetItemChildWithName(projectItemID, "Paths")
+        curveNode = self.logic.create_path(name, curveType, subdivType, value, pathsFolderItemID)
+        self.ui.pathSelectorSHTreeView.setCurrentNode(curveNode)
 
     def onChangeTypeButtonClicked(self) -> None:
         curveNode = self._currentPathNode()
         if curveNode is None:
             return
-        dlg = ChangeTypeDialog(curveNode)
+        dlg = CreatePathDialog(curveNode)
         returncode, _, curveType, subdivType, value = dlg.customexec_()
         if not returncode:
             return
@@ -1229,6 +1218,20 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
     ) -> int:
         # Shared with path_io.read_legacy_pth_file -- see SVPathPlanningLib.reslice.compute_points_per_segment.
         return compute_points_per_segment(curveNode, subdivType, value)
+
+    def create_path(
+        self, name: str, curveType: int, subdivType: str, value: float, pathsFolderItemID: int
+    ) -> slicer.vtkMRMLMarkupsCurveNode:
+        """Creates an empty path curve node named name under pathsFolderItemID, with the given curve
+        type and subdivision settings."""
+        curveNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsCurveNode", name)
+        curveNode.SetAttribute("SVPath", "1")
+        curveNode.SetAttribute("SVPathPlanning.SubdivisionType", subdivType)
+        curveNode.SetAttribute("SVPathPlanning.SubdivisionValue", str(value))
+        curveNode.SetCurveType(curveType)
+        curveNode.SetNumberOfPointsPerInterpolatingSegment(self.compute_points_per_segment(curveNode, subdivType, value))
+        slicer.mrmlScene.GetSubjectHierarchyNode().CreateItem(pathsFolderItemID, curveNode)
+        return curveNode
 
     def smooth_control_points(
         self,

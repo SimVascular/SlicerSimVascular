@@ -4,6 +4,9 @@ import vtk
 from SubjectHierarchyPlugins import AbstractScriptedSubjectHierarchyPlugin
 
 from SVHome import ImportDialog
+from SVModeling import CreateModelDialog
+from SVPathPlanning import CreatePathDialog
+from SVSegmentation import CreateContourGroupDialog
 
 
 class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
@@ -31,7 +34,7 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
         # Paths folder actions
         self.createPathAction = qt.QAction("SV: Create Path", scriptedPlugin)
         self.createPathAction.objectName = "SVCreatePath"
-        self.createPathAction.connect("triggered()", self.onCreatePath)
+        self.createPathAction.triggered.connect(self.onCreatePath)
         setPos(self.createPathAction, svSection)
 
         self.importPathsAction = qt.QAction("SV: Import Paths", scriptedPlugin)
@@ -42,7 +45,7 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
         # Segmentations folder actions
         self.createContourGroupAction = qt.QAction("SV: Create Contour Group", scriptedPlugin)
         self.createContourGroupAction.objectName = "SVCreateContourGroup"
-        self.createContourGroupAction.connect("triggered()", self.onCreateContourGroup)
+        self.createContourGroupAction.triggered.connect(self.onCreateContourGroup)
         setPos(self.createContourGroupAction, svSection)
 
         self.importSegmentationsAction = qt.QAction("SV: Import Segmentations", scriptedPlugin)
@@ -51,10 +54,10 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
         setPos(self.importSegmentationsAction, svSection)
 
         # Models folder actions
-        self.createModelAction = qt.QAction("SV: Create Model", scriptedPlugin)
-        self.createModelAction.objectName = "SVCreateModel"
-        self.createModelAction.connect("triggered()", self.onCreateModel)
-        setPos(self.createModelAction, svSection)
+        self.createPolyDataModelAction = qt.QAction("SV: Create PolyData Model", scriptedPlugin)
+        self.createPolyDataModelAction.objectName = "SVCreatePolyDataModel"
+        self.createPolyDataModelAction.triggered.connect(self.onCreatePolyDataModel)
+        setPos(self.createPolyDataModelAction, svSection)
 
         self.importSolidModelAction = qt.QAction("SV: Import Solid Model", scriptedPlugin)
         self.importSolidModelAction.objectName = "SVImportSolidModel"
@@ -91,7 +94,7 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
             self.importPathsAction,
             self.createContourGroupAction,
             self.importSegmentationsAction,
-            self.createModelAction,
+            self.createPolyDataModelAction,
             self.importSolidModelAction,
             self.createMeshAction,
             self.createSimulationJobAction,
@@ -103,7 +106,7 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
             "Images": [self.addReplaceImageAction],
             "Paths": [self.createPathAction, self.importPathsAction],
             "Segmentations": [self.createContourGroupAction, self.importSegmentationsAction],
-            "Models": [self.createModelAction, self.importSolidModelAction],
+            "Models": [self.createPolyDataModelAction, self.importSolidModelAction],
             "Meshes": [self.createMeshAction],
             "Simulations": [self.createSimulationJobAction],
             "svFSI": [self.createMultiPhysicsJobAction],
@@ -115,10 +118,7 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         folderItemID = slicer.qSlicerSubjectHierarchyPluginHandler.instance().currentItem()
         importType = shNode.GetItemName(folderItemID)
-        childItemIDs = vtk.vtkIdList()
-        shNode.GetItemChildren(folderItemID, childItemIDs)
-        existingNames = {shNode.GetItemName(childItemIDs.GetId(i)) for i in range(childItemIDs.GetNumberOfIds())}
-        returncode, filePath, name = ImportDialog(importType, existingNames).customexec_()
+        returncode, filePath, name = ImportDialog(importType, self._childNames(folderItemID)).customexec_()
         if not returncode:
             return
 
@@ -156,19 +156,40 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
         if angleDialog.exec_():
             slicer.util.getModuleLogic("SVModeling").extract_faces(modelNode, angleDialog.doubleValue)
 
+    def onCreatePath(self):
+        """Creates an empty path in the right-clicked Paths folder."""
+        folderItemID = slicer.qSlicerSubjectHierarchyPluginHandler.instance().currentItem()
+        returncode, name, curveType, subdivType, value = CreatePathDialog().customexec_()
+        if returncode:
+            slicer.util.getModuleLogic("SVPathPlanning").create_path(name, curveType, subdivType, value, folderItemID)
+
+    def onCreateContourGroup(self):
+        """Creates an empty contour group in the right-clicked Segmentations folder."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        folderItemID = slicer.qSlicerSubjectHierarchyPluginHandler.instance().currentItem()
+        returncode, name, pathNode = CreateContourGroupDialog(shNode.GetItemParent(folderItemID)).customexec_()
+        if returncode:
+            slicer.util.getModuleLogic("SVSegmentation").create_contour_group(name, pathNode, folderItemID)
+
+    def onCreatePolyDataModel(self):
+        """Creates an empty model in the right-clicked Models folder."""
+        folderItemID = slicer.qSlicerSubjectHierarchyPluginHandler.instance().currentItem()
+        returncode, name = CreateModelDialog(self._childNames(folderItemID)).customexec_()
+        if returncode:
+            slicer.util.getModuleLogic("SVModeling").create_model(name, folderItemID)
+
+    @staticmethod
+    def _childNames(folderItemID) -> set[str]:
+        """The names of folderItemID's direct children."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        childItemIDs = vtk.vtkIdList()
+        shNode.GetItemChildren(folderItemID, childItemIDs)
+        return {shNode.GetItemName(childItemIDs.GetId(i)) for i in range(childItemIDs.GetNumberOfIds())}
+
     # Place holder callbacks
 
     def onAddReplaceImage(self):
         slicer.util.infoDisplay("Add/Replace Image — not yet implemented")
-
-    def onCreatePath(self):
-        slicer.util.infoDisplay("Create Path — not yet implemented")
-
-    def onCreateContourGroup(self):
-        slicer.util.infoDisplay("Create Contour Group — not yet implemented")
-
-    def onCreateModel(self):
-        slicer.util.infoDisplay("Create Model — not yet implemented")
 
     def onCreateMesh(self):
         slicer.util.infoDisplay("Create Mesh — not yet implemented")

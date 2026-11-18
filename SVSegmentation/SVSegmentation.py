@@ -60,14 +60,18 @@ class ContourSnapshot:
 
 
 class CreateContourGroupDialog(qt.QDialog):
-    """Dialog for creating a new contour group (segmentation node) and choosing its path."""
+    """Dialog for creating a new contour group in a project (the active one by default) and choosing
+    its path. Names already used by the project's contour groups are refused, since contours find their
+    group by name (see find_group_contour_nodes)."""
 
-    def __init__(self, parent="mainWindow"):
+    def __init__(self, projectItemID: int | None = None, parent="mainWindow"):
         super().__init__(slicer.util.mainWindow() if parent == "mainWindow" else parent)
         self.setWindowTitle("Create New Contour Group")
         self.setWindowModality(qt.Qt.WindowModal)
         self.setWindowFlags(self.windowFlags() & ~qt.Qt.WindowContextHelpButtonHint)
         self._nameEdited = False
+        svHomeLogic = slicer.util.getModuleLogic("SVHome")
+        self._projectItemID = projectItemID or svHomeLogic.get_active_project_item_id()
         self.setup()
 
     def setup(self) -> None:
@@ -75,8 +79,7 @@ class CreateContourGroupDialog(qt.QDialog):
 
         self.pathNodeCombo = qt.QComboBox()
         svHomeLogic = slicer.util.getModuleLogic("SVHome")
-        projectItemID = svHomeLogic.get_active_project_item_id()
-        for pathNode in (svHomeLogic.list_project_paths(projectItemID) if projectItemID else []):
+        for pathNode in (svHomeLogic.list_project_paths(self._projectItemID) if self._projectItemID else []):
             self.pathNodeCombo.addItem(pathNode.GetName(), pathNode.GetID())
         formLayout.addRow("Path:", self.pathNodeCombo)
 
@@ -89,7 +92,7 @@ class CreateContourGroupDialog(qt.QDialog):
         mainLayout.addLayout(formLayout)
         mainLayout.addWidget(buttonBox)
         self.setLayout(mainLayout)
-        buttonBox.accepted.connect(self.accept)
+        buttonBox.accepted.connect(self.validateInputs)
         buttonBox.rejected.connect(self.reject)
 
         self.pathNodeCombo.currentIndexChanged.connect(self._onPathIndexChanged)
@@ -107,13 +110,33 @@ class CreateContourGroupDialog(qt.QDialog):
     def _onNameEdited(self, _text) -> None:
         self._nameEdited = True
 
+    def _currentPathNode(self):
+        nodeID = self.pathNodeCombo.itemData(self.pathNodeCombo.currentIndex)
+        return slicer.mrmlScene.GetNodeByID(nodeID) if nodeID else None
+
+    def validateInputs(self) -> None:
+        pathNode = self._currentPathNode()
+        if pathNode is None:
+            slicer.util.warningDisplay("Please select a path.", windowTitle="No Path Selected")
+            return
+        # An empty name falls back to one made from the path's name.
+        if not self.nameLineEdit.text.strip():
+            self.nameLineEdit.text = f"{pathNode.GetName()} segmentation"
+        name = self.nameLineEdit.text.strip()
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        folderItemID = shNode.GetItemChildWithName(self._projectItemID, "Segmentations") if self._projectItemID else 0
+        if folderItemID and any(shNode.GetItemName(itemID) == name for itemID in list_contour_group_items(folderItemID)):
+            slicer.util.warningDisplay(
+                f"A contour group named '{name}' already exists. Please use a different name.",
+                windowTitle="Invalid Name",
+            )
+            return
+        self.accept()
+
     def customexec_(self) -> tuple:
         """Returns (returncode, name, pathNode)."""
         returncode = self.exec_()
-        name = self.nameLineEdit.text.strip()
-        nodeID = self.pathNodeCombo.itemData(self.pathNodeCombo.currentIndex)
-        pathNode = slicer.mrmlScene.GetNodeByID(nodeID) if nodeID else None
-        return (returncode, name, pathNode)
+        return (returncode, self.nameLineEdit.text.strip(), self._currentPathNode())
 
 
 #
@@ -924,19 +947,13 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def onNewGroupButtonClicked(self) -> None:
         dlg = CreateContourGroupDialog()
         returncode, name, pathNode = dlg.customexec_()
-        if not returncode or pathNode is None:
+        if not returncode:
             return
-        groupName = name or f"{pathNode.GetName()} segmentation"
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         svHomeLogic = slicer.util.getModuleLogic("SVHome")
         projectItemID = svHomeLogic.get_active_project_item_id() or shNode.GetSceneItemID()
         folderItemID = get_or_create_segmentations_folder(projectItemID)
-        # Contours find their group by name (see utils.find_group_contour_nodes), so two groups
-        # sharing one would be indistinguishable.
-        if any(shNode.GetItemName(i) == groupName for i in list_contour_group_items(folderItemID)):
-            slicer.util.warningDisplay(f"A contour group named '{groupName}' already exists.")
-            return
-        groupItemID = self.logic.create_contour_group(groupName, pathNode, folderItemID)
+        groupItemID = self.logic.create_contour_group(name, pathNode, folderItemID)
         self._updateSegmentationTree(selectItemID=groupItemID)
 
     def _checkCanPlaceContour(self) -> None:
