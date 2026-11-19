@@ -246,7 +246,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # Connections
         self.ui.inputModelSelector.currentNodeChanged.connect(self._updateModelDetails)
         self.ui.inputModelSelector.nodeAddedByUser.connect(self.onModelNodeAddedByUser)
-        self.ui.inputModelSelector.currentNodeChanged.connect(self._resetUndoHistory)
+        self.ui.inputModelSelector.currentNodeChanged.connect(self._onInputModelSelected)
         self.ui.undoToolButton.setIcon(qt.QIcon(self.resourcePath("Icons/SlicerUndo.png")))
         self.ui.redoToolButton.setIcon(qt.QIcon(self.resourcePath("Icons/SlicerRedo.png")))
         self.ui.undoToolButton.clicked.connect(self.onUndoButtonClicked)
@@ -484,10 +484,20 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self.logic.undo_history(modelNode).record()
         self._updateModelDetails()
 
-    def _resetUndoHistory(self, modelNode) -> None:
-        """Takes the selected model's current state as the baseline of its undo history."""
+    def _onInputModelSelected(self, modelNode) -> None:
+        """Takes the selected model's current state as the baseline of its undo history, shows it, and
+        hides the project's other models and their centerlines."""
         if modelNode:
             self.logic.undo_history(modelNode).reset()
+            if modelNode.GetDisplayNode():
+                modelNode.GetDisplayNode().SetVisibility(True)
+            projectID = modelNode.GetAttribute("SVModeling")
+            for otherNode in slicer.util.getNodesByClass("vtkMRMLModelNode"):
+                if otherNode is modelNode or otherNode.GetAttribute("SVModeling") != projectID:
+                    continue
+                for node in (otherNode, otherNode.GetNodeReference("SVModelCenterlines")):
+                    if node and node.GetDisplayNode():
+                        node.GetDisplayNode().SetVisibility(False)
         self._updateUndoRedoButtonStates()
 
     def _updateUndoRedoButtonStates(self) -> None:
