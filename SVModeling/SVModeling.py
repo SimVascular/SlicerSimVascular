@@ -223,6 +223,8 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # Whether a refresh of the model's details is already scheduled.
         self._modelDetailsRefreshScheduled = False
         self._shortcuts = []
+        # (interactor, event name, observer tag) of each 3D view key observer (see _registerShortcuts).
+        self._faceKeyObservations = []
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -357,13 +359,23 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self._parameterNodeGuiTag = None
 
     def _registerShortcuts(self) -> None:
-        """Registers the Ctrl+Z undo shortcut, scoped to this module."""
+        """Registers the Ctrl+Z undo shortcut and the 3D view face keys (S, Shift+S, D; see
+        _onFaceKeyPress), scoped to this module."""
         self._unregisterShortcuts()
         set_slicer_undo_shortcut_enabled(False)
         shortcut = qt.QShortcut(slicer.util.mainWindow())
         shortcut.setKey(qt.QKeySequence("Ctrl+Z"))
         shortcut.connect("activated()", self.ui.undoToolButton.click)
         self._shortcuts.append(shortcut)
+        # Observing the view's interactor, rather than a QShortcut, leaves the keys to the face list's
+        # editor while it has focus, and gives the cursor position. The key's char event is observed too,
+        # so that it can be stopped before the view's interactor style uses S as its own shortcut.
+        layoutManager = slicer.app.layoutManager()
+        for i in range(layoutManager.threeDViewCount):
+            interactor = layoutManager.threeDWidget(i).threeDView().interactor()
+            for event in ("KeyPressEvent", "CharEvent"):
+                tag = interactor.AddObserver(event, self._onFaceKeyPress, 1.0)
+                self._faceKeyObservations.append((interactor, event, tag))
 
     def _unregisterShortcuts(self) -> None:
         """Tears down shortcuts created by _registerShortcuts()."""
@@ -374,6 +386,49 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             shortcut.setParent(None)
             shortcut.deleteLater()
         self._shortcuts = []
+        for interactor, _, tag in self._faceKeyObservations:
+            interactor.RemoveObserver(tag)
+        self._faceKeyObservations = []
+
+    def _onFaceKeyPress(self, interactor, event) -> None:
+        """Selects the face under the cursor in the face list: S selects only it (or nothing, over empty
+        space), Shift+S adds it and D removes it. The key goes no further, so the view does not also use
+        it as its own shortcut."""
+        key = interactor.GetKeySym().lower()
+        modelNode = self.ui.inputModelSelector.currentNode()
+        if key not in ("s", "d") or not modelNode or not modelNode.GetPolyData():
+            return
+        tag = next(t for i, e, t in self._faceKeyObservations if i is interactor and e == event)
+        interactor.GetCommand(tag).SetAbortFlag(1)
+        # The selection is made once, on the key press. The char event is only stopped.
+        if event == "CharEvent":
+            return
+        layoutManager = slicer.app.layoutManager()
+        threeDView = next(
+            layoutManager.threeDWidget(i).threeDView()
+            for i in range(layoutManager.threeDViewCount)
+            if layoutManager.threeDWidget(i).threeDView().interactor() is interactor
+        )
+        # Only the model's own actor is picked, so slice planes or other models in front are ignored.
+        displayableManager = threeDView.displayableManagerByClassName("vtkMRMLModelDisplayableManager")
+        picker = vtk.vtkCellPicker()
+        picker.AddPickList(displayableManager.GetActorByID(modelNode.GetDisplayNodeID()))
+        picker.PickFromListOn()
+        renderer = threeDView.renderWindow().GetRenderers().GetFirstRenderer()
+        faceID = None
+        if picker.Pick(*interactor.GetEventPosition(), 0, renderer):
+            faceID = int(modelNode.GetPolyData().GetCellData().GetArray("ModelFaceID").GetValue(picker.GetCellId()))
+
+        if key == "s" and not interactor.GetShiftKey():
+            self._selectFaces([faceID] if faceID is not None else [])
+        faceTable = self.ui.faceListTableWidget
+        row = next((r for r in range(faceTable.rowCount) if faceTable.item(r, 0).data(qt.Qt.UserRole) == faceID), None)
+        if row is None:
+            return
+        if key == "d" or interactor.GetShiftKey():
+            flag = qt.QItemSelectionModel.Deselect if key == "d" else qt.QItemSelectionModel.Select
+            faceTable.selectionModel().select(faceTable.model().index(row, 0), flag | qt.QItemSelectionModel.Rows)
+        faceTable.scrollToItem(faceTable.item(row, 0))
 
     def onSceneStartClose(self, caller, event) -> None:
         """Called just before the scene is closed."""

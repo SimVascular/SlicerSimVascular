@@ -214,7 +214,14 @@
       <item>
        <widget class="QTableWidget" name="faceListTableWidget">
         <property name="toolTip">
-         <string>Faces of the selected model. Edit a name, tick V to show a face, double-click C to change its color. Selected faces are shown yellow on the model.</string>
+         <string>Faces of the selected model. Edit a name, tick V to show a face, double-click C to change its color. Selected faces are shown yellow on the model.
+
+Selecting faces in the 3D view (click in the view first):
+Move the cursor to a face, then
+Press "S" to select a single face.
+Press "Shift + S" to select multiple faces.
+Press "D" to deselect a face.
+Press "S" outside of any face to deselect all faces.</string>
         </property>
         <property name="selectionMode">
          <enum>QAbstractItemView::ExtendedSelection</enum>
