@@ -28,7 +28,7 @@ ExternalProject_Include_Dependencies(${proj} PROJECT_VAR proj DEPENDS_VAR ${proj
 # letting this clone its own copy.
 set(SimVascular_GIT_REPOSITORY "https://github.com/SimVascular/SimVascularWIP.git" CACHE STRING
   "SimVascular git repository to clone when SimVascular_SOURCE_DIR is not set.")
-set(SimVascular_GIT_TAG "b49a52d03173ede400e50b92794228d21859c27f" CACHE STRING
+set(SimVascular_GIT_TAG "16ab6ed9d0f289bb4e32a98e097dac70582b630c" CACHE STRING
   "SimVascular commit/tag/branch to clone when SimVascular_SOURCE_DIR is not set.")
 set(SimVascular_SOURCE_DIR "" CACHE PATH
   "Path to an existing SimVascular checkout to build from (skips the git clone) -- for local co-development.")
