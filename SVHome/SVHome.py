@@ -200,6 +200,7 @@ class SVHome(ScriptedLoadableModule):
 
         svHomeWidget = slicer.util.getModuleWidget("SVHome")
         svHomeWidget.modifyWindowUI()
+        slicer.app.connect("aboutToQuit()", svHomeWidget.removeWindowUI)
 
 
 #
@@ -277,6 +278,7 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def cleanup(self) -> None:
         """Called when the application closes and the module widget is destroyed."""
+        self.removeWindowUI()
         self.removeObservers()
 
     def enter(self) -> None:
@@ -380,6 +382,17 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             action = self.SVToolBar.addAction(text)
             action.toolTip = toolTip
             action.connect("triggered()", lambda moduleName=moduleName: slicer.util.selectModule(moduleName))   
+
+    def removeWindowUI(self) -> None:
+        """Deletes the SimVascular toolbar while Python is still running. Left to the main window's
+        destructor, its Python-created widgets are deleted after Python shuts down, which crashes."""
+        if self.SVToolBar is None:
+            return
+        slicer.util.mainWindow().removeToolBar(self.SVToolBar)
+        self.SVToolBar.setParent(None)
+        self.SVToolBar.delete()
+        self.SVToolBar = None
+        self._activeProjectComboBox = None
 
     def _onActiveProjectComboBoxChanged(self, index: int) -> None:
         """Updates activeProject whenever the user changes the active project selection."""
