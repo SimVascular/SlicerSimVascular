@@ -28,7 +28,7 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
         # Images folder actions
         self.addReplaceImageAction = qt.QAction("SV: Add/Replace Image", scriptedPlugin)
         self.addReplaceImageAction.objectName = "SVAddReplaceImage"
-        self.addReplaceImageAction.connect("triggered()", self.onAddReplaceImage)
+        self.addReplaceImageAction.triggered.connect(self.onAddReplaceImage)
         setPos(self.addReplaceImageAction, svSection)
 
         # Paths folder actions
@@ -88,6 +88,30 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
             "Models": [self.createPolyDataModelAction, self.importSolidModelAction],
             "ROMSimulations": [self.createROMSimulationJobAction],
         }
+
+    def onAddReplaceImage(self):
+        """Adds an image to the right-clicked Images folder, replacing the one there."""
+        folderItemID = slicer.qSlicerSubjectHierarchyPluginHandler.instance().currentItem()
+        returncode, filePath, name = ImportDialog("Images", set()).customexec_()
+        if not returncode:
+            return
+        scaleFactor = self._askImageScaleFactor()
+        with slicer.util.tryWithErrorDisplay(f"Failed to load {filePath.name}.", waitCursor=True):
+            slicer.util.getModuleLogic("SVHome").add_image(filePath, folderItemID, name, scaleFactor)
+
+    @staticmethod
+    def _askImageScaleFactor() -> float:
+        """Asks whether to scale the image, and by what factor. Returns 1 if not."""
+        if not slicer.util.confirmYesNoDisplay("Scale the image?", windowTitle="Image Scaling"):
+            return 1.0
+        scaleDialog = qt.QInputDialog(slicer.util.mainWindow())
+        scaleDialog.setWindowTitle("Image Scaling")
+        scaleDialog.setLabelText("Scaling Factor (for unit conversion):")
+        scaleDialog.setInputMode(qt.QInputDialog.DoubleInput)
+        scaleDialog.setDoubleRange(0.001, 1000)
+        scaleDialog.setDoubleDecimals(3)
+        scaleDialog.setDoubleValue(0.1)
+        return scaleDialog.doubleValue if scaleDialog.exec_() else 1.0
 
     def onImport(self):
         """Imports a file into the right-clicked Paths, Segmentations or Models folder."""
@@ -163,9 +187,6 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
         return {shNode.GetItemName(childItemIDs.GetId(i)) for i in range(childItemIDs.GetNumberOfIds())}
 
     # Place holder callbacks
-
-    def onAddReplaceImage(self):
-        slicer.util.infoDisplay("Add/Replace Image — not yet implemented")
 
     def onCreateROMSimulationJob(self):
         slicer.util.infoDisplay("Create ROM Simulation Job — not yet implemented")

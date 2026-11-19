@@ -87,11 +87,12 @@ class CreateSVProjectDialog(qt.QDialog):
 
 class ImportDialog(qt.QDialog):
     """Dialog for importing a SimVascular file into a project folder: prompts for the file and the
-    name to give it. importType is the folder's name ("Paths", "Segmentations" or "Models"), which
-    sets the title and file filter. A name in existingNames, the names already in the folder, is
-    refused while the dialog stays open."""
+    name to give it. importType is the folder's name ("Images", "Paths", "Segmentations" or
+    "Models"), which sets the title and file filter. A name in existingNames, the names already in
+    the folder, is refused while the dialog stays open."""
 
     IMPORT_TYPES = {
+        "Images": ("Add/Replace Image", "Images (*.vti *.nrrd *.nhdr *.nii *.nii.gz *.mha *.mhd *.dcm)"),
         "Paths": ("Import Path", "SimVascular Paths (*.pth)"),
         "Segmentations": ("Import Segmentation", "SimVascular Segmentations (*.ctgr)"),
         "Models": ("Import Solid Model", "Models (*.vtp *.vtk *.stl *.ply *.mdl)"),
@@ -479,7 +480,7 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             )
 
     def onSaveLegacyProjPushButton(self) -> None:
-        """Saves the current paths, segmentations and models to a legacy SimVascular project directory."""
+        """Saves the current image, paths, segmentations and models to a legacy SimVascular project directory."""
         folder_path: str = qt.QFileDialog.getExistingDirectory(
             slicer.util.mainWindow(),
             'Save Legacy Project',
@@ -678,9 +679,8 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                 self._load_model_folder(folder_dir, folderItemID)
             elif folder == "Images":
                 volume_node = self._load_image_folder(folder_dir, shNode, folderItemID)
-
-                # display the loaded volume
-                slicer.util.setSliceViewerLayers(background=volume_node)
+                if volume_node is not None:
+                    slicer.util.setSliceViewerLayers(background=volume_node)
 
             elif folder == "Paths":
                 self._load_paths_folder(folder_dir, folderItemID)
@@ -692,10 +692,11 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         return projectItemID
 
     def save_legacy_project(self, project_dir: str) -> None:
-        """Saves the active project's paths, segmentations and models to project_dir, and writes
-        SimVascular's simvascular.proj marker file if it is absent, so that both SimVascular and
-        this extension can open the folder as a project."""
+        """Saves the active project's image, paths, segmentations and models to project_dir, and
+        writes SimVascular's simvascular.proj marker file if it is absent, so that both SimVascular
+        and this extension can open the folder as a project."""
         pdir = Path(project_dir)
+        self._save_legacy_images_folder(pdir / "Images")
         self._save_legacy_paths_folder(pdir / "Paths")
         self._save_legacy_segmentations_folder(pdir / "Segmentations")
         self._save_legacy_models_folder(pdir / "Models")
@@ -705,6 +706,44 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                 '<?xml version="1.0" encoding="UTF-8"?>\n<simvascular_project version="1.0"/>\n',
                 encoding="utf-8",
             )
+
+    def _save_legacy_images_folder(self, folder_dir: Path) -> None:
+        """Writes the active project's volume to folder_dir as a .vti image with its .vti.hdr header,
+        and the image_information.xml naming them, so the saved project holds its own copy of the
+        image wherever it was loaded from. Nothing is written if the volume's SVImageFile, the .vti
+        it was read from or last saved to, is already in folder_dir. The image files the existing
+        image_information.xml names are deleted first, so the project holds one image."""
+        projectItemID = self.get_active_project_item_id()
+        volume_node = self.get_project_volume(projectItemID) if projectItemID else None
+        if volume_node is None:
+            return
+        image_file = volume_node.GetAttribute("SVImageFile")
+        if image_file and Path(image_file).exists() and Path(image_file).parent.resolve() == folder_dir.resolve():
+            return
+
+        folder_dir.mkdir(parents=True, exist_ok=True)
+        # An empty path marks the old image as a copy in the folder, rather than an outside file
+        old_manifest = self._read_image_info_manifest(folder_dir)
+        if old_manifest is not None and not old_manifest["path"]:
+            for old_file_name in (old_manifest["image_file_name"], old_manifest["image_header_file_name"]):
+                if old_file_name:
+                    (folder_dir / old_file_name).unlink(missing_ok=True)
+
+        name = volume_node.GetName()
+        image_file_name = f"{name}.vti"
+        header_file_name = f"{image_file_name}.hdr"
+        try:
+            self.write_vti_image(volume_node, folder_dir / image_file_name, folder_dir / header_file_name)
+        except Exception as e:
+            raise RuntimeError(f"Failed to save image '{name}' to {folder_dir}: {e}")
+        self._write_image_info_manifest(
+            folder_dir, image_file_name, header_file_name, name, volume_node.GetAttribute("SVImageScaleFactor") or "1"
+        )
+        volume_node.SetAttribute("SVImageFile", str(folder_dir / image_file_name))
+
+        message = f"Saved image to {folder_dir}"
+        logging.info(message)
+        slicer.util.showStatusMessage(message, 3000)
 
     def _save_legacy_paths_folder(self, folder_dir: Path) -> None:
         """Writes every SVPath-tagged markups curve node in the scene out as a
@@ -881,29 +920,52 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         shNode.CreateItem(modelsFolderItemID, node)
         return node
 
-    def _load_image_folder(self, folder_dir: Path, shNode, imagesFolderItemID) -> vtkMRMLScalarVolumeNode:
-        """Loads the Images folder. If Images/image_information.xml
-        (SimVascular's image manifest) is present, it's used to find the
-        exact image/header files and display name. Otherwise falls back to
-        scanning the directory for .vti/.vti.hdr pairs by filename.
-        Any .xml file is loaded as a text node since there's no VTK reader for it.
+    def add_image(
+        self, filePath: Path, imagesFolderItemID: int, name: str, scaleFactor: float = 1.0
+    ) -> vtkMRMLScalarVolumeNode:
+        """Loads an image as the volume named name under imagesFolderItemID, replacing the volume
+        there, since a project has one image. A .vti is read with the .vti.hdr beside it, if any,
+        and other formats by Slicer. The old volume is removed once the new one has loaded.
+        scaleFactor scales the image's origin and spacing, for unit conversion."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        oldVolumes = self.list_project_volumes(shNode.GetItemParent(imagesFolderItemID))
+        volumeNode = self.read_image(filePath, filePath.with_name(filePath.name + ".hdr"))
+        if scaleFactor != 1.0:
+            ijkToRAS = vtk.vtkMatrix4x4()
+            volumeNode.GetIJKToRASMatrix(ijkToRAS)
+            for row in range(3):
+                for col in range(4):
+                    ijkToRAS.SetElement(row, col, scaleFactor * ijkToRAS.GetElement(row, col))
+            volumeNode.SetIJKToRASMatrix(ijkToRAS)
+            volumeNode.SetAttribute("SVImageScaleFactor", str(scaleFactor))
+            # The file no longer matches the volume, so the project save must write it
+            volumeNode.RemoveAttribute("SVImageFile")
+        for oldVolume in oldVolumes:
+            slicer.mrmlScene.RemoveNode(oldVolume)
+        volumeNode.SetName(name)
+        shNode.CreateItem(imagesFolderItemID, volumeNode)
+        slicer.util.setSliceViewerLayers(background=volumeNode, fit=True)
+        return volumeNode
 
-        TODO: Can also be .dcm: https://github.com/SimVascular/SimVascular/blob/b8c30d7d6194f16246ae9a435514cc55f6f6ab0b/Code/Source/sv4gui/Modules/ProjectManagement/sv4gui_ProjectManager.cxx"""
+    def _load_image_folder(self, folder_dir: Path, shNode, imagesFolderItemID) -> vtkMRMLScalarVolumeNode | None:
+        """Loads the Images folder. If Images/image_information.xml
+        (SimVascular's image manifest) names an image, that image is loaded in whatever format, with
+        its header and display name, and a missing image is an error. Otherwise falls back to
+        scanning the directory for .vti/.vti.hdr pairs by filename. Returns None if there is no image."""
 
         manifest = self._read_image_info_manifest(folder_dir)
         if manifest is not None:
             logging.info(f"Using image manifest {folder_dir / 'image_information.xml'}")
             image_dir = Path(manifest["path"]) if manifest["path"] else folder_dir
             image_path = image_dir / manifest["image_file_name"]
+            if not image_path.exists():
+                raise FileNotFoundError(f"Image {image_path} named in image_information.xml not found")
             header_name = manifest["image_header_file_name"]
             header_path = (image_dir / header_name) if header_name else None
             try:
-                volume_node = self.read_vti_image(image_path, header_path)
+                volume_node = self.read_image(image_path, header_path)
                 volume_node.SetName(manifest["image_name"])
-                if header_path is not None and header_path.exists():
-                    volume_node.SetAttribute("header", header_path.read_text(encoding="utf-8"))
                 shNode.CreateItem(imagesFolderItemID, volume_node)
-
             except Exception as e:
                 raise RuntimeError(f"Failed to load {image_path}: {e}")
             return volume_node
@@ -913,6 +975,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         # config file) name the header file "<imageName>.transform.xml"
         # instead of "<name>.vti.hdr" 
         header_suffixes = (".vti.hdr", ".transform.xml")
+        volume_node = None
         headers = {}
         for f in folder_dir.iterdir():
             if not f.is_file():
@@ -947,7 +1010,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         return volume_node
 
     def _read_image_info_manifest(self, images_dir: Path):
-        """Parses Images/image_information.xml (Simvascular's image maniest)
+        """Parses Images/image_information.xml (SimVascular's image manifest)
         for the image's file name, header file name, and display name.
         Returns None if the manifest is absent/unparseable so the caller
         falls back to scanning the directory directly (legacy projects
@@ -978,6 +1041,27 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
             "image_header_file_name": text("image_header_file_name"),
             "image_name": text("image_name") or Path(image_file_name).stem,
         }
+
+    @staticmethod
+    def _write_image_info_manifest(
+        images_dir: Path, image_file_name: str, header_file_name: str, image_name: str, scale_factor: str
+    ) -> None:
+        """Writes Images/image_information.xml for an image copied into the project, which an empty
+        path marks as a local copy."""
+        root = ET.Element("ImageObjectInformation", version="1.0")
+        timestep = ET.SubElement(root, "timestep", id="0")
+        for tag, value in (
+            ("created_with_simvascular_version", "0"),
+            ("path", ""),
+            ("image_file_name", image_file_name),
+            ("image_header_file_name", header_file_name),
+            ("image_name", image_name),
+            ("data_is_local_copy", "true"),
+            ("scale_factor", scale_factor),
+        ):
+            ET.SubElement(timestep, tag).text = value
+        ET.indent(root, space="    ")
+        ET.ElementTree(root).write(images_dir / "image_information.xml", encoding="UTF-8", xml_declaration=True)
 
     def _load_paths_folder(self, folder_dir: Path, pathsFolderItemID) -> None:
         """Loads each .pth file in the Paths folder with import_path."""
@@ -1026,6 +1110,21 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         node.SetText(text)
         return node
 
+    def read_image(self, file_path: Path, header_path: Path | None = None) -> vtkMRMLScalarVolumeNode:
+        """Reads an image file as a volume named after the file. A .vti is oriented by its header
+        (see read_vti_image), and any other format is read by Slicer. The header's text, if the
+        header exists, is kept in the volume's header attribute to be written back on save."""
+        if file_path.suffix.lower() == ".vti":
+            volumeNode = self.read_vti_image(file_path, header_path)
+        else:
+            volumeNode = slicer.util.loadVolume(str(file_path))
+            volumeNode.SetName(file_path.stem)
+            # The legacy project save skips an image already in the folder it saves to
+            volumeNode.SetAttribute("SVImageFile", str(file_path))
+        if header_path is not None and header_path.exists():
+            volumeNode.SetAttribute("header", header_path.read_text(encoding="utf-8"))
+        return volumeNode
+
     def read_vti_image(self, file_path: Path, header_path: Path | None = None):
 
         ext = file_path.suffix.lower()
@@ -1046,8 +1145,10 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         imageData.SetOrigin(0.0, 0.0, 0.0)
         imageData.SetSpacing(1.0, 1.0, 1.0)
 
-        volumeNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeNode", file_path.name)
+        volumeNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeNode", file_path.stem)
         volumeNode.SetAndObserveImageData(imageData)
+        # The legacy project save skips an image already in the folder it saves to
+        volumeNode.SetAttribute("SVImageFile", str(file_path))
 
         # Linear (rotation*scale) part of the IJK->LPS transform. SimVascular
         # stores this in the project's <name>.vti.hdr file as the
@@ -1068,15 +1169,74 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         ijkToRAS.SetElement(1, 3, -origin[1])
         ijkToRAS.SetElement(2, 3, origin[2])
         volumeNode.SetIJKToRASMatrix(ijkToRAS)
-
-        # # Need to be able to load/save as vti
-        # # C++ - file reader writer plugin without it whining. - in Python
-
         return volumeNode
+
+    def write_vti_image(self, volumeNode, file_path: Path, header_path: Path) -> None:
+        """Writes volumeNode as a .vti image and its .vti.hdr header, the pair read_vti_image reads.
+        The .vti holds the LPS origin and the spacing, and the header's transform_lps the IJK to LPS
+        rotation and spacing."""
+        ijkToRAS = vtk.vtkMatrix4x4()
+        volumeNode.GetIJKToRASMatrix(ijkToRAS)
+
+        # RAS to LPS negates the X and Y rows. The copy shares the scalars with the volume.
+        imageData = vtk.vtkImageData()
+        imageData.ShallowCopy(volumeNode.GetImageData())
+        imageData.SetOrigin(-ijkToRAS.GetElement(0, 3), -ijkToRAS.GetElement(1, 3), ijkToRAS.GetElement(2, 3))
+        imageData.SetSpacing(volumeNode.GetSpacing())
+
+        writer = vtk.vtkXMLImageDataWriter()
+        writer.SetFileName(str(file_path))
+        writer.SetInputData(imageData)
+        if not writer.Write():
+            raise RuntimeError(f"Failed to write {file_path}")
+
+        linear_lps = [[(-1 if row < 2 else 1) * ijkToRAS.GetElement(row, col) for col in range(3)] for row in range(3)]
+        self._write_image_header(
+            header_path, linear_lps, volumeNode.GetAttribute("header"), volumeNode.GetAttribute("SVImageScaleFactor")
+        )
+
+    @staticmethod
+    def _write_image_header(header_path: Path, linear_lps, header_text: str | None, scale_factor: str | None) -> None:
+        """Writes a SimVascular .vti.hdr file whose transform_lps element is linear_lps. The other
+        elements come from header_text, the header the image was loaded with, or else are
+        SimVascular's defaults for an unscaled image in mm. A scale_factor, given when the image was
+        scaled on adding it, marks the image as scaled to cm."""
+        if header_text:
+            root = ET.fromstring(header_text)
+            # SimVascular applies the deprecated transform element too, and it would override transform_lps
+            for elem in root.findall("transform") + root.findall("transform_lps"):
+                root.remove(elem)
+        else:
+            root = ET.Element("ImageHeaderInformation", version="1.0")
+            for tag, value in (
+                ("created_with_simvascular_version", "0"),
+                ("modality", "unknown"),
+                ("age", "0"),
+                ("gender", "unknown"),
+                ("ethnicity", "unknown"),
+                ("image_is_scaled", "false"),
+                ("scale_factor", "1"),
+                ("original_units", "mm"),
+                ("current_units", "mm"),
+            ):
+                ET.SubElement(root, tag).text = value
+        if scale_factor:
+            for tag, value in (("image_is_scaled", "true"), ("scale_factor", scale_factor), ("current_units", "cm")):
+                elem = root.find(tag)
+                if elem is None:
+                    elem = ET.SubElement(root, tag)
+                elem.text = value
+
+        transform_elem = ET.SubElement(root, "transform_lps")
+        for row in range(3):
+            for col in range(3):
+                transform_elem.set(f"t{row}{col}", str(linear_lps[row][col]))
+        ET.indent(root, space="    ")
+        ET.ElementTree(root).write(header_path, encoding="UTF-8", xml_declaration=True)
 
     def _read_image_header_transform(self, header_path: Path):
         """Parses the transform_lps 3x3 matrix (t00..t22) out of a
-        SimVascular .vti.hdr file -- the same element
+        SimVascular .vti.hdr file, the same element
         sv4guiProjectManager::setTransformFromImageHeaderFile reads and
         reapplies to the image's geometry on every project load. Returns
         None if the file is missing or has no transform_lps element, so the
