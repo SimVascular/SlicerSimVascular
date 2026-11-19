@@ -1397,7 +1397,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         logging.info(f"combine_faces: {modelNode.GetName()}, faceIDs={faceIDs}")
 
     def fill_holes_with_ids(self, modelNode) -> None:
-        """Fills every hole in the model. Each fill becomes a new face named noname_<face ID>, with no
+        """Fills every hole in the model. Each fill becomes a new face named face_<face ID>, with no
         type, numbered on from the highest existing face ID."""
         surface, faces = self._get_surface_and_faces(modelNode)
         cellFaceIDs = vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID"))
@@ -1406,7 +1406,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
             return
         fillFaceIDs = max(faces) + 1 + holes
         self._set_face_ids(filled, np.concatenate([cellFaceIDs, fillFaceIDs]))
-        newFaces = {int(faceID): {"name": f"noname_{faceID}", "type": ""} for faceID in np.unique(fillFaceIDs)}
+        newFaces = {int(faceID): {"name": f"face_{faceID}", "type": ""} for faceID in np.unique(fillFaceIDs)}
         # The fill triangles are not oriented like their neighbors.
         self._update_model_node_surface(modelNode, self._orient_outwards(filled), {**faces, **newFaces})
         logging.info(f"fill_holes_with_ids: {modelNode.GetName()}")
@@ -1415,7 +1415,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         """Replaces the faces with the regions the model divides into where neighboring cells meet at
         more than angle degrees. Faces are numbered from 1. Each takes the name and type of the old face
         most of its cells belonged to, with _2, _3, ... added when several take the same face, or is
-        named noname_<face ID>, with no type, if those cells had no face."""
+        named face_<face ID>, with no type, if those cells had no face."""
         surface, oldFaces = self._get_surface_and_faces(modelNode)
         oldFaceIDArray = surface.GetCellData().GetArray("ModelFaceID")
         oldCellFaceIDs = vtk_to_numpy(oldFaceIDArray).copy() if oldFaceIDArray else None
@@ -1429,7 +1429,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         split.Update()
         cellFaceIDs = self._label_connected_regions(split.GetOutput()) + 1
         self._set_face_ids(surface, cellFaceIDs)
-        faces = {int(faceID): {"name": f"noname_{faceID}", "type": ""} for faceID in np.unique(cellFaceIDs)}
+        faces = {int(faceID): {"name": f"face_{faceID}", "type": ""} for faceID in np.unique(cellFaceIDs)}
         if oldCellFaceIDs is not None:
             # Each new face votes with the old faces of its cells.
             votes, counts = np.unique(np.column_stack([cellFaceIDs, oldCellFaceIDs]), axis=0, return_counts=True)
