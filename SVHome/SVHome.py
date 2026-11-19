@@ -298,9 +298,8 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onSceneEndClose(self, caller, event) -> None:
         """Called just after the scene is closed."""
-        # The toolbar (and thus activeProject) is always live regardless of
-        # which module's panel is open, so re-initialize the paremeter node
-        # not just when the SVHome panel itself happens to be open.
+        # The toolbar's active project is live in every module, so the
+        # parameter node is re-initialized whichever module is open.
         self.initializeParameterNode()
 
     def initializeParameterNode(self) -> None:
@@ -433,11 +432,7 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self._refreshActiveProjectComboBox(selectName=name)
 
     def onLoadLegacyProjPushButton(self) -> None:
-        """Loads a legacy projects"""
-
-        # Can select a folder that contains a .proj file
-        #DICOM to VTI
-        # or VTI directly
+        """Loads a legacy project."""
         folder_path: str = qt.QFileDialog.getExistingDirectory(
             slicer.util.mainWindow(),
             'Load Legacy Project', 
@@ -448,8 +443,8 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         
         # Check for a valid project file: a SimVascular project root has
         # either the current marker file, the deprecated one, or (for
-        # genuinely old legacy projects predating both markers) the Images
-        # manifest -- mirrors the check in sv4gui_FileOpenProjectAction.cxx:
+        # old projects predating both markers) the Images manifest, as
+        # checked in sv4gui_FileOpenProjectAction.cxx:
         # https://github.com/SimVascular/SimVascular/blob/b8c30d7d6194f16246ae9a435514cc55f6f6ab0b/Code/Source/sv4gui/Plugins/org.sv.gui.qt.application/sv4gui_FileOpenProjectAction.cxx#L145
         pdir = Path(folder_path)
         valid = (
@@ -537,10 +532,8 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         None if zero projects are loaded, or activeProject doesn't match any
         of them.
 
-        Note: projects are matched by name, so two loaded projects sharing
-        the same name are ambiguous (first match wins) -- the same
-        assumption already made elsewhere in this module (e.g.
-        GetItemChildWithName)."""
+        Projects are matched by name, so two loaded projects sharing the
+        same name are ambiguous (first match wins)."""
         projects = self.list_project_items()
         if not projects:
             return None
@@ -617,7 +610,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         )
 
     def get_project_volume(self, projectItemID: int) -> vtkMRMLScalarVolumeNode | None:
-        """Returns the project's volume -- a project should only have one. Logs a warning and
+        """Returns the project's volume, of which a project should have only one. Logs a warning and
         returns the first one (Subject Hierarchy child order) if more than one is found."""
         volumes = self.list_project_volumes(projectItemID)
         if len(volumes) > 1:
