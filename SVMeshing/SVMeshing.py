@@ -46,7 +46,7 @@ class SVMeshing(ScriptedLoadableModule):
         self.parent.helpText = _("""
 Creates finite element meshes of SVModeling models and segmentations.
 <ul>
-<li><b>TetGen (SimVascular)</b> meshes an SVModeling model with TetGen through SimVascular's sv.meshing API,
+<li><b>SimVascular: TetGen</b> meshes an SVModeling model with TetGen through SimVascular's sv.meshing API,
 with boundary layers on the faces typed wall, radius-based meshing, and local and sphere refinement.
 A model can be created here from a segment of a segmentation.</li>
 <li><b>SegmentMesher: TetGen</b> meshes segments of a segmentation directly with the SegmentMesher
@@ -162,7 +162,7 @@ class SVMeshingParameterNode:
     they mean.
 
     meshType - One of MESH_TYPES.
-    inputModel - The SVModeling model to mesh with TetGen (SimVascular).
+    inputModel - The SVModeling model to mesh with SimVascular: TetGen.
     inputSegmentation - The segmentation to create a model from, or to mesh with SegmentMesher.
     faceFeatureAngle - The angle at which a segment's surface is split into faces.
     meshName - The name of the mesh folder created under the project's Meshes folder.
@@ -333,7 +333,7 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _meshType(self) -> str:
         """The selected mesh type. One no longer offered, such as SegmentMesher's Cleaver in a
-        saved scene, is TetGen (SimVascular)."""
+        saved scene, is SimVascular: TetGen."""
         meshType = self._parameterNode.meshType if self._parameterNode else MESH_TYPE_SV_TETGEN
         return meshType if meshType in MESH_TYPES else MESH_TYPE_SV_TETGEN
 
@@ -574,7 +574,7 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     #
 
     def meshing_options(self) -> TetGenMeshingOptions:
-        """The panel's TetGen (SimVascular) settings for the selected model, as generate_mesh
+        """The panel's SimVascular: TetGen settings for the selected model, as generate_mesh
         takes them."""
         p = self._parameterNode
         modelNode = p.inputModel
@@ -802,7 +802,7 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
         return modelNode
 
     #
-    # TetGen (SimVascular)
+    # SimVascular: TetGen
     #
 
     @staticmethod
@@ -891,7 +891,7 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
         return MeshResult(meshSurface, meshVolume)
 
     def create_mesh(self, modelNode, options: TetGenMeshingOptions, meshName: str) -> tuple:
-        """Meshes modelNode with TetGen (SimVascular) and stores the result as the mesh meshName
+        """Meshes modelNode with SimVascular: TetGen and stores the result as the mesh meshName
         (see _store_mesh), its surface colored by the model's faces. Returns (surface node, volume
         node or None)."""
         faces = getModelFaceSettings(modelNode)

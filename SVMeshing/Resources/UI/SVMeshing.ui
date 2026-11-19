@@ -61,11 +61,11 @@
       <item row="0" column="1">
        <widget class="QComboBox" name="meshTypeComboBox">
         <property name="toolTip">
-         <string>TetGen (SimVascular) meshes an SVModeling model, with boundary layers, radius-based meshing and local refinement. SegmentMesher: TetGen meshes segments of a segmentation directly with SegmentMesher's TetGen.</string>
+         <string>SimVascular: TetGen meshes an SVModeling model, with boundary layers, radius-based meshing and local refinement. SegmentMesher: TetGen meshes segments of a segmentation directly with SegmentMesher's TetGen.</string>
         </property>
         <item>
          <property name="text">
-          <string>TetGen (SimVascular)</string>
+          <string>SimVascular: TetGen</string>
          </property>
         </item>
         <item>
