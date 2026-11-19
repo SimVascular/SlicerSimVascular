@@ -154,21 +154,22 @@ class SVSegmentation(ScriptedLoadableModule):
 
     def __init__(self, parent):
         ScriptedLoadableModule.__init__(self, parent)
-        self.parent.title = _("SVSegmentation")  # TODO: make this more human readable by adding spaces
-        # TODO: set categories (folders where the module shows up in the module selector)
+        self.parent.title = _("SVSegmentation")
         self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular-Kitware")]
         self.parent.dependencies = ["SVPathPlanning", "SVHome"]
-        self.parent.contributors = ["John Doe (AnyWare Corp.)"]  # TODO: replace with "Firstname Lastname (Organization)"
-        # TODO: update with short description of the module and a link to online module documentation
-        # _() function marks text as translatable to other languages
+        self.parent.contributors = ["Kitware Inc."]
         self.parent.helpText = _("""
-This is an example of scripted loadable module bundled in an extension.
-See more information in <a href="https://github.com/organization/projectname#SVSegmentation">module documentation</a>.
+Segments a project's vessels as contour groups: cross section contours along a path.
+<ul>
+<li><b>Manual</b> contours are drawn on the path's reslice as a circle, ellipse, polygon or spline polygon.</li>
+<li><b>Threshold</b> and <b>Level Set</b> contours are found in the image at one path point or a batch of
+them, and can be smoothed and converted to a spline polygon.</li>
+<li>Contours can be copied, pasted, smoothed and converted between types, with undo and redo.</li>
+</ul>
+A contour group is lofted into a surface to preview it, and SVModeling builds models from contour groups.
 """)
-        # TODO: replace with organization, grant and thanks
         self.parent.acknowledgementText = _("""
-This file was originally developed by Jean-Christophe Fillion-Robin, Kitware Inc., Andras Lasso, PerkLab,
-and Steve Pieper, Isomics, Inc. and was partially funded by NIH grant 3P41RR013218-12S1.
+Level set segmentation and lofting are provided by SimVascular (https://simvascular.github.io).
 """)
 
 

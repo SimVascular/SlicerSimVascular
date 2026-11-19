@@ -90,7 +90,6 @@ class EnterPointCoordinatesDialog(qt.QDialog):
         buttonBox.rejected.connect(self.reject)
 
     def validateInputs(self) -> None:
-        # TODO: Add code for validating inputs
         self.accept()
 
     def customexec_(self) -> tuple[int, list[float]]:
@@ -252,21 +251,23 @@ class SVPathPlanning(ScriptedLoadableModule):
 
     def __init__(self, parent):
         ScriptedLoadableModule.__init__(self, parent)
-        self.parent.title = _("SVPathPlanning")  # TODO: make this more human readable by adding spaces
-        # TODO: set categories (folders where the module shows up in the module selector)
+        self.parent.title = _("SVPathPlanning")
         self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular-Kitware")]
         self.parent.dependencies = ["SVHome"]
-        self.parent.contributors = ["John Doe (AnyWare Corp.)"]  # TODO: replace with "Firstname Lastname (Organization)"
-        # TODO: update with short description of the module and a link to online module documentation
-        # _() function marks text as translatable to other languages
+        self.parent.contributors = ["Kitware Inc."]
         self.parent.helpText = _("""
-        This is the path planning module of the SimVascular Slicer extension. More information at ..
-        """)
-        # TODO: replace with organization, grant and thanks
+Creates and edits the paths along a project's vessels.
+<ul>
+<li>A path is a curve through control points, placed in the slice and 3D views or entered by coordinates,
+then moved, deleted, smoothed or resampled, with undo and redo.</li>
+<li>Its number of path points is set by a total number, a number per segment, or a spacing.</li>
+<li>Reslicing shows the cross section perpendicular to the path at any path point, or beyond its ends.</li>
+</ul>
+Paths are the input of SVSegmentation's contour groups.
+""")
         self.parent.acknowledgementText = _("""
-        This file was originally developed by Jean-Christophe Fillion-Robin, Kitware Inc., Andras Lasso, PerkLab,
-        and Steve Pieper, Isomics, Inc. and was partially funded by NIH grant 3P41RR013218-12S1.
-        """)
+This module is based on SimVascular (https://simvascular.github.io).
+""")
 
 
 #
@@ -442,7 +443,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 displayNode.SetOpacity(0.4 if selectedNode is not None and pathNode is not selectedNode else 1.0)
 
     def onEnableSliceIntersectionsToggled(self, checked: bool) -> None:
-        # TODO: the 3D slicer toolbar button does not observe these settings, so it can
+        # NOTE: the 3D slicer toolbar button does not observe these settings, so it can
         # get out of sync with the checkbox. We should make it observe these settings.
         appLogic = slicer.app.applicationLogic()
         appLogic.SetIntersectingSlicesEnabled(slicer.vtkMRMLApplicationLogic.IntersectingSlicesVisibility, checked)

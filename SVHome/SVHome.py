@@ -169,22 +169,24 @@ class SVHome(ScriptedLoadableModule):
 
     def __init__(self, parent):
         ScriptedLoadableModule.__init__(self, parent)
-        self.parent.title = _("SVHome")  # TODO: make this more human readable by adding spaces
-        # TODO: set categories (folders where the module shows up in the module selector)
+        self.parent.title = _("SVHome")
         self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular-Kitware")]
-        self.parent.dependencies = []  # TODO: add here list of module names that this module requires
-        self.parent.contributors = ["John Doe (AnyWare Corp.)"]  # TODO: replace with "Firstname Lastname (Organization)"
-        # TODO: update with short description of the module and a link to online module documentation
-        # _() function marks text as translatable to other languages
+        self.parent.dependencies = []
+        self.parent.contributors = ["Kitware Inc."]
         self.parent.helpText = _("""
-        This is an example of scripted loadable module bundled in an extension.
-        See more information in <a href="https://github.com/organization/projectname#SVHome">module documentation</a>.
-        """)
-        # TODO: replace with organization, grant and thanks
+Creates, loads and saves SimVascular projects.
+<ul>
+<li>A project is a folder in the data tree with a folder for each kind of item (Images, Paths,
+Segmentations, Models, Meshes and simulations), whose items are created and imported from the folders'
+right-click menus.</li>
+<li>Legacy SimVascular projects are loaded and saved with their .pth path, .ctgr contour group and
+.vtp/.mdl model files, so they stay readable by SimVascular.</li>
+</ul>
+The SimVascular toolbar selects the active project and switches between the SimVascular modules.
+""")
         self.parent.acknowledgementText = _("""
-        This file was originally developed by Jean-Christophe Fillion-Robin, Kitware Inc., Andras Lasso, PerkLab,
-        and Steve Pieper, Isomics, Inc. and was partially funded by NIH grant 3P41RR013218-12S1.
-        """)
+This module is based on SimVascular (https://simvascular.github.io).
+""")
         slicer.app.connect("startupCompleted()", self.onStartupCompleted)
 
     def onStartupCompleted(self):

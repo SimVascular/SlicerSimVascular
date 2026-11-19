@@ -47,21 +47,25 @@ class SVModeling(ScriptedLoadableModule):
 
     def __init__(self, parent):
         ScriptedLoadableModule.__init__(self, parent)
-        self.parent.title = _("SVModeling")  # TODO: make this more human readable by adding spaces
-        # TODO: set categories (folders where the module shows up in the module selector)
+        self.parent.title = _("SVModeling")
         self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular-Kitware")]
         self.parent.dependencies = ["SVHome", "SVPathPlanning", "SVSegmentation", "DynamicModeler"]
-        self.parent.contributors = ["John Doe (AnyWare Corp.)"]  # TODO: replace with "Firstname Lastname (Organization)"
-        # TODO: update with short description of the module and a link to online module documentation
-        # _() function marks text as translatable to other languages
+        self.parent.contributors = ["Kitware Inc."]
         self.parent.helpText = _("""
-This is an example of scripted loadable module bundled in an extension.
-See more information in <a href="https://github.com/organization/projectname#SVModeling">module documentation</a>.
+Builds a vessel model from contour groups and prepares it for meshing.
+<ul>
+<li>A model is the union of its contour groups' lofted surfaces, divided into faces typed wall or cap.</li>
+<li><b>Face Ops</b> delete, combine, fill, extract and remesh faces.</li>
+<li><b>Global Ops</b> and <b>Local Ops</b> smooth, decimate, subdivide and remesh the whole model, or only
+the faces selected or inside a box.</li>
+<li><b>Trim</b> cuts the model with a plane or a box, and <b>Blend</b> rounds the junctions of faces.</li>
+<li><b>Extract center lines</b> computes the centerlines from the selected caps to the others.</li>
+</ul>
+Operations can be undone and redone. SVMeshing meshes the models.
 """)
-        # TODO: replace with organization, grant and thanks
         self.parent.acknowledgementText = _("""
-This file was originally developed by Jean-Christophe Fillion-Robin, Kitware Inc., Andras Lasso, PerkLab,
-and Steve Pieper, Isomics, Inc. and was partially funded by NIH grant 3P41RR013218-12S1.
+The union, blending, local operations and centerlines are provided by SimVascular (https://simvascular.github.io),
+remeshing by MMG (https://www.mmgtools.org) and centerlines by VMTK (http://www.vmtk.org).
 """)
 
 
