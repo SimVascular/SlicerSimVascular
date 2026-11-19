@@ -226,8 +226,8 @@ def sample_circle_boundary(circleNode, n: int) -> list[list[float]]:
 
 
 def sample_ellipse_boundary(ellipseNode, n: int) -> list[list[float]]:
-    """Parametrically samples n points around the ellipse's rendered boundary -- mirrors
-    vtkSlicerEllipseRepresentation2D::BuildEllipseGeometry's P(t) = center + v1*cos(t) + v2*sin(t)."""
+    """Parametrically samples n points around the ellipse's rendered boundary, as
+    vtkSlicerEllipseRepresentation2D::BuildEllipseGeometry's P(t) = center + v1*cos(t) + v2*sin(t) does."""
     center = [0]*3
     ellipseNode.GetCenterWorld(center)
     center = np.array(center)

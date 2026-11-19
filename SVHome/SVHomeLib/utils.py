@@ -13,7 +13,7 @@ SV_PROJECT_FOLDERS = [
     "Meshes",
     "Models",
     "Simulations",
-    "svFSI",  # renamed from MultiPhysics?
+    "svFSI",
     "ROMSimulations",
 ]
 

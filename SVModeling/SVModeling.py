@@ -1211,8 +1211,8 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
           one. Empty for a model in one piece.
         - separateFaceIDs: the faces of the groups outside the piece with the most groups.
         - capFaceIDs: both caps of each vessel that kept both, in a piece with more caps than the
-          one extra expected when every branch has an end inside another vessel. As in SimVascular,
-          this marks a vessel end that may not be fully enclosed.
+          one extra expected when every branch has an end inside another vessel. This
+          marks a vessel end that may not be fully enclosed.
         """
         import sv
 
@@ -1836,7 +1836,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         cstr_smooth_iters, lap_smooth_iters, subdivision_iters and decimation, the fraction of the
         region's triangles each decimation removes.
 
-        What was used is recorded as SimVascular does: each pair's radius is merged into
+        What was used is recorded: each pair's radius is merged into
         SVModeling.BlendRadii, replacing the radius of a pair already there, and each of
         blendParameters is set as an SVModeling.Blend.<name> attribute.
         """
@@ -1880,8 +1880,7 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         """Computes the centerlines of modelNode from the caps in sourceFaceIDs to every other cap, and
         returns the model node holding them (see get_centerlines_node). The model is unchanged.
 
-        As in SimVascular, sv.modeling.PolyData.compute_centerlines removes the caps, caps each opening
-        again with a point at its center and runs VMTK's centerlines between those points.
+        sv.modeling.PolyData.compute_centerlines removes the caps, caps each opening again with a point at its center and runs VMTK's centerlines between those points.
         """
         import sv
 

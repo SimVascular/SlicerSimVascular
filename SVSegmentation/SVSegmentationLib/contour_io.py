@@ -49,10 +49,10 @@ def read_legacy_ctgr_file(
     path_nodes: list | None = None,
     name: str | None = None,
 ) -> int:
-    """Parses a SimVascular .ctgr file into a contour group named `name` (the file stem by default) -- a
+    """Parses a SimVascular .ctgr file into a contour group named `name` (the file stem by default): a
     subject hierarchy folder under `segmentations_folder_item_id`, linked via its SVSegmentation.PathNodeID item attribute to the
     path curve node it reslices along (matched by the legacy path id, falling back to path name,
-    among `path_nodes` -- see _find_path_node). Returns the folder's item id, or 0 on failure.
+    among `path_nodes`; see _find_path_node). Returns the folder's item id, or 0 on failure.
 
     Each contour's SVSegmentation.PathPointIndex is re-derived from where the contour actually sits
     on the loaded curve, rather than taken from the file: the file's <path_point id> indexes
@@ -66,16 +66,14 @@ def read_legacy_ctgr_file(
     coordinates sits tilted off that plane and can miss the 2D views entirely.
 
     Each <contour> is loaded as a node matching what contour creation produces (via
-    contours.create_contour_node). Markups contours use a sparse set of control points -- not
-    <contour_points>, SimVascular's own densified render of the boundary -- as the node's editable
-    points, same as native SimVascular itself does:
+    contours.create_contour_node). Markups contours use a sparse set of control points (not
+    <contour_points>, SimVascular's own densified render of the boundary) as the node's editable
+    points, as SimVascular does:
     - Circle/Ellipse: vtkMRMLMarkupsCircleNode/EllipseNode from <control_points> (center + radius
       point, or center + 2 conjugate semi-diameter points).
     - Polygon/SplinePolygon/TensionPolygon: a Linear or Cardinal Spline vtkMRMLMarkupsClosedCurveNode
-      from <control_points>, skipping its first 2 entries -- a center/scaling drag-handle pair every
-      sv4guiContourPolygon-family type carries that aren't real vertices (confirmed against real
-      data: control_points[2], [3], ... land exactly on points in <contour_points>, e.g. index 0, 5,
-      10, ... for a spline poly with subdivision spacing giving 5 interpolated points per segment).
+      from <control_points>, skipping its first 2 entries, a center/scaling drag-handle pair every
+      sv4guiContourPolygon-family type carries that are not real vertices.
     - "Contour" (e.g. thresholded): a polydata contour, a model node whose closed polyline runs through
       every point of <contour_points>.
     A contour's `method` is kept as its SVSegmentation.ContourMethod attribute.
@@ -119,7 +117,7 @@ def read_legacy_ctgr_file(
                     group_item_id, f"SVSegmentation.Lofting.{attr_name}", attr_value
                 )
 
-    # Fetched once for the whole group -- every contour is re-indexed against this same point list.
+    # Fetched once for the whole group: every contour is re-indexed against this same point list.
     curvePoints = get_curve_points(path_node)
 
     indexOwners: dict[int, str] = {}
@@ -171,7 +169,7 @@ def _loadContour(
 ) -> "slicer.vtkMRMLMarkupsNode | slicer.vtkMRMLModelNode | None":
     """Creates one contour node (markups, or model for a polydata contour) from a <contour> element.
     Everything about the node that is
-    not specific to the legacy format -- its class, curve type, name and SVContour attributes -- comes
+    not specific to the legacy format (its class, curve type, name and SVContour attributes) comes
     from create_contour_node, so a loaded contour is indistinguishable from a manually placed one.
     Returns the new node, or None if the element could not be read."""
     path_point_element = contour_element.find("path_point")
@@ -182,7 +180,7 @@ def _loadContour(
     contour_type = contour_element.get("type")
 
     # The control points, or a polydata contour's polyline points, for this contour type (see this
-    # module's docstring), still at the coordinates the file recorded -- _placeOnPathPointPlane below
+    # module's docstring), still at the coordinates the file recorded. _placeOnPathPointPlane below
     # moves them into place.
     if contour_type == "Circle":
         cp = _readPoints(contour_element, "control_points")
@@ -255,7 +253,7 @@ def _readPoints(contour_element, pointsTag: str) -> list[list[float]]:
 
 
 def _readTangent(path_point_element) -> "np.ndarray | None":
-    """Reads <path_point>/<tangent> x/y/z, converting LPS to RAS (negate x, y) -- the normal of the
+    """Reads <path_point>/<tangent> x/y/z, converting LPS to RAS (negate x, y): the normal of the
     plane SimVascular recorded this contour on. None if the element has no <tangent>."""
     tangent_element = path_point_element.find("tangent")
     if tangent_element is None:
@@ -268,7 +266,7 @@ def _readTangent(path_point_element) -> "np.ndarray | None":
 
 
 def _readPathPointPos(path_point_element) -> "np.ndarray | None":
-    """Reads <path_point>/<pos> x/y/z, converting LPS to RAS (negate x, y) -- the origin of the plane
+    """Reads <path_point>/<pos> x/y/z, converting LPS to RAS (negate x, y): the origin of the plane
     SimVascular recorded this contour on. None if the element has no <pos>."""
     pos_element = path_point_element.find("pos")
     if pos_element is None:
@@ -287,7 +285,7 @@ def _resolveContourPathPointIndex(
     SimVascular recorded for it (`anchor`, RAS).
 
     Geometry is the only usable link: the file's <path_point id> indexes SimVascular's own densified
-    path-point list, which read_legacy_pth_file does not reproduce -- it regenerates the dense curve
+    path-point list, which read_legacy_pth_file does not reproduce: it regenerates the dense curve
     from <control_points>, and SimVascular's sampling is not reconstructible from the file."""
     index = closest_curve_point_index(curvePoints, anchor)
     distance = float(np.linalg.norm(curvePoints[index] - anchor)) if len(curvePoints) else float("inf")
@@ -314,8 +312,8 @@ def _placeOnPathPointPlane(points, origin: np.ndarray, normal: np.ndarray, frame
     plane onto the other by the smallest rotation: the contour's shape and its orientation relative
     to the vessel are unchanged, and the motion is the identity where the two planes already agree.
 
-    The two planes are close but never identical -- the loaded curve is a Kochanek spline through the
-    .pth's control points, not SimVascular's own dense sampling -- so the origin shifts by a fraction
+    The two planes are close but never identical, since the loaded curve is a Kochanek spline through
+    the .pth's control points, not SimVascular's own dense sampling, so the origin shifts by a fraction
     of the point spacing and the normal turns by at most a few degrees."""
     target = frame.normal
     normal = np.asarray(normal, dtype=float)
@@ -336,10 +334,8 @@ def write_legacy_ctgr_file(groupItemID: int, file_path: str | Path) -> None:
     """Serializes a contour group folder into a legacy SimVascular .ctgr file.
     Inverse of read_legacy_ctgr_file.
 
-    A contour group's contour markups nodes are reachable via the SVSegmentation.ContourGroupName
-    back-attribute each contour node carries -- so this does its own scene scan for them (see
-    contours.find_group_contour_nodes), ordered by SVSegmentation.PathPointIndex for a deterministic
-    <contour id="N"> sequence.
+    The group's contours are found with contours.find_group_contour_nodes, in path point order, so
+    the <contour id="N"> sequence is deterministic.
     """
     file_path = Path(file_path)
     shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
@@ -406,7 +402,7 @@ def _writeContour(timestep_element, contourID: int, contourNode, pathNode, ras_t
         contourNode.GetAxis2VectorWorld(axis2)
         axis2 = np.array(center) + axis2
         # Legacy index 1 is a "scaling" drag-handle slot the reader ignores unconditionally
-        # (see _loadContour) -- reuse center as a harmless placeholder.
+        # (see _loadContour), so the center is a harmless placeholder.
         controlPoints = [center, center, list(axis1), list(axis2)]
     else:  # Polygon / SplinePolygon
         realVertices = [
@@ -414,7 +410,7 @@ def _writeContour(timestep_element, contourID: int, contourNode, pathNode, ras_t
             for i in range(contourNode.GetNumberOfControlPoints())
         ]
         # Legacy indices 0/1 are a center + scaling drag-handle pair, not real vertices (see
-        # _loadContour) -- the reader skips them unconditionally, so the centroid is a reasonable
+        # _loadContour). The reader skips them unconditionally, so the centroid is a reasonable
         # placeholder for both slots.
         centroid = list(np.mean(realVertices, axis=0))
         controlPoints = [centroid, centroid, *realVertices]

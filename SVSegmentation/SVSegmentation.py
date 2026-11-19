@@ -436,7 +436,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 slicer.util.getNode('vtkMRMLSliceCompositeNodeYellow').SetBackgroundVolumeID(volumeNode.GetID())
 
             # Restore the built-in slice-offset slider on Red/Yellow, hidden on entry, and reset
-            # them -- this module reformats them to oblique cross-sections along the path -- back to
+            # them (this module reformats them to oblique cross-sections along the path) back to
             # their standard default view fit to their background volume.
             for sliceViewName in ('Red', 'Yellow'):
                 sliceWidget = layoutManager.sliceWidget(sliceViewName)
@@ -1295,7 +1295,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                     contourNode.GetDisplayNode().SetVisibility2D(
                         int(contourNode.GetAttribute("SVSegmentation.PathPointIndex")) == int(sliderValue)
                     )
-        # Show this cross-section's gradient magnitude in Yellow's background, to help place contours -- only
+        # Show this cross-section's gradient magnitude in Yellow's background, to help place contours, only
         # while the reslice layout is active, since leaving it restores Yellow's plain volume.
         if self._previousLayout is not None:
             gradientVolumeNode = path_logic.updateResliceGradientVolume(volumeNode, yellowSliceNode)
@@ -1384,7 +1384,7 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
         """The contour's control points, or a polydata contour's polyline points, as (u, v) coordinates
         in the reslice plane it was placed on: u along the path frame's rotation axis, v along its
         binormal. Frame-relative coordinates let the same shape be re-placed on another path point's
-        plane -- see paste_contour_points_in_path_frame."""
+        plane (see paste_contour_points_in_path_frame)."""
         pathPointIndex = int(contourNode.GetAttribute("SVSegmentation.PathPointIndex"))
         frame = slicer.util.getModuleLogic("SVPathPlanning").get_path_point(pathNode, pathPointIndex)
         points = []
@@ -1458,7 +1458,7 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
             vtkPoints.InsertNextPoint(*position)
         contourNode.SetControlPointPositionsWorld(vtkPoints)
         # A circle's 2 control points don't determine a plane on their own, and an ellipse stores its
-        # orientation explicitly -- same fix-up contour_io._loadContour applies when reading a .ctgr.
+        # orientation explicitly. contour_io._loadContour applies the same fix-up when reading a .ctgr.
         if contourType in (ContourType.CIRCLE, ContourType.ELLIPSE):
             frame = slicer.util.getModuleLogic("SVPathPlanning").get_path_point(pathNode, pathPointIndex)
             contourNode.SetNormalWorld(list(frame.tangent))

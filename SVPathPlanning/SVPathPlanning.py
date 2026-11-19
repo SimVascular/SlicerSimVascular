@@ -486,7 +486,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self._syncSliceIntersectionsCheckBox()
 
     def onSVHomeParameterNodeModified(self, caller=None, event=None) -> None:
-        """Called when the active SimVascualar project is changed."""
+        """Called when the active SimVascular project is changed."""
         self._updatePathsSelectorRoot()
         # Keep the current path only if it still belongs to the active project; otherwise clear it.
         # Clearing triggers onParameterNodeModified, which resets the path browser and labels.
@@ -570,10 +570,6 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self.ui.pathPointNumberLabel.text = ""
             return
         self.ui.currentPathLabel.text = node.GetName()
-
-        # NOTE: This will not match the point number reported in legacy simvascular
-        # because I am not loading the path points - only the control points and creating a markup curve.
-        # TODO: When creating the loaded path, set n_interpolating to maintain the similar number of path points
         self.ui.pathPointNumberLabel.text = node.GetCurve().GetNumberOfPoints()
 
     def _currentPathNode(self) -> slicer.vtkMRMLMarkupsCurveNode | None:
@@ -748,7 +744,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         returncode, _, curveType, subdivType, value = dlg.customexec_()
         if not returncode:
             return
-        # Save selecions as node attributes
+        # Save selections as node attributes
         curveNode.SetAttribute("SVPathPlanning.SubdivisionType", subdivType)
         curveNode.SetAttribute("SVPathPlanning.SubdivisionValue", str(value))
         pointsPerSegment = self.logic.compute_points_per_segment(curveNode, subdivType, value)
@@ -765,7 +761,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _relabelControlPoints(self, curveNode: slicer.vtkMRMLMarkupsCurveNode) -> None:
         """ Re-numbers the control point label based on the updated control point indices
-        affter adding/deleting points."""
+        after adding/deleting points."""
         wasModifying = curveNode.StartModify()
         for i in range(curveNode.GetNumberOfControlPoints()):
             curveNode.SetNthControlPointLabel(i, f"{curveNode.GetName()}-{(i + 1)}")
@@ -891,7 +887,7 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                                        supressControlPointJump: bool = False) -> int:
         """Inserts a control point at `pos` per `mode`/`indices`, returns the inserted index.
         supressControlPointJump should be True when `pos` is already where the slice views
-        are centered (e.g. the "Add" button) -- this skips the redundant slice-jump that
+        are centered (e.g. the "Add" button), to skip the redundant slice-jump that
         selecting the new row would otherwise trigger."""
         if mode == "Smart":
             targetIndex = self.logic.compute_smart_insertion_index(curveNode, pos)
@@ -1216,7 +1212,7 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
         subdivType: str,
         value: float,
     ) -> int:
-        # Shared with path_io.read_legacy_pth_file -- see SVPathPlanningLib.reslice.compute_points_per_segment.
+        # Shared with path_io.read_legacy_pth_file (see SVPathPlanningLib.reslice.compute_points_per_segment).
         return compute_points_per_segment(curveNode, subdivType, value)
 
     def create_path(

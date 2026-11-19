@@ -68,7 +68,7 @@ def get_path_view_axes(curveNode: "slicer.vtkMRMLMarkupsCurveNode") -> tuple[np.
 def get_frame(tangent: np.ndarray, viewAxes: tuple[np.ndarray, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
     """Screen-right and screen-up axes of the cross-section perpendicular to `tangent`, following Slicer's
     anatomical view conventions: the standard view `viewAxes` is turned by the smallest rotation that makes
-    its plane perpendicular to the tangent -- the rule Slicer's Reformat module applies when it sets a slice
+    its plane perpendicular to the tangent, the rule Slicer's Reformat module applies when it sets a slice
     normal. The viewer stays on the standard view's side of the plane (the normal is the tangent or its
     negation, whichever is within 90 degrees of the view's), so a cross-section is never mirrored relative to
     Slicer's standard views, and the rotation angle stays at most 90 degrees, so it is always well defined."""
@@ -132,8 +132,8 @@ def reslice_image(volumeNode, pathPoint, size: float) -> vtk.vtkImageData:
 def closest_curve_point_index(curvePoints: np.ndarray, posWorld) -> int:
     """Index of the dense curve point nearest `posWorld` (world/RAS), or 0 for an empty curve.
 
-    Binding something recorded at a world position -- a legacy contour, or the reslice slider across a
-    curve recomputation -- back to a curve point index. Position is the only stable link: a stored
+    Binds something recorded at a world position (a legacy contour, or the reslice slider across a
+    curve recomputation) back to a curve point index. Position is the only stable link: a stored
     index is meaningless once the dense curve has been regenerated with different point numbering."""
     if len(curvePoints) == 0:
         return 0
@@ -150,9 +150,8 @@ def compute_points_per_segment(curveNode, subdivType: str, value: float) -> int:
         # The curve ends up with nSegments * pointsPerSegment + 1 points, so the exact answer is
         # (value - 1) / nSegments. Round rather than floor: flooring loses a whole point per segment
         # as soon as the division isn't exact, which for a many-segment path costs a sizeable
-        # fraction of the requested total (0141_H_AO_H's aorta: 50 segments, 200 requested -- 151
-        # points floored, 201 rounded, against SimVascular's own 201). A coarser curve means legacy
-        # contours snap to path points further from the plane they were drawn on (see
+        # fraction of the requested total, and rounding matches SimVascular's count. A coarser curve
+        # means legacy contours snap to path points further from the plane they were drawn on (see
         # contour_io._resolveContourPathPointIndex).
         nSegments = max(1, curveNode.GetNumberOfControlPoints() - 1)
         return max(1, round((int(value) - 1) / nSegments))
