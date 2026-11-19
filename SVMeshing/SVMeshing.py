@@ -2,7 +2,9 @@ import json
 import logging
 import math
 import time
+import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Annotated
 
 import numpy as np
@@ -161,6 +163,8 @@ class SVMeshingParameterNode:
     """The meshing panel's settings. See TetGenMeshingOptions and SegmentMesherOptions for what
     they mean.
 
+    mesh - The mesh whose settings the panel shows and which Create mesh replaces, or None for a
+      new mesh.
     meshType - One of MESH_TYPES.
     inputModel - The SVModeling model to mesh with SimVascular: TetGen.
     inputSegmentation - The segmentation to create a model from, or to mesh with SegmentMesher.
@@ -168,6 +172,7 @@ class SVMeshingParameterNode:
     meshName - The name of the mesh folder created under the project's Meshes folder.
     """
 
+    mesh: vtkMRMLModelNode
     meshType: str = MESH_TYPE_SV_TETGEN
     inputModel: vtkMRMLModelNode
     inputSegmentation: vtkMRMLSegmentationNode
@@ -200,6 +205,11 @@ class SVMeshingParameterNode:
 # Model node attributes holding the per-model meshing settings that are not in the parameter node.
 LOCAL_EDGE_SIZES_ATTRIBUTE = "SVMeshing.LocalEdgeSizes"  # JSON {face ID: max edge size}
 SPHERES_ATTRIBUTE = "SVMeshing.Spheres"  # JSON [[r, a, s, radius, max edge size], ...]
+
+# Mesh surface node attributes: the project's SVProjectID ("" outside a project), which mesh
+# selectors filter on, and the mesh type, one of MESH_TYPES.
+MESH_ATTRIBUTE = "SVMesh"
+MESH_TYPE_ATTRIBUTE = "SVMeshing.MeshType"
 
 # Face colors given to models created from segments, by face ID - 1.
 FACE_COLORS = [
@@ -238,6 +248,7 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic = None
         self._parameterNode = None
         self._parameterNodeGuiTag = None
+        self._observedMeshNode = None
         self._observedModelNode = None
         self._observedSegmentationNode = None
         self._updatingTables = False
@@ -325,11 +336,12 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._onParameterNodeModified()
 
     def onSVHomeParameterNodeModified(self, caller=None, event=None) -> None:
-        """Limits inputModelSelector to the active project's models, as SVModeling does."""
+        """Limits the model and mesh selectors to the active project's models and meshes."""
         projectItemID = slicer.util.getModuleLogic("SVHome").get_active_project_item_id()
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         projectID = shNode.GetItemAttribute(projectItemID, "SVProjectID") if projectItemID else ""
         self.ui.inputModelSelector.addAttribute("vtkMRMLModelNode", "SVModeling", projectID)
+        self.ui.meshSelector.addAttribute("vtkMRMLModelNode", MESH_ATTRIBUTE, projectID)
 
     def _meshType(self) -> str:
         """The selected mesh type. One no longer offered, such as SegmentMesher's Cleaver in a
@@ -347,9 +359,15 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self._parameterNode.meshType = MESH_TYPES[index]
 
     def _onParameterNodeModified(self, caller=None, event=None) -> None:
-        """Updates what the parameter node does not drive directly: the mesh type's sections, the
-        boundary layer group box, the tables of the selected model, and the buttons."""
+        """Updates what the parameter node does not drive directly: the settings of a newly
+        selected mesh, the mesh type's sections, the boundary layer group box, the tables of the
+        selected model, and the buttons."""
         p = self._parameterNode
+        meshNode = p.mesh if p else None
+        if meshNode is not self._observedMeshNode:
+            self._observedMeshNode = meshNode
+            if meshNode is not None:
+                self._loadMeshSettings(meshNode)
         meshType = self._meshType()
 
         wasBlocked = self.ui.meshTypeComboBox.blockSignals(True)
@@ -428,6 +446,7 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 reason = _("Set the global max edge size")
         self.ui.createMeshPushButton.enabled = reason is None
         self.ui.createMeshPushButton.toolTip = reason or _("Create the mesh")
+        self.ui.meshNameLineEdit.enabled = bool(p and p.mesh is None)
 
         self.ui.createModelPushButton.enabled = len(segmentIDs) == 1
         if meshType == MESH_TYPE_SV_TETGEN:
@@ -438,15 +457,64 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def _onSegmentSelectionChanged(self, *args) -> None:
         self._updateButtons()
 
+    def _loadMeshSettings(self, meshNode) -> None:
+        """Sets the panel to the mesh type, input and options meshNode was made with. A mesh's
+        local edge sizes and spheres are written to its model, where the tables edit them."""
+        p = self._parameterNode
+        meshType, options = self.logic.get_mesh_options(meshNode)
+        sourceNode = meshNode.GetNodeReference("SVMeshingSource")
+        if meshType in MESH_TYPES:
+            p.meshType = meshType
+        if isinstance(sourceNode, vtkMRMLModelNode):
+            p.inputModel = sourceNode
+        elif isinstance(sourceNode, vtkMRMLSegmentationNode):
+            p.inputSegmentation = sourceNode
+        p.meshName = self.logic.mesh_name(meshNode)
+
+        if isinstance(options, TetGenMeshingOptions):
+            p.globalEdgeSize = options.global_edge_size
+            p.surfaceMeshing = options.surface_meshing
+            p.volumeMeshing = options.volume_meshing
+            p.fastMeshing = options.fast_meshing
+            p.allowMultipleRegions = options.allow_multiple_regions
+            p.radiusMeshing = options.radius_meshing
+            p.radiusMeshingScale = options.radius_meshing_scale
+            p.boundaryLayer = options.boundary_layer
+            p.boundaryLayerCount = options.boundary_layer_count
+            p.boundaryLayerEdgeSizeFraction = options.boundary_layer_edge_size_fraction
+            p.boundaryLayerDecreasingRatio = options.boundary_layer_decreasing_ratio
+            p.boundaryLayerInside = options.boundary_layer_inside
+            p.boundaryLayerConstantThickness = options.boundary_layer_constant_thickness
+            p.optimizationLevel = options.optimization_level
+            p.qualityRatio = options.quality_ratio
+            p.minDihedralAngle = options.min_dihedral_angle
+            p.noBisect = options.no_bisect
+            p.noMerge = options.no_merge
+            p.sphereRefinement = bool(options.spheres)
+            if isinstance(sourceNode, vtkMRMLModelNode):
+                sourceNode.SetAttribute(LOCAL_EDGE_SIZES_ATTRIBUTE, json.dumps(options.local_edge_sizes))
+                if options.spheres:
+                    spheres = [[*center, radius, size] for center, radius, size in options.spheres]
+                    sourceNode.SetAttribute(SPHERES_ATTRIBUTE, json.dumps(spheres))
+                self._populateFaceSizeTable()
+                self._populateSphereTable()
+        elif isinstance(options, SegmentMesherOptions):
+            p.globalEdgeSize = options.global_edge_size
+            p.smTetGenRatio = options.tetgen_ratio
+            p.smTetGenAngle = options.tetgen_angle
+            p.smTetGenAdditional = options.tetgen_additional
+
     def _onInputModelChanged(self, modelNode) -> None:
-        """Fills in the tables, mesh name and, if unset, the edge size for a newly selected model."""
+        """Fills in the tables, the name of a new mesh and, if unset, the edge size for a newly
+        selected model."""
         self._observedModelNode = modelNode
         self._populateFaceSizeTable()
         self._populateSphereTable()
         self.ui.meshInfoLabel.text = ""
         if modelNode is None or self._parameterNode is None:
             return
-        self._parameterNode.meshName = modelNode.GetName()
+        if self._parameterNode.mesh is None:
+            self._parameterNode.meshName = modelNode.GetName()
         if not self._parameterNode.globalEdgeSize > 0:
             self._parameterNode.globalEdgeSize = self.logic.estimate_edge_size(modelNode)
 
@@ -616,6 +684,13 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         folder."""
         p = self._parameterNode
         meshType = self._meshType()
+        inputNode = p.inputModel if meshType == MESH_TYPE_SV_TETGEN else p.inputSegmentation
+        newMeshName = p.meshName or inputNode.GetName()
+        if p.mesh is None and self.logic.find_mesh(newMeshName) is not None:
+            if not slicer.util.confirmOkCancelDisplay(
+                _("A mesh named {name} already exists. Replace it?").format(name=newMeshName), windowTitle=_("Mesh exists")
+            ):
+                return
         self.ui.meshInfoLabel.text = _("Meshing...")
         slicer.app.processEvents()
         succeeded = False
@@ -630,6 +705,7 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 surfaceNode, volumeNode = self.logic.create_mesh_with_segment_mesher(
                     p.inputSegmentation, segmentIDs, self.segment_mesher_options(), meshName
                 )
+            p.mesh = surfaceNode
             self.ui.meshInfoLabel.text = self.logic.mesh_summary(surfaceNode, volumeNode, time.time() - startTime)
             succeeded = True
         if not succeeded:
@@ -897,7 +973,7 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
         faces = getModelFaceSettings(modelNode)
         wallFaceIDs = [faceID for faceID, face in faces.items() if face["type"] == "wall"]
         result = self.generate_mesh(modelNode.GetPolyData(), wallFaceIDs, options)
-        surfaceNode, volumeNode = self._store_mesh(meshName, result, json.dumps(asdict(options)), modelNode)
+        surfaceNode, volumeNode = self._store_mesh(meshName, result, json.dumps(asdict(options)), modelNode, MESH_TYPE_SV_TETGEN)
         if faces:
             updateFaceColorTable(surfaceNode, faces)
         return surfaceNode, volumeNode
@@ -960,17 +1036,20 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
         surfacer.Update()
         surface = vtk.vtkPolyData()
         surface.DeepCopy(surfacer.GetOutput())
-        return self._store_mesh(meshName, MeshResult(surface, volume), json.dumps(asdict(options)), segmentationNode)
+        return self._store_mesh(
+            meshName, MeshResult(surface, volume), json.dumps(asdict(options)), segmentationNode, MESH_TYPE_SEGMENTMESHER_TETGEN
+        )
 
     #
     # Mesh nodes
     #
 
-    def _store_mesh(self, meshName: str, result: MeshResult, optionsJSON: str, sourceNode) -> tuple:
+    def _store_mesh(self, meshName: str, result: MeshResult, optionsJSON: str, sourceNode, meshType: str) -> tuple:
         """Stores a mesh as the mesh meshName: a folder of that name under the project's Meshes
         folder (or the scene, outside a project) holding a surface model node and, if there is a
         volume, a volume model node. An existing mesh of that name is replaced. The nodes record
-        the options and reference the node meshed. Returns (surface node, volume node or None)."""
+        the options and reference the node meshed, and the surface node the mesh type and project.
+        Returns (surface node, volume node or None)."""
         folderItemID = self._mesh_folder(meshName)
         surfaceNode = self._mesh_node(folderItemID, "surface", f"{meshName} surface")
         surfaceNode.SetAndObservePolyData(result.surface)
@@ -989,6 +1068,8 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
         for node in filter(None, (surfaceNode, volumeNode)):
             node.SetAttribute("SVMeshing.Options", optionsJSON)
             node.SetNodeReferenceID("SVMeshingSource", sourceNode.GetID())
+        surfaceNode.SetAttribute(MESH_TYPE_ATTRIBUTE, meshType)
+        surfaceNode.SetAttribute(MESH_ATTRIBUTE, self._project_id(slicer.mrmlScene.GetSubjectHierarchyNode().GetItemParent(folderItemID)))
         return surfaceNode, volumeNode
 
     @staticmethod
@@ -1013,6 +1094,17 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
         if projectItemID:
             parentItemID = shNode.GetItemChildWithName(projectItemID, "Meshes") or shNode.CreateFolderItem(projectItemID, "Meshes")
         return shNode.GetItemChildWithName(parentItemID, meshName) or shNode.CreateFolderItem(parentItemID, meshName)
+
+    def find_mesh(self, meshName: str):
+        """The surface node of the mesh meshName in the active project, or the scene if no project
+        is active, or None if there is none."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        parentItemID = shNode.GetSceneItemID()
+        projectItemID = slicer.util.getModuleLogic("SVHome").get_active_project_item_id()
+        if projectItemID:
+            parentItemID = shNode.GetItemChildWithName(projectItemID, "Meshes")
+        folderItemID = shNode.GetItemChildWithName(parentItemID, meshName) if parentItemID else 0
+        return self._find_mesh_node(folderItemID, "surface") if folderItemID else None
 
     @staticmethod
     def _find_mesh_node(folderItemID: int, role: str):
@@ -1040,6 +1132,228 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
         node = self._find_mesh_node(folderItemID, role)
         if node is not None:
             slicer.mrmlScene.RemoveNode(node)
+
+    @staticmethod
+    def _project_id(meshesFolderItemID: int) -> str:
+        """The SVProjectID of the project whose Meshes folder is meshesFolderItemID, "" for the
+        scene."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        if meshesFolderItemID == shNode.GetSceneItemID():
+            return ""
+        return shNode.GetItemAttribute(shNode.GetItemParent(meshesFolderItemID), "SVProjectID")
+
+    @staticmethod
+    def mesh_name(meshNode) -> str:
+        """The name of the mesh whose surface node is meshNode: that of its folder."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        return shNode.GetItemName(shNode.GetItemParent(shNode.GetItemByDataNode(meshNode)))
+
+    @staticmethod
+    def list_meshes(projectItemID: int) -> list:
+        """The surface nodes of the meshes of the project at projectItemID."""
+        projectID = slicer.mrmlScene.GetSubjectHierarchyNode().GetItemAttribute(projectItemID, "SVProjectID")
+        return [node for node in slicer.util.getNodesByClass("vtkMRMLModelNode") if node.GetAttribute(MESH_ATTRIBUTE) == projectID]
+
+    @staticmethod
+    def get_mesh_options(meshNode) -> tuple:
+        """The mesh type meshNode was made with, and its TetGenMeshingOptions or
+        SegmentMesherOptions, or None if it has none."""
+        meshType = meshNode.GetAttribute(MESH_TYPE_ATTRIBUTE) or ""
+        values = json.loads(meshNode.GetAttribute("SVMeshing.Options") or "null")
+        if values is None:
+            return meshType, None
+        if meshType == MESH_TYPE_SV_TETGEN:
+            values["local_edge_sizes"] = {int(faceID): size for faceID, size in values["local_edge_sizes"].items()}
+            values["spheres"] = [(tuple(center), radius, size) for center, radius, size in values["spheres"]]
+            return meshType, TetGenMeshingOptions(**values)
+        if meshType == MESH_TYPE_SEGMENTMESHER_TETGEN:
+            return meshType, SegmentMesherOptions(**values)
+        return meshType, None
+
+    #
+    # Legacy SimVascular meshes
+    #
+
+    def read_legacy_mesh(self, mshPath: Path, meshesFolderItemID: int, name: str):
+        """Loads a SimVascular mesh as the mesh name in meshesFolderItemID: its .msh file and the
+        .vtp surface and .vtu volume next to it. A TetGen mesh's options are read from the .msh
+        command history, and the model it names is looked up among the project's models.
+        Returns the surface node. SVHome calls this while loading a legacy project."""
+        # Older files have a <format> element beside <mitk_mesh>, so the text is wrapped in a single root.
+        text = mshPath.read_text(encoding="utf-8")
+        if text.lstrip().startswith("<?xml"):
+            text = text.split("?>", 1)[1]
+        root = ET.fromstring(f"<root>{text}</root>").find("mitk_mesh")
+        projectID = self._project_id(meshesFolderItemID)
+        modelName = root.get("model_name", "")
+        modelNode = next(
+            (
+                node for node in slicer.util.getNodesByClass("vtkMRMLModelNode")
+                if node.GetAttribute("SVModeling") == projectID and node.GetName() == modelName
+            ),
+            None,
+        )
+
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        folderItemID = shNode.CreateFolderItem(meshesFolderItemID, name)
+        surfaceNode = None
+        for role, path in (("surface", mshPath.with_suffix(".vtp")), ("volume", mshPath.with_suffix(".vtu"))):
+            if not path.exists():
+                continue
+            loadedNode = slicer.util.loadModel(path)
+            node = self._mesh_node(folderItemID, role, f"{name} {role}")
+            if role == "surface":
+                node.SetAndObservePolyData(loadedNode.GetPolyData())
+                node.CreateDefaultDisplayNodes()
+                node.GetDisplayNode().SetEdgeVisibility(True)
+                surfaceNode = node
+            else:
+                node.SetAndObserveMesh(loadedNode.GetMesh())
+                node.CreateDefaultDisplayNodes()
+                node.GetDisplayNode().SetVisibility(False)
+            slicer.mrmlScene.RemoveNode(loadedNode)
+            if modelNode:
+                node.SetNodeReferenceID("SVMeshingSource", modelNode.GetID())
+        if surfaceNode is None:
+            raise ValueError(_("{name} has no .vtp surface.").format(name=mshPath.name))
+        surfaceNode.SetAttribute(MESH_ATTRIBUTE, projectID)
+
+        faces = getModelFaceSettings(modelNode) if modelNode else {}
+        if faces:
+            updateFaceColorTable(surfaceNode, faces)
+        if root.get("type") == "TetGen":
+            commands = [command.get("content", "") for command in root.iterfind("timestep/mesh/command_history/command")]
+            options = self._options_from_legacy_commands(commands, {face["name"]: faceID for faceID, face in faces.items()})
+            surfaceNode.SetAttribute(MESH_TYPE_ATTRIBUTE, MESH_TYPE_SV_TETGEN)
+            optionsJSON = json.dumps(asdict(options))
+            for node in filter(None, (surfaceNode, self._find_mesh_node(folderItemID, "volume"))):
+                node.SetAttribute("SVMeshing.Options", optionsJSON)
+        else:
+            logging.warning(f"{mshPath.name}: the options of {root.get('type')} meshes are not read")
+        return surfaceNode
+
+    def write_legacy_mesh(self, meshNode, mshPath: Path) -> bool:
+        """Writes a SimVascular: TetGen mesh out as a SimVascular .msh file, with its surface as
+        .vtp and its volume as .vtu next to it. Returns False, writing nothing, for a mesh of
+        another type. SVHome calls this while saving a legacy project."""
+        meshType, options = self.get_mesh_options(meshNode)
+        if not isinstance(options, TetGenMeshingOptions):
+            logging.warning(f"{self.mesh_name(meshNode)} is not a SimVascular: TetGen mesh and is not saved")
+            return False
+        modelNode = meshNode.GetNodeReference("SVMeshingSource")
+        faces = getModelFaceSettings(modelNode) if modelNode else {}
+        commands = self._legacy_commands_from_options(options, {faceID: face["name"] for faceID, face in faces.items()})
+
+        meshAttributes = {"type": "TetGen", "model_name": modelNode.GetName() if modelNode else "", "version": "1.0"}
+        rootElement = ET.Element("mitk_mesh", meshAttributes)
+        timestepElement = ET.SubElement(rootElement, "timestep", {"id": "0"})
+        meshElement = ET.SubElement(timestepElement, "mesh", {"type": "TetGen"})
+        historyElement = ET.SubElement(meshElement, "command_history")
+        for command in commands:
+            ET.SubElement(historyElement, "command", {"content": command})
+        ET.indent(rootElement, space="    ")
+        mshPath.write_text(
+            f'<?xml version="1.0" encoding="UTF-8" ?>\n{ET.tostring(rootElement, encoding="unicode")}\n', encoding="utf-8"
+        )
+
+        slicer.util.saveNode(meshNode, str(mshPath.with_suffix(".vtp")))
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        volumeNode = self._find_mesh_node(shNode.GetItemParent(shNode.GetItemByDataNode(meshNode)), "volume")
+        if volumeNode is not None:
+            slicer.util.saveNode(volumeNode, str(mshPath.with_suffix(".vtu")))
+        return True
+
+    @staticmethod
+    def _options_from_legacy_commands(commands: list[str], faceIDsByName: dict[str, int]) -> TetGenMeshingOptions:
+        """The options a SimVascular TetGen mesh's command history sets. Walls are set unless the
+        mesh was fast, and flags are off unless a command sets them. Sphere centers are converted
+        from the file's LPS to RAS."""
+        options = TetGenMeshingOptions(global_edge_size=0.0, fast_meshing=True, no_bisect=False, no_merge=False)
+        for command in commands:
+            words = command.split()
+            if words[:1] == ["option"]:
+                words = words[1:]
+            if not words:
+                continue
+            key, values = words[0].lower(), words[1:]
+            if key in ("surface", "surfacemesh") and len(values) == 1:
+                options.surface_meshing = values[0] != "0"
+            elif key in ("volume", "volumemesh") and len(values) == 1:
+                options.volume_meshing = values[0] != "0"
+            elif key == "globaledgesize":
+                options.global_edge_size = float(values[-1])
+            elif key == "setwalls":
+                options.fast_meshing = False
+            elif key == "usecenterlineradius":
+                options.radius_meshing = True
+            elif key == "functionbasedmeshing":
+                options.radius_meshing_scale = float(values[0])
+            elif key == "boundarylayer":
+                options.boundary_layer = True
+                options.boundary_layer_count = int(float(values[0]))
+                options.boundary_layer_edge_size_fraction = float(values[1])
+                options.boundary_layer_decreasing_ratio = float(values[2])
+                options.boundary_layer_constant_thickness = len(values) > 3 and values[3] != "0"
+            elif key == "boundarylayerdirection":
+                options.boundary_layer_inside = values[0] != "0"
+            elif key == "localsize":
+                if values[0] in faceIDsByName:
+                    options.local_edge_sizes[faceIDsByName[values[0]]] = float(values[1])
+                else:
+                    logging.warning(f"No face {values[0]} for its local edge size")
+            elif key == "sphererefinement":
+                size, radius, x, y, z = (float(value) for value in values[:5])
+                options.spheres.append(((-x, -y, z), radius, size))
+            elif key == "optimization":
+                options.optimization_level = int(float(values[0]))
+            elif key == "qualityratio":
+                options.quality_ratio = float(values[0])
+            elif key == "mindihedral":
+                options.min_dihedral_angle = float(values[0])
+            elif key == "nobisect":
+                options.no_bisect = True
+            elif key == "nomerge":
+                options.no_merge = True
+            elif key == "allowmultipleregions":
+                options.allow_multiple_regions = values[0] != "0"
+            elif key not in ("usemmg", "generatemesh", "writemesh"):
+                logging.warning(f"Meshing command not supported: {command}")
+        return options
+
+    @staticmethod
+    def _legacy_commands_from_options(options: TetGenMeshingOptions, faceNamesByID: dict[int, str]) -> list[str]:
+        """The SimVascular command history meshing with options, in the order SimVascular writes
+        it. Sphere centers are converted from RAS to the file's LPS."""
+        commands = [
+            f"option surface {int(options.surface_meshing)}",
+            f"option volume {int(options.volume_meshing)}",
+            f"option UseMMG {int(not options.radius_meshing)}",
+            f"option GlobalEdgeSize {options.global_edge_size}",
+        ]
+        if not options.fast_meshing:
+            commands.append("setWalls")
+        if options.radius_meshing:
+            commands += ["useCenterlineRadius", f"functionBasedMeshing {options.radius_meshing_scale} DistanceToCenterlines"]
+        if options.boundary_layer:
+            commands += [
+                f"boundaryLayer {options.boundary_layer_count} {options.boundary_layer_edge_size_fraction} "
+                f"{options.boundary_layer_decreasing_ratio} {int(options.boundary_layer_constant_thickness)}",
+                f"option BoundaryLayerDirection {int(options.boundary_layer_inside)}",
+            ]
+        for faceID, size in sorted(options.local_edge_sizes.items()):
+            if faceID in faceNamesByID:
+                commands.append(f"localSize {faceNamesByID[faceID]} {size}")
+        for (r, a, s), radius, size in options.spheres:
+            commands.append(f"sphereRefinement {size} {radius} {-r} {-a} {s}")
+        commands += [f"option Optimization {options.optimization_level}", f"option QualityRatio {options.quality_ratio}"]
+        if options.min_dihedral_angle > 0:
+            commands.append(f"option MinDihedral {options.min_dihedral_angle}")
+        if options.no_bisect:
+            commands.append("option NoBisect")
+        if options.no_merge:
+            commands.append("option NoMerge")
+        commands += [f"AllowMultipleRegions {int(options.allow_multiple_regions)}", "generateMesh", "writeMesh"]
+        return commands
 
 
 #
@@ -1102,6 +1416,7 @@ class SVMeshingTest(ScriptedLoadableModuleTest):
             self.test_refinement,
             self.test_boundary_layer,
             self.test_create_mesh,
+            self.test_legacy_mesh_commands,
             self.test_model_from_segment,
             self.test_segment_mesher,
         ):
@@ -1243,6 +1558,24 @@ class SVMeshingTest(ScriptedLoadableModuleTest):
         self.assertIs(surfaceNode2, surfaceNode)
         self.assertIsNone(volumeNode2)
         self.assertIsNone(slicer.mrmlScene.GetNodeByID(volumeNode.GetID()))
+        self.delayDisplay("Test passed")
+
+    def test_legacy_mesh_commands(self):
+        """Options written as a SimVascular command history read back the same."""
+        options = TetGenMeshingOptions(
+            global_edge_size=0.3,
+            radius_meshing=True,
+            radius_meshing_scale=0.2,
+            boundary_layer=True,
+            boundary_layer_count=3,
+            no_merge=True,
+            local_edge_sizes={2: 0.1},
+            spheres=[((1.0, 2.0, 3.0), 0.5, 0.05)],
+        )
+        commands = SVMeshingLogic._legacy_commands_from_options(options, {1: "wall", 2: "inlet", 3: "outlet"})
+        self.assertIn("localSize inlet 0.1", commands)
+        self.assertIn("sphereRefinement 0.05 0.5 -1.0 -2.0 3.0", commands)
+        self.assertEqual(SVMeshingLogic._options_from_legacy_commands(commands, {"wall": 1, "inlet": 2, "outlet": 3}), options)
         self.delayDisplay("Test passed")
 
     def _cylinderSegmentation(self):

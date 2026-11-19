@@ -674,6 +674,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         shNode.SetItemAttribute(projectItemID, "SimVascularProject", "1")
         # Stable project identity for tagging project nodes, since the project name is user-editable
         shNode.SetItemAttribute(projectItemID, "SVProjectID", str(uuid.uuid4()))
+        meshesFolder = None
         for folder in SV_PROJECT_FOLDERS:
 
             folderItemID = shNode.CreateFolderItem(projectItemID, folder)
@@ -683,7 +684,8 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                 continue
 
             if folder == "Meshes":
-                self._load_mesh_folder(folder_dir, shNode, folderItemID)
+                # Loaded last, since each mesh names the model it meshes
+                meshesFolder = (folder_dir, shNode, folderItemID)
             elif folder == "Models":
                 self._load_model_folder(folder_dir, folderItemID)
             elif folder == "Images":
@@ -698,10 +700,12 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
             elif folder == "Simulations":
                 self._load_simulations_folder(folder_dir, shNode, folderItemID)
 
+        if meshesFolder is not None:
+            self._load_mesh_folder(*meshesFolder)
         return projectItemID
 
     def save_legacy_project(self, project_dir: str) -> None:
-        """Saves the active project's image, paths, segmentations and models to project_dir, and
+        """Saves the active project's image, paths, segmentations, models and meshes to project_dir, and
         writes SimVascular's simvascular.proj marker file if it is absent, so that both SimVascular
         and this extension can open the folder as a project."""
         pdir = Path(project_dir)
@@ -709,6 +713,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         self._save_legacy_paths_folder(pdir / "Paths")
         self._save_legacy_segmentations_folder(pdir / "Segmentations")
         self._save_legacy_models_folder(pdir / "Models")
+        self._save_legacy_meshes_folder(pdir / "Meshes")
         proj_file = pdir / "simvascular.proj"
         if not proj_file.exists():
             proj_file.write_text(
@@ -826,41 +831,42 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         logging.info(message)
         slicer.util.showStatusMessage(message, 3000)
 
+    def _save_legacy_meshes_folder(self, folder_dir: Path) -> None:
+        """Writes every SimVascular: TetGen mesh of the active project out as a legacy .msh with its
+        .vtp and .vtu (see SVMeshingLogic.write_legacy_mesh)."""
+        projectItemID = self.get_active_project_item_id()
+        meshingLogic = slicer.util.getModuleLogic("SVMeshing")
+        mesh_nodes = meshingLogic.list_meshes(projectItemID) if projectItemID else []
+        if not mesh_nodes:
+            return
+
+        folder_dir.mkdir(parents=True, exist_ok=True)
+        saved = 0
+        for node in mesh_nodes:
+            file_path = folder_dir / f"{meshingLogic.mesh_name(node)}.msh"
+            try:
+                saved += meshingLogic.write_legacy_mesh(node, file_path)
+            except Exception as e:
+                raise RuntimeError(f"Failed to save mesh '{meshingLogic.mesh_name(node)}' to {file_path}: {e}")
+
+        message = f"Saved {saved} mesh(es) to {folder_dir}"
+        logging.info(message)
+        slicer.util.showStatusMessage(message, 3000)
+
     def _load_mesh_folder(self, folder_dir: Path, shNode, meshesFolderItemID) -> None:
-        """Groups mesh files by filename stem (e.g. XXX.vtp, XXX.vtu, XXX.msh
-        -> group "XXX") and loads each group into its own subfolder under
-        meshesFolderItemID. .vtp/.vtu files are loaded as model nodes via
-        slicer.util.loadModel (source file name stored as a node attribute,
-        since same-stem model nodes otherwise share the same default name).
-        .msh files are loaded into a vtkMRMLTextNode. Each group's subfolder starts hidden."""
-
-        mesh_extensions = {".vtp", ".vtu", ".msh"}
+        """Loads each .msh file, with the .vtp and .vtu next to it, as a mesh under
+        meshesFolderItemID (see SVMeshingLogic.read_legacy_mesh). Each mesh's folder starts
+        hidden."""
         folderPlugin = slicer.qSlicerSubjectHierarchyPluginHandler.instance().pluginByName("Folder")
-
-        groups: dict[str, list[Path]] = {}
+        meshingLogic = slicer.util.getModuleLogic("SVMeshing")
         for f in sorted(folder_dir.iterdir()):
-            if not f.is_file() or f.suffix.lower() not in mesh_extensions:
+            if not f.is_file() or f.suffix.lower() != ".msh":
                 continue
-            groups.setdefault(f.stem, []).append(f)
-
-        for stem, files in groups.items():
-            groupFolderItemID = shNode.CreateFolderItem(meshesFolderItemID, stem)
-
-            for f in files:
-                ext = f.suffix.lower()
-                try:
-                    if ext in {".vtp", ".vtu"}:
-                        node = slicer.util.loadModel(f)
-                        node.SetAttribute("filename", f.name)
-                    elif ext == ".msh":
-                        node = self.read_text_file(f)
-                    else:
-                        continue
-                    shNode.CreateItem(groupFolderItemID, node)
-                except Exception as e:
-                    raise RuntimeError(f"Failed to load {f}: {e}")
-
-            folderPlugin.setDisplayVisibility(groupFolderItemID, False)
+            try:
+                meshNode = meshingLogic.read_legacy_mesh(f, meshesFolderItemID, f.stem)
+            except Exception as e:
+                raise RuntimeError(f"Failed to load {f}: {e}")
+            folderPlugin.setDisplayVisibility(shNode.GetItemParent(shNode.GetItemByDataNode(meshNode)), False)
 
     def _load_model_folder(self, folder_dir: Path, modelsFolderItemID) -> None:
         """Loads each .vtp file in the Models folder with import_model."""
@@ -1101,18 +1107,6 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         stores each simulation job as a .sjb file"""
         # TODO: extension to read: .sjb
         pass
-
-    def read_text_file(self, file_path: Path):
-        """Reads a plain-text file (e.g. .msh) into a vtkMRMLTextNode,
-        since these formats have no dedicated VTK reader."""
-        try:
-            text = file_path.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            text = file_path.read_text(encoding="latin-1")
-
-        node = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLTextNode", file_path.name)
-        node.SetText(text)
-        return node
 
     def read_image(self, file_path: Path, header_path: Path | None = None) -> vtkMRMLScalarVolumeNode:
         """Reads an image file as a volume named after the file. A .vti is oriented by its header

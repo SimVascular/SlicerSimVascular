@@ -17,14 +17,51 @@
       <string>Inputs</string>
      </property>
      <layout class="QFormLayout" name="inputsFormLayout">
-      <item row="1" column="0">
+      <item row="0" column="0">
+       <widget class="QLabel" name="meshLabel">
+        <property name="text">
+         <string>Mesh:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="1">
+       <widget class="qMRMLNodeComboBox" name="meshSelector">
+        <property name="toolTip">
+         <string>The mesh to remesh, or New mesh.</string>
+        </property>
+        <property name="nodeTypes">
+         <stringlist notr="true">
+          <string>vtkMRMLModelNode</string>
+         </stringlist>
+        </property>
+        <property name="showChildNodeTypes">
+         <bool>false</bool>
+        </property>
+        <property name="addEnabled">
+         <bool>false</bool>
+        </property>
+        <property name="removeEnabled">
+         <bool>false</bool>
+        </property>
+        <property name="noneEnabled">
+         <bool>true</bool>
+        </property>
+        <property name="noneDisplay">
+         <string>Create new mesh</string>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>mesh</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="0">
        <widget class="QLabel" name="inputModelLabel">
         <property name="text">
          <string>Input model:</string>
         </property>
        </widget>
       </item>
-      <item row="1" column="1">
+      <item row="2" column="1">
        <widget class="qMRMLNodeComboBox" name="inputModelSelector">
         <property name="toolTip">
          <string>The SVModeling model to mesh. Its walls and caps are taken from the face types set in SVModeling.</string>
@@ -51,14 +88,14 @@
         </property>
        </widget>
       </item>
-      <item row="0" column="0">
+      <item row="1" column="0">
        <widget class="QLabel" name="meshTypeLabel">
         <property name="text">
          <string>Mesh type:</string>
         </property>
        </widget>
       </item>
-      <item row="0" column="1">
+      <item row="1" column="1">
        <widget class="QComboBox" name="meshTypeComboBox">
         <property name="toolTip">
          <string>SimVascular: TetGen meshes an SVModeling model, with boundary layers, radius-based meshing and local refinement. SegmentMesher: TetGen meshes segments of a segmentation directly with SegmentMesher's TetGen.</string>
@@ -75,14 +112,14 @@
         </item>
        </widget>
       </item>
-      <item row="2" column="0">
+      <item row="3" column="0">
        <widget class="QLabel" name="globalEdgeSizeLabel">
         <property name="text">
          <string>Global max edge size:</string>
         </property>
        </widget>
       </item>
-      <item row="2" column="1">
+      <item row="3" column="1">
        <layout class="QHBoxLayout" name="globalEdgeSizeLayout">
         <item>
          <widget class="ctkDoubleSpinBox" name="globalEdgeSizeSpinBox">
@@ -115,24 +152,24 @@
         </item>
        </layout>
       </item>
-      <item row="3" column="0">
+      <item row="4" column="0">
        <widget class="QLabel" name="meshNameLabel">
         <property name="text">
          <string>Mesh name:</string>
         </property>
        </widget>
       </item>
-      <item row="3" column="1">
+      <item row="4" column="1">
        <widget class="QLineEdit" name="meshNameLineEdit">
         <property name="toolTip">
-         <string>The name of the mesh's folder under the project's Meshes folder. Creating a mesh with the name of an existing one replaces it.</string>
+         <string>The name of the new mesh.</string>
         </property>
         <property name="SlicerParameterName" stdset="0">
          <string>meshName</string>
         </property>
        </widget>
       </item>
-      <item row="4" column="0" colspan="2">
+      <item row="5" column="0" colspan="2">
        <widget class="QGroupBox" name="segmentationGroupBox">
         <property name="title">
          <string>Create model from segmentation</string>
@@ -834,6 +871,12 @@
      <y>61</y>
     </hint>
    </hints>
+  </connection>
+  <connection>
+   <sender>SVMeshing</sender>
+   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
+   <receiver>meshSelector</receiver>
+   <slot>setMRMLScene(vtkMRMLScene*)</slot>
   </connection>
   <connection>
    <sender>SVMeshing</sender>
