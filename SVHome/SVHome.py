@@ -755,15 +755,10 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         slicer.util.showStatusMessage(message, 3000)
 
     def _save_legacy_paths_folder(self, folder_dir: Path) -> None:
-        """Writes every SVPath-tagged markups curve node in the scene out as a
-        legacy .pth file (see SVPathPlanningLogic.write_legacy_path)."""
-
-        # TODO: This assumes that a single project is loaded in the scene. 
-        # Add support for possibly multiple projects in the scene by checking the parent subject hierarchy item of each path node.
-        path_nodes = [
-            node for node in slicer.util.getNodesByClass("vtkMRMLMarkupsCurveNode")
-            if node.GetAttribute("SVPath") == "1"
-        ]
+        """Writes every path of the active project out as a legacy .pth file (see
+        SVPathPlanningLogic.write_legacy_path)."""
+        projectItemID = self.get_active_project_item_id()
+        path_nodes = self.list_project_paths(projectItemID) if projectItemID else []
         if not path_nodes:
             return
 
