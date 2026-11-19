@@ -378,7 +378,7 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             ("SVSegmentation", "Segmentation", "Open the Segmentation module"),
             ("SVModeling", "Modeling", "Open the Modeling module"),
             ("SVMeshing", "Meshing", "Open the Meshing module"),
-            ("SVSolver", "ROM Simulation", "Open the ROM Simulation module"),
+            ("SV1DSolver", "1D Simulation", "Open the 1D Simulation module"),
         ):
             action = self.SVToolBar.addAction(text)
             action.toolTip = toolTip

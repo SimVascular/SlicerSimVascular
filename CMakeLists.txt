@@ -50,7 +50,7 @@ mark_as_advanced(SimVascular_PYTHON_PACKAGE_DIR)
 # Extension modules
 add_subdirectory(SVPathPlanning)
 add_subdirectory(SVSegmentation)
-add_subdirectory(SVSolver)
+add_subdirectory(SV1DSolver)
 add_subdirectory(SVMeshing)
 add_subdirectory(SVModeling)
 add_subdirectory(SVHome)

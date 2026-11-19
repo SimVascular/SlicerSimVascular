@@ -18,53 +18,57 @@ from slicer import vtkMRMLScalarVolumeNode
 
 
 #
-# SVSolver
+# SV1DSolver
 #
 
 
-class SVSolver(ScriptedLoadableModule):
+class SV1DSolver(ScriptedLoadableModule):
     """Uses ScriptedLoadableModule base class, available at:
     https://github.com/Slicer/Slicer/blob/main/Base/Python/slicer/ScriptedLoadableModule.py
     """
 
     def __init__(self, parent):
         ScriptedLoadableModule.__init__(self, parent)
-        self.parent.title = _("SVSolver")  # TODO: make this more human readable by adding spaces
-        # TODO: set categories (folders where the module shows up in the module selector)
+        self.parent.title = _("SV1DSolver")
         self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular-Kitware")]
-        self.parent.dependencies = []  # TODO: add here list of module names that this module requires
-        self.parent.contributors = ["John Doe (AnyWare Corp.)"]  # TODO: replace with "Firstname Lastname (Organization)"
-        # TODO: update with short description of the module and a link to online module documentation
-        # _() function marks text as translatable to other languages
+        self.parent.dependencies = ["SVHome", "SVModeling"]
+        self.parent.contributors = ["Kitware Inc."]
         self.parent.helpText = _("""
-This is an example of scripted loadable module bundled in an extension.
-See more information in <a href="https://github.com/organization/projectname#SVSolver">module documentation</a>.
+Sets up, runs and reads back a 1D reduced-order blood flow simulation of an SVModeling model.
+<ul>
+<li><b>Inputs</b>: the model, its inlet cap, and centerlines from the inlet to the other caps.</li>
+<li><b>Boundary conditions</b>: an inflow at the inlet and an RCR or resistance at each outlet.</li>
+<li><b>Simulation files</b>: the 1D mesh and solver input, written with svromutils.</li>
+<li><b>Run</b>: svOneDSolver, installed from the
+<a href="https://simtk.org/frs/?group_id=188">SimVascular installers</a>.</li>
+<li><b>Convert results</b>: flow and pressure mapped onto the centerlines.</li>
+</ul>
 """)
-        # TODO: replace with organization, grant and thanks
         self.parent.acknowledgementText = _("""
-This file was originally developed by Jean-Christophe Fillion-Robin, Kitware Inc., Andras Lasso, PerkLab,
-and Steve Pieper, Isomics, Inc. and was partially funded by NIH grant 3P41RR013218-12S1.
+1D simulation is provided by SimVascular (https://simvascular.github.io): svOneDSolver
+(https://github.com/SimVascular/svOneDSolver) and svReducedOrderModelingUtils
+(https://github.com/SimVascular/svReducedOrderModelingUtils).
 """)
 
 
 #
-# SVSolverParameterNode
+# SV1DSolverParameterNode
 #
 
 
 @parameterNodeWrapper
-class SVSolverParameterNode:
+class SV1DSolverParameterNode:
     """
     The parameters needed by module.
     """
 
 
 #
-# SVSolverWidget
+# SV1DSolverWidget
 #
 
 
-class SVSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
+class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     """Uses ScriptedLoadableModuleWidget base class, available at:
     https://github.com/Slicer/Slicer/blob/main/Base/Python/slicer/ScriptedLoadableModule.py
     """
@@ -83,7 +87,7 @@ class SVSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         # Load widget from .ui file (created by Qt Designer).
         # Additional widgets can be instantiated manually and added to self.layout.
-        uiWidget = slicer.util.loadUI(self.resourcePath("UI/SVSolver.ui"))
+        uiWidget = slicer.util.loadUI(self.resourcePath("UI/SV1DSolver.ui"))
         self.layout.addWidget(uiWidget)
         self.ui = slicer.util.childWidgetVariables(uiWidget)
 
@@ -94,7 +98,7 @@ class SVSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         # Create logic class. Logic implements all computations that should be possible to run
         # in batch mode, without a graphical user interface.
-        self.logic = SVSolverLogic()
+        self.logic = SV1DSolverLogic()
 
         # Connections
 
@@ -122,7 +126,6 @@ class SVSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if self._parameterNode:
             self._parameterNode.disconnectGui(self._parameterNodeGuiTag)
             self._parameterNodeGuiTag = None
-            self.removeObserver(self._parameterNode, vtk.vtkCommand.ModifiedEvent, self._checkCanApply)
 
     def onSceneStartClose(self, caller, event) -> None:
         """Called just before the scene is closed."""
@@ -142,7 +145,7 @@ class SVSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         self.setParameterNode(self.logic.getParameterNode())
 
-    def setParameterNode(self, inputParameterNode: SVSolverParameterNode | None) -> None:
+    def setParameterNode(self, inputParameterNode: SV1DSolverParameterNode | None) -> None:
         """
         Set and observe parameter node.
         Observation is needed because when the parameter node is changed then the GUI must be updated immediately.
@@ -150,20 +153,17 @@ class SVSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         if self._parameterNode:
             self._parameterNode.disconnectGui(self._parameterNodeGuiTag)
-            self.removeObserver(self._parameterNode, vtk.vtkCommand.ModifiedEvent, self._checkCanApply)
         self._parameterNode = inputParameterNode
         if self._parameterNode:
             # Note: in the .ui file, a Qt dynamic property called "SlicerParameterName" is set on each
             # ui element that needs connection.
             self._parameterNodeGuiTag = self._parameterNode.connectGui(self.ui)
-            self.addObserver(self._parameterNode, vtk.vtkCommand.ModifiedEvent, self._checkCanApply)
-
 #
-# SVSolverLogic
+# SV1DSolverLogic
 #
 
 
-class SVSolverLogic(ScriptedLoadableModuleLogic):
+class SV1DSolverLogic(ScriptedLoadableModuleLogic):
     """This class should implement all the actual
     computation done by your module.  The interface
     should be such that other python code can import
@@ -178,14 +178,14 @@ class SVSolverLogic(ScriptedLoadableModuleLogic):
         ScriptedLoadableModuleLogic.__init__(self)
 
     def getParameterNode(self):
-        return SVSolverParameterNode(super().getParameterNode())
+        return SV1DSolverParameterNode(super().getParameterNode())
 
 #
-# SVSolverTest
+# SV1DSolverTest
 #
 
 
-class SVSolverTest(ScriptedLoadableModuleTest):
+class SV1DSolverTest(ScriptedLoadableModuleTest):
     """
     This is the test case for your scripted module.
     Uses ScriptedLoadableModuleTest base class, available at:

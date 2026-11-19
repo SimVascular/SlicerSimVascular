@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ui version="4.0">
- <class>SVSolver</class>
- <widget class="qMRMLWidget" name="SVSolver">
+ <class>SV1DSolver</class>
+ <widget class="qMRMLWidget" name="SV1DSolver">
   <property name="geometry">
    <rect>
     <x>0</x>
@@ -550,7 +550,7 @@
  <resources/>
  <connections>
   <connection>
-   <sender>SVSolver</sender>
+   <sender>SV1DSolver</sender>
    <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
    <receiver>inputMeshMRMLNodeComboBox</receiver>
    <slot>setMRMLScene(vtkMRMLScene*)</slot>
