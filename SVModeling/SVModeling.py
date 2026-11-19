@@ -14,7 +14,12 @@ from slicer.util import VTKObservationMixin
 from slicer.parameterNodeWrapper import parameterNodeWrapper
 
 from SVHomeLib.undo_history import UndoHistory, set_slicer_undo_shortcut_enabled
-from SVSegmentationLib.contours import LOFTING_PARAMETER_DEFAULTS, get_lofting_parameters
+from SVSegmentationLib.contours import (
+    LOFTING_PARAMETER_DEFAULTS,
+    ContourType,
+    get_lofting_parameters,
+    get_or_create_segmentations_folder,
+)
 from SVSegmentationLib.lofting import fill_holes, loft_contour_group
 from SVSegmentationLib.lofting_parameters_dialog import LoftingParametersDialog
 from SVModelingLib.model_io import read_legacy_model_file, write_legacy_model_file
@@ -2292,15 +2297,228 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
 
 class SVModelingTest(ScriptedLoadableModuleTest):
     """
-    This is the test case for your scripted module.
     Uses ScriptedLoadableModuleTest base class, available at:
     https://github.com/Slicer/Slicer/blob/main/Base/Python/slicer/ScriptedLoadableModule.py
     """
 
     def setUp(self):
-        """Do whatever is needed to reset the state - typically a scene clear will be enough."""
         slicer.mrmlScene.Clear()
 
     def runTest(self):
-        """Run as few or as many tests as needed here."""
-        self.setUp()
+        for test in (
+            self.test_generate_polydata_model,
+            self.test_face_operations,
+            self.test_global_operations,
+            self.test_local_operations,
+            self.test_cut_operations,
+            self.test_extract_centerlines,
+            self.test_undo,
+        ):
+            self.setUp()
+            test()
+
+    @staticmethod
+    def _straightPath(x: float = 0.0):
+        """A Kochanek path along A from y = 0 to 20 at x, with 101 path points."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        pathLogic = slicer.util.getModuleLogic("SVPathPlanning")
+        pathNode = pathLogic.create_path("path", 2, "Total Number", 101, shNode.GetSceneItemID())
+        for y in (0.0, 10.0, 20.0):
+            pathNode.AddControlPoint(x, y, 0.0)
+        pathLogic.recompute_path_if_needed(pathNode)
+        return pathNode
+
+    @staticmethod
+    def _circleGroup(pathNode, name: str, pathPointIndices=(10, 50, 90), radius: float = 2.0) -> int:
+        """A contour group of 16-point circles at pathPointIndices."""
+        segmentationLogic = slicer.util.getModuleLogic("SVSegmentation")
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        groupItemID = segmentationLogic.create_contour_group(
+            name, pathNode, get_or_create_segmentations_folder(shNode.GetSceneItemID())
+        )
+        angles = np.linspace(0.0, 2.0 * np.pi, 16, endpoint=False)
+        points = [(radius * np.cos(a), radius * np.sin(a)) for a in angles]
+        for pathPointIndex in pathPointIndices:
+            segmentationLogic.paste_contour_points_in_path_frame(
+                groupItemID, pathNode, ContourType.POLYGON, points, pathPointIndex
+            )
+        return groupItemID
+
+    def _vesselModel(self):
+        """A model lofted from circles along a straight path from y = 2 to 18, with faces 1 wall,
+        2 cap and 3 cap_2. Returns the model and the path."""
+        pathNode = self._straightPath()
+        modelNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", "model")
+        SVModelingLogic().generate_polydata_model(modelNode, [self._circleGroup(pathNode, "vessel")], 0)
+        return modelNode, pathNode
+
+    @staticmethod
+    def _cellFaceIDs(modelNode) -> np.ndarray:
+        return vtk_to_numpy(modelNode.GetPolyData().GetCellData().GetArray("ModelFaceID"))
+
+    @staticmethod
+    def _faceCellCenters(modelNode, faceID: int) -> np.ndarray:
+        centers = vtk.vtkCellCenters()
+        centers.SetInputData(modelNode.GetPolyData())
+        centers.Update()
+        points = vtk_to_numpy(centers.GetOutput().GetPoints().GetData())
+        return points[SVModelingTest._cellFaceIDs(modelNode) == faceID]
+
+    def assertFaces(self, modelNode, expected: dict) -> None:
+        """modelNode's faces are expected, as {face ID: (name, type)}, and are its cells' face IDs."""
+        faces = getModelFaceSettings(modelNode)
+        self.assertEqual({faceID: (face["name"], face["type"]) for faceID, face in faces.items()}, expected)
+        self.assertEqual(set(self._cellFaceIDs(modelNode).tolist()), set(expected))
+
+    VESSEL_FACES = {1: ("wall_vessel", "wall"), 2: ("cap_vessel", "cap"), 3: ("cap_vessel_2", "cap")}
+
+    def test_generate_polydata_model(self):
+        """A lofted vessel has a wall and two caps; separate vessels are reported as pieces."""
+        logic = SVModelingLogic()
+        self.delayDisplay("Generating a model of one vessel")
+        pathNode = self._straightPath()
+        modelNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", "model")
+        result = logic.generate_polydata_model(modelNode, [self._circleGroup(pathNode, "vessel")], 0)
+        self.assertFaces(modelNode, self.VESSEL_FACES)
+        self.assertEqual(result, {"pieces": [], "separateFaceIDs": [], "capFaceIDs": []})
+        self.assertEqual(modelNode.GetAttribute("SVModeling.Segmentations"), '["vessel"]')
+
+        self.delayDisplay("Generating a model of two separate vessels")
+        groupItemIDs = [self._circleGroup(self._straightPath(x), name) for x, name in ((10.0, "a"), (20.0, "b"))]
+        separateNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", "separate")
+        result = logic.generate_polydata_model(separateNode, groupItemIDs, 0)
+        self.assertEqual(sorted(result["pieces"]), [["a"], ["b"]])
+        self.assertEqual(len(result["separateFaceIDs"]), 3)
+
+        with self.assertRaises(ValueError):
+            logic.generate_polydata_model(
+                separateNode, [self._circleGroup(pathNode, "single", pathPointIndices=(50,))], 0
+            )
+        self.delayDisplay("Test passed")
+
+    def test_face_operations(self):
+        """Touching face pairs, and combining, deleting, filling and extracting faces."""
+        logic = SVModelingLogic()
+        modelNode, _ = self._vesselModel()
+        original = logic.snapshot_model(modelNode)
+        self.assertEqual(logic.get_touching_face_pairs(modelNode), {(1, 2), (1, 3)})
+
+        logic.combine_faces(modelNode, [2, 3])
+        self.assertFaces(modelNode, {1: ("wall_vessel", "wall"), 2: ("cap_vessel", "cap")})
+
+        logic.restore_model(modelNode, original)
+        logic.delete_faces(modelNode, [3])
+        self.assertFaces(modelNode, {1: ("wall_vessel", "wall"), 2: ("cap_vessel", "cap")})
+        logic.fill_holes_with_ids(modelNode)
+        self.assertFaces(modelNode, {1: ("wall_vessel", "wall"), 2: ("cap_vessel", "cap"), 3: ("face_3", "")})
+
+        logic.restore_model(modelNode, original)
+        logic.combine_faces(modelNode, [1, 2, 3])
+        logic.extract_faces(modelNode, 60.0)
+        self.assertEqual(len(getModelFaceSettings(modelNode)), 3)
+        self.assertEqual(
+            {face["name"] for face in getModelFaceSettings(modelNode).values()},
+            {"wall_vessel", "wall_vessel_2", "wall_vessel_3"},
+        )
+        self.delayDisplay("Test passed")
+
+    def test_global_operations(self):
+        """Decimating, densifying and remeshing change the triangles and keep the faces."""
+        logic = SVModelingLogic()
+        modelNode, _ = self._vesselModel()
+        original = logic.snapshot_model(modelNode)
+        numCells = modelNode.GetPolyData().GetNumberOfCells()
+
+        logic.decimate(modelNode, 0.5)
+        self.assertLess(modelNode.GetPolyData().GetNumberOfCells(), 0.7 * numCells)
+        self.assertFaces(modelNode, self.VESSEL_FACES)
+
+        logic.restore_model(modelNode, original)
+        logic.densify(modelNode, 1)
+        self.assertGreater(modelNode.GetPolyData().GetNumberOfCells(), numCells)
+        self.assertFaces(modelNode, self.VESSEL_FACES)
+
+        logic.restore_model(modelNode, original)
+        self.delayDisplay("Remeshing a model")
+        logic.remesh(modelNode, logic.estimate_edge_size(modelNode))
+        self.assertFaces(modelNode, self.VESSEL_FACES)
+        self.delayDisplay("Test passed")
+
+    def test_local_operations(self):
+        """Local operations change only the region's faces."""
+        logic = SVModelingLogic()
+        modelNode, _ = self._vesselModel()
+        original = logic.snapshot_model(modelNode)
+        numCapCells = (self._cellFaceIDs(modelNode) == 2).sum()
+        numWallCells = (self._cellFaceIDs(modelNode) == 1).sum()
+
+        logic.local_linear_subdivide(modelNode, 1, faceIDs=[2])
+        self.assertGreater((self._cellFaceIDs(modelNode) == 2).sum(), numCapCells)
+        self.assertEqual((self._cellFaceIDs(modelNode) == 1).sum(), numWallCells)
+        self.assertFaces(modelNode, self.VESSEL_FACES)
+
+        logic.restore_model(modelNode, original)
+        capCenters = self._faceCellCenters(modelNode, 2)
+        wallCenters = self._faceCellCenters(modelNode, 1)
+        logic.local_laplacian_smooth(modelNode, 20, 0.5, faceIDs=[1])
+        np.testing.assert_allclose(self._faceCellCenters(modelNode, 2), capCenters, atol=1e-6)
+        self.assertGreater(np.abs(self._faceCellCenters(modelNode, 1) - wallCenters).max(), 1e-3)
+        self.delayDisplay("Test passed")
+
+    def test_cut_operations(self):
+        """Cutting by the trim box removes the cap inside it, and cutting by the trim plane keeps one
+        side of it."""
+        logic = SVModelingLogic()
+        modelNode, pathNode = self._vesselModel()
+        original = logic.snapshot_model(modelNode)
+
+        # A box from y = -1.5 to 4.5 around the vessel's start at y = 2.
+        logic.show_trim_box(modelNode, pathNode, 0)
+        roiNode = logic.get_trim_node("vtkMRMLMarkupsROINode")
+        roiNode.SetSize(6.0, 6.0, 6.0)
+        logic.cut_by_box(modelNode, roiNode)
+        self.assertEqual(len(getModelFaceSettings(modelNode)), 2)
+        self.assertIn(1, getModelFaceSettings(modelNode))
+        self.assertGreater(modelNode.GetPolyData().GetBounds()[2], 4.0)
+
+        logic.restore_model(modelNode, original)
+        logic.show_trim_plane(modelNode, pathNode, 50)
+        logic.cut_by_plane(modelNode, logic.get_trim_node("vtkMRMLMarkupsPlaneNode"), True)
+        self.assertEqual(len(getModelFaceSettings(modelNode)), 2)
+        self.assertIn(1, getModelFaceSettings(modelNode))
+        yMin, yMax = modelNode.GetPolyData().GetBounds()[2:4]
+        self.assertTrue(yMax < 10.5 or yMin > 9.5)
+        self.delayDisplay("Test passed")
+
+    def test_extract_centerlines(self):
+        """Centerlines are extracted from the selected cap, and need a cap left as an outlet."""
+        logic = SVModelingLogic()
+        modelNode, _ = self._vesselModel()
+        self.delayDisplay("Extracting centerlines")
+        centerlinesNode = logic.extract_centerlines(modelNode, [2])
+        self.assertIs(logic.get_centerlines_node(modelNode), centerlinesNode)
+        self.assertGreater(centerlinesNode.GetPolyData().GetNumberOfLines(), 0)
+
+        with self.assertRaises(ValueError):
+            logic.extract_centerlines(modelNode, [1])
+        with self.assertRaises(ValueError):
+            logic.extract_centerlines(modelNode, [2, 3])
+        self.delayDisplay("Test passed")
+
+    def test_undo(self):
+        """Undo restores the model before an operation, and redo applies it again."""
+        logic = SVModelingLogic()
+        modelNode, _ = self._vesselModel()
+        numCells = modelNode.GetPolyData().GetNumberOfCells()
+        history = logic.undo_history(modelNode)
+        history.reset()
+        logic.decimate(modelNode, 0.5)
+        history.record()
+        decimatedCells = modelNode.GetPolyData().GetNumberOfCells()
+
+        history.undo()
+        self.assertEqual(modelNode.GetPolyData().GetNumberOfCells(), numCells)
+        self.assertFaces(modelNode, self.VESSEL_FACES)
+        history.redo()
+        self.assertEqual(modelNode.GetPolyData().GetNumberOfCells(), decimatedCells)
+        self.delayDisplay("Test passed")

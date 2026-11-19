@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 import logging
+import tempfile
+from pathlib import Path
 import numpy as np
 import qt
 
@@ -326,9 +328,10 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic = SVPathPlanningLogic()
 
         # Register custom layout for reslicing: Red and Yellow slice views stacked on the left, 3D view on the right.
-        layoutNode = slicer.app.layoutManager().layoutLogic().GetLayoutNode()
-        if not layoutNode.IsLayoutDescription(RESLICE_LAYOUT_ID):
-            layoutNode.AddLayoutDescription(RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML)
+        if slicer.app.layoutManager() is not None:
+            layoutNode = slicer.app.layoutManager().layoutLogic().GetLayoutNode()
+            if not layoutNode.IsLayoutDescription(RESLICE_LAYOUT_ID):
+                layoutNode.AddLayoutDescription(RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML)
 
         # Connections
         # Filter the tree view to only show path curve nodes
@@ -1513,15 +1516,138 @@ class SVPathPlanningLogic(ScriptedLoadableModuleLogic):
 
 class SVPathPlanningTest(ScriptedLoadableModuleTest):
     """
-    This is the test case for your scripted module.
     Uses ScriptedLoadableModuleTest base class, available at:
     https://github.com/Slicer/Slicer/blob/main/Base/Python/slicer/ScriptedLoadableModule.py
     """
 
     def setUp(self):
-        """Do whatever is needed to reset the state - typically a scene clear will be enough."""
         slicer.mrmlScene.Clear()
 
     def runTest(self):
-        """Run as few or as many tests as needed here."""
+        for test in (
+            self.test_create_path,
+            self.test_insertion_index,
+            self.test_edit_control_points,
+            self.test_path_points,
+            self.test_legacy_path_io,
+        ):
+            self.setUp()
+            test()
+
+    @staticmethod
+    def _straightPath(numControlPoints: int = 3, length: float = 20.0):
+        """A Kochanek path along A from the origin, with 101 path points, in a "Paths" folder."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        folderItemID = shNode.CreateFolderItem(shNode.GetSceneItemID(), "Paths")
+        logic = SVPathPlanningLogic()
+        pathNode = logic.create_path("path", 2, "Total Number", 101, folderItemID)
+        for y in np.linspace(0.0, length, numControlPoints):
+            pathNode.AddControlPoint(0.0, y, 0.0)
+        logic.recompute_path_if_needed(pathNode)
+        return pathNode
+
+    @staticmethod
+    def _controlPoints(pathNode) -> np.ndarray:
+        return slicer.util.arrayFromMarkupsControlPoints(pathNode)
+
+    def test_create_path(self):
+        """create_path sets the path's attributes, and a Total Number path keeps its point count as
+        control points are added."""
+        logic = SVPathPlanningLogic()
+        pathNode = self._straightPath()
+        self.assertEqual(pathNode.GetAttribute("SVPath"), "1")
+        self.assertEqual(pathNode.GetAttribute("SVPathPlanning.SubdivisionType"), "Total Number")
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        self.assertEqual(shNode.GetItemName(shNode.GetItemParent(shNode.GetItemByDataNode(pathNode))), "Paths")
+        self.assertEqual(pathNode.GetCurve().GetNumberOfPoints(), 101)
+
+        pathNode.AddControlPoint(0.0, 30.0, 0.0)
+        logic.recompute_path_if_needed(pathNode)
+        # 3 segments of round(100 / 3) points.
+        self.assertEqual(pathNode.GetCurve().GetNumberOfPoints(), 100)
+
+        self.assertEqual(logic.compute_points_per_segment(pathNode, "Spacing Based", 0.5), 20)
+        self.assertEqual(logic.compute_points_per_segment(pathNode, "Subdivision Number", 7), 7)
+        self.delayDisplay("Test passed")
+
+    def test_insertion_index(self):
+        """Insertion by mode, and smart insertion before, between and after the control points."""
+        logic = SVPathPlanningLogic()
+        pathNode = self._straightPath()
+        self.assertEqual(logic.compute_insertion_index(pathNode, "End", -1), 3)
+        self.assertEqual(logic.compute_insertion_index(pathNode, "Beginning", -1), 0)
+        self.assertEqual(logic.compute_insertion_index(pathNode, "Before", 1), 1)
+        self.assertEqual(logic.compute_insertion_index(pathNode, "After", 1), 2)
+        with self.assertRaises(ValueError):
+            logic.compute_insertion_index(pathNode, "After", -1)
+
+        self.assertEqual(logic.compute_smart_insertion_index(pathNode, np.array([0.0, -5.0, 0.0])), 0)
+        self.assertEqual(logic.compute_smart_insertion_index(pathNode, np.array([0.0, 5.0, 0.0])), 1)
+        self.assertEqual(logic.compute_smart_insertion_index(pathNode, np.array([0.0, 15.0, 1.0])), 2)
+        self.assertEqual(logic.compute_smart_insertion_index(pathNode, np.array([0.0, 25.0, 0.0])), 3)
+        self.delayDisplay("Test passed")
+
+    def test_edit_control_points(self):
+        """Moving, smoothing and resampling control points, and undoing an edit."""
+        logic = SVPathPlanningLogic()
+        pathNode = self._straightPath()
+        label = pathNode.GetNthControlPointLabel(0)
+        history = logic.undo_history(pathNode)
+        history.reset()
+        logic.move_control_point_to_index(pathNode, 0, 3)
+        history.record()
+        np.testing.assert_allclose(self._controlPoints(pathNode)[:, 1], [10.0, 20.0, 0.0])
+        self.assertEqual(pathNode.GetNthControlPointLabel(2), label)
+        history.undo()
+        np.testing.assert_allclose(self._controlPoints(pathNode)[:, 1], [0.0, 10.0, 20.0])
+        history.redo()
+        np.testing.assert_allclose(self._controlPoints(pathNode)[:, 1], [10.0, 20.0, 0.0])
+
         self.setUp()
+        pathNode = self._straightPath(numControlPoints=9, length=40.0)
+        for i in range(9):
+            pathNode.SetNthControlPointPosition(i, (-1.0) ** i, 5.0 * i, 0.0)
+        logic.smooth_control_points(pathNode)
+        self.assertEqual(pathNode.GetNumberOfControlPoints(), 9)
+        self.assertLess(np.abs(self._controlPoints(pathNode)[:, 0]).max(), 0.5)
+
+        self.setUp()
+        pathNode = self._straightPath()
+        logic.resample_control_points(pathNode, 2.0)
+        self.assertGreaterEqual(pathNode.GetNumberOfControlPoints(), 6)
+        self.delayDisplay("Test passed")
+
+    def test_path_points(self):
+        """Path point frames on a straight path, extrapolation past its ends, and the steps that fit
+        in a box."""
+        logic = SVPathPlanningLogic()
+        pathNode = self._straightPath()
+        point = logic.get_path_point(pathNode, 50)
+        np.testing.assert_allclose(point.pos, [0.0, 10.0, 0.0], atol=0.5)
+        np.testing.assert_allclose(point.tangent, [0.0, 1.0, 0.0], atol=1e-6)
+        frame = np.array([point.rotation, point.binormal, point.tangent])
+        np.testing.assert_allclose(frame @ frame.T, np.eye(3), atol=1e-6)
+
+        first, last = logic.get_path_point(pathNode, 0), logic.get_path_point(pathNode, 100)
+        np.testing.assert_allclose(logic.get_reslice_path_point(pathNode, 102, 0.5).pos, last.pos + last.tangent)
+        np.testing.assert_allclose(logic.get_reslice_path_point(pathNode, -2, 0.5).pos, first.pos - first.tangent)
+
+        bounds = (-5.0, 5.0, -5.0, 30.0, -5.0, 5.0)
+        self.assertEqual(logic.compute_max_extension_steps(np.array([0.0, 20.0, 0.0]), np.array([0.0, 1.0, 0.0]), bounds, 0.5), 20)
+        self.delayDisplay("Test passed")
+
+    def test_legacy_path_io(self):
+        """A path written as a .pth file reads back with the same control points and subdivision."""
+        logic = SVPathPlanningLogic()
+        pathNode = self._straightPath()
+        with tempfile.TemporaryDirectory() as directory:
+            filePath = Path(directory) / "loaded.pth"
+            logic.write_legacy_path(pathNode, filePath)
+            loadedNode = logic.read_legacy_path(filePath)
+        self.assertEqual(loadedNode.GetName(), "loaded")
+        self.assertEqual(loadedNode.GetAttribute("SVPath"), "1")
+        np.testing.assert_allclose(self._controlPoints(loadedNode), self._controlPoints(pathNode), atol=1e-6)
+        self.assertEqual(loadedNode.GetAttribute("SVPathPlanning.SubdivisionType"), "Total Number")
+        self.assertEqual(float(loadedNode.GetAttribute("SVPathPlanning.SubdivisionValue")), 101.0)
+        self.assertEqual(loadedNode.GetCurve().GetNumberOfPoints(), 101)
+        self.delayDisplay("Test passed")

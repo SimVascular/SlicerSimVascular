@@ -1,5 +1,7 @@
 import logging
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Annotated
 
 import numpy as np
@@ -22,6 +24,7 @@ from SVHomeLib.custom_layouts import RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML
 from SVHomeLib.undo_history import UndoHistory, set_slicer_undo_shortcut_enabled
 from SVPathPlanningLib.reslice import get_curve_points, reslice_image
 from SVSegmentationLib.contours import (
+    LOFTING_PARAMETER_DEFAULTS,
     ContourType,
     contour_boundary_points,
     create_closed_polyline,
@@ -260,9 +263,10 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         uiWidget.setMRMLScene(slicer.mrmlScene)
 
         # Register custom layout: Red and Yellow slice views stacked on the left, 3D view on the right.
-        layoutNode = slicer.app.layoutManager().layoutLogic().GetLayoutNode()
-        if not layoutNode.IsLayoutDescription(RESLICE_LAYOUT_ID):
-            layoutNode.AddLayoutDescription(RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML)
+        if slicer.app.layoutManager() is not None:
+            layoutNode = slicer.app.layoutManager().layoutLogic().GetLayoutNode()
+            if not layoutNode.IsLayoutDescription(RESLICE_LAYOUT_ID):
+                layoutNode.AddLayoutDescription(RESLICE_LAYOUT_ID, RESLICE_LAYOUT_XML)
 
         # Create logic class. Logic implements all computations that should be possible to run
         # in batch mode, without a graphical user interface.
@@ -1135,6 +1139,8 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.createContourPushButton.checked = active
         self.removeObservers(self._onThresholdMouseEvent)
         layoutManager = slicer.app.layoutManager()
+        if layoutManager is None:
+            return
         for sliceViewName in ('Red', 'Yellow'):
             sliceWidget = layoutManager.sliceWidget(sliceViewName)
             if sliceWidget is None:
@@ -1750,16 +1756,218 @@ class SVSegmentationLogic(ScriptedLoadableModuleLogic):
 
 class SVSegmentationTest(ScriptedLoadableModuleTest):
     """
-    This is the test case for your scripted module.
     Uses ScriptedLoadableModuleTest base class, available at:
     https://github.com/Slicer/Slicer/blob/main/Base/Python/slicer/ScriptedLoadableModule.py
     """
 
     def setUp(self):
-        """Do whatever is needed to reset the state - typically a scene clear will be enough."""
         slicer.mrmlScene.Clear()
 
     def runTest(self):
-        """Run as few or as many tests as needed here."""
-        self.setUp()
-        
+        for test in (
+            self.test_contour_group,
+            self.test_contour_points_in_path_frame,
+            self.test_smooth_contour,
+            self.test_parse_batch_list,
+            self.test_threshold_contour,
+            self.test_undo,
+            self.test_loft_and_legacy_io,
+        ):
+            self.setUp()
+            test()
+
+    @staticmethod
+    def _straightPath():
+        """A Kochanek path along A from y = 0 to 20, with 101 path points."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        folderItemID = shNode.CreateFolderItem(shNode.GetSceneItemID(), "Paths")
+        pathLogic = slicer.util.getModuleLogic("SVPathPlanning")
+        pathNode = pathLogic.create_path("path", 2, "Total Number", 101, folderItemID)
+        for y in (0.0, 10.0, 20.0):
+            pathNode.AddControlPoint(0.0, y, 0.0)
+        pathLogic.recompute_path_if_needed(pathNode)
+        return pathNode
+
+    @staticmethod
+    def _newGroup(pathNode, name: str = "group") -> int:
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        segmentationsFolderItemID = get_or_create_segmentations_folder(shNode.GetSceneItemID())
+        return SVSegmentationLogic().create_contour_group(name, pathNode, segmentationsFolderItemID)
+
+    @staticmethod
+    def _pasteCircle(groupItemID, pathNode, pathPointIndex, radii, contourType=ContourType.POLYGON):
+        """A contour through len(radii) points at those radii, evenly around the path point."""
+        angles = np.linspace(0.0, 2.0 * np.pi, len(radii), endpoint=False)
+        points = [(r * np.cos(a), r * np.sin(a)) for r, a in zip(radii, angles)]
+        return SVSegmentationLogic().paste_contour_points_in_path_frame(
+            groupItemID, pathNode, contourType, points, pathPointIndex
+        )
+
+    @staticmethod
+    def _radii(contourNode, pathNode) -> np.ndarray:
+        uv = SVSegmentationLogic().get_contour_points_in_path_frame(contourNode, pathNode)
+        return np.linalg.norm(uv, axis=1)
+
+    def test_contour_group(self):
+        """Contour group and contour node attributes, contour order and lofting parameters."""
+        logic = SVSegmentationLogic()
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        pathNode = self._straightPath()
+        groupItemID = self._newGroup(pathNode)
+        self.assertEqual(shNode.GetItemAttribute(groupItemID, "SVContourGroup"), "1")
+        self.assertEqual(shNode.GetItemAttribute(groupItemID, "SVSegmentation.PathNodeID"), pathNode.GetID())
+        self.assertEqual(logic.list_contour_group_items(shNode.GetItemParent(groupItemID)), [groupItemID])
+
+        later = logic.create_contour_node(groupItemID, ContourType.SPLINE_POLYGON, 60)
+        earlier = logic.create_contour_node(groupItemID, ContourType.POLYGON, 20)
+        self.assertTrue(earlier.IsA("vtkMRMLMarkupsClosedCurveNode"))
+        self.assertEqual(earlier.GetAttribute("SVContour"), "1")
+        self.assertEqual(earlier.GetAttribute("SVSegmentation.ContourGroupName"), "group")
+        self.assertEqual(earlier.GetAttribute("SVSegmentation.ContourType"), "Polygon")
+        self.assertEqual(earlier.GetAttribute("SVSegmentation.PathPointIndex"), "20")
+        self.assertEqual(earlier.GetAttribute("SVSegmentation.ContourMethod"), "Manual")
+        childItemIDs = vtk.vtkIdList()
+        shNode.GetItemChildren(groupItemID, childItemIDs)
+        children = [shNode.GetItemDataNode(childItemIDs.GetId(i)) for i in range(childItemIDs.GetNumberOfIds())]
+        self.assertEqual(children, [earlier, later])
+        self.assertIs(logic.find_contour_at_path_point(groupItemID, 60), later)
+        self.assertIsNone(logic.find_contour_at_path_point(groupItemID, 40))
+
+        self.assertEqual(logic.get_lofting_parameters(groupItemID), LOFTING_PARAMETER_DEFAULTS)
+        logic.set_lofting_parameters(groupItemID, {"sampling": "30"})
+        parameters = logic.get_lofting_parameters(groupItemID)
+        self.assertEqual(parameters["sampling"], "30")
+        self.assertEqual(parameters["method"], LOFTING_PARAMETER_DEFAULTS["method"])
+        self.delayDisplay("Test passed")
+
+    def test_contour_points_in_path_frame(self):
+        """A contour's in-plane points paste onto another path point's plane, and converting a contour
+        keeps its shape."""
+        logic = SVSegmentationLogic()
+        pathNode = self._straightPath()
+        groupItemID = self._newGroup(pathNode)
+        contourNode = self._pasteCircle(groupItemID, pathNode, 20, [2.0] * 16)
+        np.testing.assert_allclose(self._radii(contourNode, pathNode), 2.0, atol=1e-6)
+
+        uv = logic.get_contour_points_in_path_frame(contourNode, pathNode)
+        pasted = logic.paste_contour_points_in_path_frame(groupItemID, pathNode, ContourType.POLYGON, uv, 80)
+        np.testing.assert_allclose(logic.get_contour_points_in_path_frame(pasted, pathNode), uv, atol=1e-6)
+        center = slicer.util.arrayFromMarkupsControlPoints(pasted, world=True).mean(axis=0)
+        np.testing.assert_allclose(center, slicer.util.getModuleLogic("SVPathPlanning").get_path_point(pathNode, 80).pos, atol=1e-6)
+
+        contourID = contourNode.GetID()
+        uv = logic.get_contour_points_in_path_frame(contourNode, pathNode)
+        polygonSpline = logic.convert_contour(groupItemID, contourNode, pathNode, ContourType.SPLINE_POLYGON)
+        self.assertIsNone(slicer.mrmlScene.GetNodeByID(contourID))
+        self.assertEqual(polygonSpline.GetAttribute("SVSegmentation.ContourType"), "SplinePolygon")
+        # Between Polygon and SplinePolygon the control points are kept.
+        np.testing.assert_allclose(logic.get_contour_points_in_path_frame(polygonSpline, pathNode), uv, atol=1e-6)
+
+        polyData = self._pasteCircle(groupItemID, pathNode, 50, [2.0] * 64, ContourType.POLYDATA)
+        spline = logic.convert_contour(groupItemID, polyData, pathNode, ContourType.SPLINE_POLYGON, 8)
+        self.assertEqual(spline.GetAttribute("SVSegmentation.ContourType"), "SplinePolygon")
+        self.assertEqual(spline.GetNumberOfControlPoints(), 8)
+        np.testing.assert_allclose(self._radii(spline, pathNode), 2.0, atol=0.05)
+        self.delayDisplay("Test passed")
+
+    def test_smooth_contour(self):
+        """Smoothing removes a contour's zigzag and marks its method as smoothed."""
+        logic = SVSegmentationLogic()
+        pathNode = self._straightPath()
+        groupItemID = self._newGroup(pathNode)
+        contourNode = self._pasteCircle(groupItemID, pathNode, 50, [2.0 + 0.2 * (-1) ** i for i in range(32)])
+        logic.smooth_contour(contourNode, 4)
+        self.assertEqual(contourNode.GetNumberOfControlPoints(), 32)
+        self.assertLess(self._radii(contourNode, pathNode).std(), 0.05)
+        self.assertEqual(contourNode.GetAttribute("SVSegmentation.ContourMethod"), "Manual + Smoothed")
+        self.delayDisplay("Test passed")
+
+    def test_parse_batch_list(self):
+        """Batch lists of indices and ranges, with begin and end."""
+        self.assertEqual(SVSegmentationLogic.parse_batch_list("0 5:8, 10:5:20 end", 30), [0, 5, 6, 7, 8, 10, 15, 20, 30])
+        self.assertEqual(SVSegmentationLogic.parse_batch_list("begin:10:end", 25), [0, 10, 20, 25])
+        self.delayDisplay("Test passed")
+
+    def test_threshold_contour(self):
+        """Thresholding a bright cylinder around the path gives a contour of its radius, which replaces
+        the contour at that path point."""
+        logic = SVSegmentationLogic()
+        pathNode = self._straightPath()
+        groupItemID = self._newGroup(pathNode)
+        # A cylinder of radius 3 along A, in 0.5 mm voxels from -5 to 5 in R and S and -5 to 25 in A.
+        k, j, i = np.mgrid[0:21, 0:61, 0:21]
+        image = np.where((0.5 * i - 5.0) ** 2 + (0.5 * k - 5.0) ** 2 < 9.0, 100.0, 0.0)
+        ijkToRAS = np.diag([0.5, 0.5, 0.5, 1.0])
+        ijkToRAS[:3, 3] = -5.0
+        volumeNode = slicer.util.addVolumeFromArray(image, ijkToRAS)
+        self._pasteCircle(groupItemID, pathNode, 50, [1.0] * 8)
+
+        contourNode = logic.create_threshold_contour(groupItemID, pathNode, volumeNode, 50, 50.0, 8.0)
+        self.assertEqual(find_group_contour_nodes("group"), [contourNode])
+        self.assertEqual(contourNode.GetAttribute("SVSegmentation.ContourType"), "Contour")
+        self.assertEqual(contourNode.GetAttribute("SVSegmentation.ContourMethod"), "Threshold")
+        self.assertEqual(contourNode.GetName(), "group_50_Threshold")
+        # The isoline runs between voxel centers, so it is within about half a voxel diagonal of the radius.
+        np.testing.assert_allclose(self._radii(contourNode, pathNode), 3.0, atol=0.4)
+
+        spline = logic.create_threshold_contour(groupItemID, pathNode, volumeNode, 50, 50.0, 8.0, numControlPoints=8)
+        self.assertEqual(find_group_contour_nodes("group"), [spline])
+        self.assertEqual(spline.GetAttribute("SVSegmentation.ContourType"), "SplinePolygon")
+        self.assertEqual(spline.GetNumberOfControlPoints(), 8)
+        self.assertEqual(spline.GetAttribute("SVSegmentation.ContourMethod"), "Threshold")
+        self.delayDisplay("Test passed")
+
+    def test_undo(self):
+        """Undo restores a removed contour and returns its path point index, and redo removes it again."""
+        logic = SVSegmentationLogic()
+        pathNode = self._straightPath()
+        groupItemID = self._newGroup(pathNode)
+        self._pasteCircle(groupItemID, pathNode, 20, [2.0] * 16)
+        self._pasteCircle(groupItemID, pathNode, 60, [2.0] * 16)
+        history = logic.undo_history(groupItemID)
+        history.reset()
+        slicer.mrmlScene.RemoveNode(logic.find_contour_at_path_point(groupItemID, 60))
+        history.record()
+
+        self.assertEqual(history.undo(), 60)
+        restored = logic.find_contour_at_path_point(groupItemID, 60)
+        self.assertEqual(restored.GetAttribute("SVSegmentation.ContourType"), "Polygon")
+        np.testing.assert_allclose(self._radii(restored, pathNode), 2.0, atol=1e-6)
+        self.assertEqual(history.redo(), 60)
+        self.assertIsNone(logic.find_contour_at_path_point(groupItemID, 60))
+        self.delayDisplay("Test passed")
+
+    def test_loft_and_legacy_io(self):
+        """Lofting needs two contours, and a group written as a .ctgr file reads back with the same
+        contours."""
+        logic = SVSegmentationLogic()
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        pathNode = self._straightPath()
+        groupItemID = self._newGroup(pathNode)
+        self._pasteCircle(groupItemID, pathNode, 20, [2.0] * 16)
+        self.assertIsNone(logic.loft_contour_group(groupItemID))
+        self._pasteCircle(groupItemID, pathNode, 80, [2.0] * 16, ContourType.SPLINE_POLYGON)
+        self.delayDisplay("Lofting a contour group")
+        loftNode = logic.loft_contour_group(groupItemID)
+        self.assertEqual(loftNode.GetAttribute("SVLoftPreview"), "1")
+        self.assertEqual(shNode.GetItemParent(shNode.GetItemByDataNode(loftNode)), groupItemID)
+        self.assertGreater(loftNode.GetPolyData().GetNumberOfCells(), 100)
+
+        with tempfile.TemporaryDirectory() as directory:
+            filePath = Path(directory) / "group.ctgr"
+            logic.write_legacy_contour_group(groupItemID, filePath)
+            loadedItemID = logic.read_legacy_contour_group(
+                filePath, shNode.GetItemParent(groupItemID), [pathNode], "loaded"
+            )
+        self.assertNotEqual(loadedItemID, 0)
+        contourNodes, loadedNodes = find_group_contour_nodes("group"), find_group_contour_nodes("loaded")
+        self.assertEqual(len(loadedNodes), len(contourNodes))
+        for contourNode, loadedNode in zip(contourNodes, loadedNodes):
+            for name in ("SVSegmentation.ContourType", "SVSegmentation.PathPointIndex"):
+                self.assertEqual(loadedNode.GetAttribute(name), contourNode.GetAttribute(name))
+            np.testing.assert_allclose(
+                slicer.util.arrayFromMarkupsControlPoints(loadedNode, world=True),
+                slicer.util.arrayFromMarkupsControlPoints(contourNode, world=True),
+                atol=1e-4,
+            )
+        self.delayDisplay("Test passed")

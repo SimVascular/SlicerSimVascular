@@ -345,10 +345,9 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         active-project combo box) to Slicer's main window, so they're
         visible no matter which module is currently open. Called once at
         application startup: see SVHome.onStartupCompleted()."""
-        if self._activeProjectComboBox is not None:
-            return  # Already added (e.g. modifyWindowUI() called more than once)
-
         mainWindow = slicer.util.mainWindow()
+        if self._activeProjectComboBox is not None or mainWindow is None:
+            return  # Already added, or no main window (e.g. --no-main-window)
 
         self.SVToolBar = qt.QToolBar("SimVascularToolBar")
         self.SVToolBar.objectName = "SimVascularToolBar"
@@ -386,9 +385,10 @@ class SVHomeWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def removeWindowUI(self) -> None:
         """Deletes the SimVascular toolbar while Python is still running. Left to the main window's
         destructor, its Python-created widgets are deleted after Python shuts down, which crashes."""
-        if self.SVToolBar is None:
+        mainWindow = slicer.util.mainWindow()
+        if self.SVToolBar is None or mainWindow is None:
             return
-        slicer.util.mainWindow().removeToolBar(self.SVToolBar)
+        mainWindow.removeToolBar(self.SVToolBar)
         self.SVToolBar.setParent(None)
         self.SVToolBar.delete()
         self.SVToolBar = None
@@ -585,9 +585,10 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                 volRenLogic.FitROIToVolume(activeVolRenDisplayNode)
 
         # Reset FOV
-        slicer.util.setSliceViewerLayers(fit=True)
-        slicer.util.resetSliceViews()
-        slicer.util.resetThreeDViews()
+        if slicer.app.layoutManager() is not None:
+            slicer.util.setSliceViewerLayers(fit=True)
+            slicer.util.resetSliceViews()
+            slicer.util.resetThreeDViews()
 
     def _list_folder_nodes(self, projectItemID: int, folderName: str, nodeClass: str) -> list:
         """Returns every direct child of projectItemID's `folderName` subfolder whose node
@@ -1296,51 +1297,3 @@ class SVHomeTest(ScriptedLoadableModuleTest):
     def runTest(self):
         """Run as few or as many tests as needed here."""
         self.setUp()
-        self.test_SVHome1()
-
-    def test_SVHome1(self):
-        """Ideally you should have several levels of tests.  At the lowest level
-        tests should exercise the functionality of the logic with different inputs
-        (both valid and invalid).  At higher levels your tests should emulate the
-        way the user would interact with your code and confirm that it still works
-        the way you intended.
-        One of the most important features of the tests is that it should alert other
-        developers when their changes will have an impact on the behavior of your
-        module.  For example, if a developer removes a feature that you depend on,
-        your test should break so they know that the feature is needed.
-        """
-
-        self.delayDisplay("Starting the test")
-
-        # Get/create input data
-
-        import SampleData
-
-        registerSampleData()
-        inputVolume = SampleData.downloadSample("SVHome1")
-        self.delayDisplay("Loaded test data set")
-
-        inputScalarRange = inputVolume.GetImageData().GetScalarRange()
-        self.assertEqual(inputScalarRange[0], 0)
-        self.assertEqual(inputScalarRange[1], 695)
-
-        outputVolume = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeNode")
-        threshold = 100
-
-        # Test the module logic
-
-        logic = SVHomeLogic()
-
-        # Test algorithm with non-inverted threshold
-        logic.process(inputVolume, outputVolume, threshold, True)
-        outputScalarRange = outputVolume.GetImageData().GetScalarRange()
-        self.assertEqual(outputScalarRange[0], inputScalarRange[0])
-        self.assertEqual(outputScalarRange[1], threshold)
-
-        # Test algorithm with inverted threshold
-        logic.process(inputVolume, outputVolume, threshold, False)
-        outputScalarRange = outputVolume.GetImageData().GetScalarRange()
-        self.assertEqual(outputScalarRange[0], inputScalarRange[0])
-        self.assertEqual(outputScalarRange[1], inputScalarRange[1])
-
-        self.delayDisplay("Test passed")
