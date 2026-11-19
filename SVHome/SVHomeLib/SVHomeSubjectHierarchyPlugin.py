@@ -111,7 +111,7 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
         scaleDialog.setDoubleRange(0.001, 1000)
         scaleDialog.setDoubleDecimals(3)
         scaleDialog.setDoubleValue(0.1)
-        return scaleDialog.doubleValue if scaleDialog.exec_() else 1.0
+        return scaleDialog.doubleValue() if scaleDialog.exec_() else 1.0
 
     def onImport(self):
         """Imports a file into the right-clicked Paths, Segmentations or Models folder."""
@@ -154,7 +154,7 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
         angleDialog.setDoubleDecimals(0)
         angleDialog.setDoubleValue(50)
         if angleDialog.exec_():
-            slicer.util.getModuleLogic("SVModeling").extract_faces(modelNode, angleDialog.doubleValue)
+            slicer.util.getModuleLogic("SVModeling").extract_faces(modelNode, angleDialog.doubleValue())
 
     def onCreatePath(self):
         """Creates an empty path in the right-clicked Paths folder."""
