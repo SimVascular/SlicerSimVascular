@@ -1,10 +1,22 @@
+import glob
+import importlib
 import json
 import logging
 import os
+import re
+import shutil
+import sys
+import types
 from typing import Annotated
 
 import qt
 import vtk
+
+# The svromsetup and svmeshcomplete packages in SV1DSolverLib are copied unchanged from SlicerSimVascular, where
+# they import each other as top-level packages; their folder is put on the path for that.
+_LIB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "SV1DSolverLib")
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
 
 import slicer
 from slicer.i18n import tr as _
@@ -21,7 +33,19 @@ from slicer import vtkMRMLTextNode
 
 from SVModelingLib.models import getModelFaceSettings
 
-from SV1DSolverLib.svromsetup import boundary_conditions as bcs
+from SVHomeLib.utils import ras_to_lps_matrix
+from svromsetup import boundary_conditions as bcs
+from svromsetup import case
+
+# svOneDSolver's input file, written in the job's simulation folder.
+SOLVER_INPUT_NAME = "solver_1d.in"
+# Pinned, since svromutils is called by its argument names.
+SVROMUTILS_REQUIREMENT = "svromutils==0.1.2"
+# For adaptive meshing. From 2.5.0 it needs only numpy and scipy (earlier versions also need pyDOE).
+PWLF_REQUIREMENT = "pwlf==2.7.0"
+# Where svOneDSolver is installed from, and the QSettings key of a solver path the user gives.
+INSTALLERS_URL = "https://simtk.org/frs/?group_id=188"
+SOLVER_PATH_SETTING = "SV1DSolver/SolverPath"
 
 
 #
@@ -48,10 +72,10 @@ Sets up, runs and reads back a 1D reduced-order blood flow simulation of an SVMo
 <li><b>Boundary conditions</b>: an inflow at the inlet and an RCR or resistance at each outlet.</li>
 <li><b>Simulation files</b>: the 1D mesh and solver input, written with svromutils.</li>
 <li><b>Run</b>: svOneDSolver, installed from the
-<a href="https://simtk.org/frs/?group_id=188">SimVascular installers</a>.</li>
+<a href="{url}">SimVascular installers</a>.</li>
 <li><b>Convert results</b>: flow and pressure mapped onto the centerlines.</li>
 </ul>
-""")
+""").format(url=INSTALLERS_URL)
         self.parent.acknowledgementText = _("""
 1D simulation is provided by SimVascular (https://simvascular.github.io): svOneDSolver
 (https://github.com/SimVascular/svOneDSolver) and svReducedOrderModelingUtils
@@ -266,6 +290,8 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._parameterNode = None
         self._parameterNodeGuiTag = None
         self._observedJobNode = None
+        # The svOneDSolver process while a run is going, else None.
+        self._process = None
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -298,15 +324,26 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.materialModelComboBox.currentTextChanged.connect(self._updateMaterialModelFields)
         self.ui.inletCapComboBox.currentIndexChanged.connect(self.onInletCapChanged)
         self.ui.capBCTableWidget.cellDoubleClicked.connect(self.onCapBoundaryConditionDoubleClicked)
+        self.ui.capBCTableWidget.currentCellChanged.connect(self.onCapBoundaryConditionRowChanged)
+        self.ui.setCapBCPushButton.clicked.connect(self.onSetCapBoundaryCondition)
         self.ui.calculateCenterlinesPushButton.clicked.connect(self.onCalculateCenterlines)
+        self.ui.createFilesforSimPushButton.clicked.connect(self.onCreateFiles)
+        self.ui.solverPathLineEdit.currentPath = str(qt.QSettings().value(SOLVER_PATH_SETTING, "") or "")
+        self.ui.solverPathLineEdit.currentPathChanged.connect(self.onSolverPathChanged)
+        self.ui.runSimPushButton.clicked.connect(self.onRunSimulation)
+        self.ui.numberOfSegmentsDoubleSpinBox.valueChanged.connect(self._updateAdaptiveMeshingCheckBox)
+        self._updateSolverStatus()
 
         # Make sure parameter node is initialized (needed for module reload)
         self.initializeParameterNode()
         self._updateMaterialModelFields(self.ui.materialModelComboBox.currentText)
+        self._updateAdaptiveMeshingCheckBox(self.ui.numberOfSegmentsDoubleSpinBox.value)
 
     def cleanup(self) -> None:
         """Called when the application closes and the module widget is destroyed."""
         self.removeObservers()
+        if self._process is not None:
+            self._process.kill()
 
     def enter(self) -> None:
         """Called each time the user opens this module."""
@@ -382,6 +419,7 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self.ui.modelNameLabel.text = modelNode.GetName() if modelNode else ""
             self._populateInletCapComboBox()
             self._populateBoundaryConditionTable()
+            self._updateCenterlinesStatus()
             self.ui.resultsDirDirectoryButton.directory = self.logic.get_simulation_directory(jobNode) if jobNode else ""
             if jobNode:
                 self._restoreJobParameters(jobNode)
@@ -427,10 +465,13 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         """Stores the chosen inlet on the job."""
         if self._observedJobNode is not None and index >= 0:
             self.logic.set_inlet_face_id(self._observedJobNode, self.ui.inletCapComboBox.itemData(index))
+            self._updateCreateFilesButton()
 
     def _populateBoundaryConditionTable(self) -> None:
-        """Lists the selected job's model's caps, each with its face ID and boundary condition."""
+        """Lists the selected job's model's caps, each with its face ID and boundary condition, in the
+        table and in the cap combo box, keeping the combo box's cap if the model still has it."""
         table = self.ui.capBCTableWidget
+        comboBox = self.ui.capBCComboBox
         jobNode = self._observedJobNode
         modelNode = self.logic.get_job_model(jobNode) if jobNode else None
         caps = self.logic.get_caps(modelNode) if modelNode else {}
@@ -444,25 +485,187 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             table.setItem(row, 1, qt.QTableWidgetItem(condition.kind if condition else ""))
             table.setItem(row, 2, qt.QTableWidgetItem(bcs.to_text(condition)))
 
-    def onCapBoundaryConditionDoubleClicked(self, row: int, column: int) -> None:
-        """Sets the double-clicked cap's boundary condition from the dialog."""
+        selectedFaceID = comboBox.currentData
+        comboBox.clear()
+        for faceID, name in caps.items():
+            comboBox.addItem(name, faceID)
+        index = comboBox.findData(selectedFaceID) if selectedFaceID is not None else -1
+        comboBox.currentIndex = index if index >= 0 else 0
+        self.ui.setCapBCPushButton.enabled = bool(caps)
+        self._updateCreateFilesButton()
+
+    def _updateCreateFilesButton(self) -> None:
+        """Enables Create Files when the selected job's boundary conditions close its model, else gives
+        the reasons in its tooltip and the status line."""
         jobNode = self._observedJobNode
-        capItem = self.ui.capBCTableWidget.item(row, 0)
-        faceID = capItem.data(qt.Qt.UserRole)
+        if jobNode is None or self.logic.get_job_model(jobNode) is None:
+            problems = [_("Select a job whose model exists.")]
+        else:
+            problems = self.logic.get_boundary_condition_problems(jobNode)
+        problemsText = " ".join(problems)
+        button = self.ui.createFilesforSimPushButton
+        if button.toolTip and self.ui.statusLabel.text == button.toolTip:
+            # Clears the problems this shows, but not a message from elsewhere.
+            self.ui.statusLabel.text = ""
+        button.enabled = not problems
+        button.toolTip = problemsText or _("Write the case folder and svOneDSolver's input to the job's folder.")
+        if problems and jobNode is not None:
+            self.ui.statusLabel.text = problemsText
+
+    def _editBoundaryCondition(self, faceID: int, capName: str) -> None:
+        """Sets a cap's boundary condition from the dialog."""
+        jobNode = self._observedJobNode
         condition = self.logic.get_boundary_conditions(jobNode).get(faceID)
         defaultKind = bcs.INFLOW if faceID == self.logic.get_inlet_face_id(jobNode) else bcs.RCR_KIND
-        returncode, condition = CapBoundaryConditionDialog(capItem.text(), condition, defaultKind).customexec_()
+        returncode, condition = CapBoundaryConditionDialog(capName, condition, defaultKind).customexec_()
         if returncode:
             self.logic.set_boundary_condition(jobNode, faceID, condition)
             self._populateBoundaryConditionTable()
 
+    def onCapBoundaryConditionDoubleClicked(self, row: int, column: int) -> None:
+        """Sets the double-clicked cap's boundary condition."""
+        capItem = self.ui.capBCTableWidget.item(row, 0)
+        self._editBoundaryCondition(capItem.data(qt.Qt.UserRole), capItem.text())
+
+    def onCapBoundaryConditionRowChanged(self, row: int, column: int, previousRow: int, previousColumn: int) -> None:
+        """Chooses the table's current cap in the cap combo box."""
+        capItem = self.ui.capBCTableWidget.item(row, 0) if row >= 0 else None
+        if capItem is not None:
+            self.ui.capBCComboBox.currentIndex = self.ui.capBCComboBox.findData(capItem.data(qt.Qt.UserRole))
+
+    def onSetCapBoundaryCondition(self) -> None:
+        """Sets the boundary condition of the cap chosen in the combo box."""
+        comboBox = self.ui.capBCComboBox
+        if comboBox.currentIndex >= 0:
+            self._editBoundaryCondition(comboBox.currentData, comboBox.currentText)
+
+    def _updateCenterlinesStatus(self) -> None:
+        """Shows whether the selected job has centerlines, and how many branches they have."""
+        jobNode = self._observedJobNode
+        centerlinesNode = self.logic.get_centerlines_node(jobNode) if jobNode else None
+        if centerlinesNode is None or centerlinesNode.GetPolyData() is None:
+            self.ui.centerlinesStatusLabel.text = _("Not calculated")
+        else:
+            # Bifurcation points have a BranchId of -1.
+            branchIds = slicer.util.arrayFromModelPointData(centerlinesNode, "BranchId")
+            branchCount = len(set(branchIds.tolist()) - {-1})
+            self.ui.centerlinesStatusLabel.text = _("Calculated: {count} branches").format(count=branchCount)
+
     def onCalculateCenterlines(self) -> None:
-        """Computes the selected job's centerlines."""
+        """Computes the selected job's centerlines, with a busy dialog while the computation runs."""
         jobNode = self._parameterNode.job
         if jobNode is None:
             return
-        with slicer.util.tryWithErrorDisplay(_("Failed to compute centerlines."), waitCursor=True):
-            self.logic.compute_centerlines(jobNode)
+        # sv.vmtk.centerlines reports no progress, so the bar is indeterminate and only says it is running.
+        progressDialog = slicer.util.createProgressDialog(
+            labelText=_("Computing centerlines..."), windowTitle=_("Centerlines"), maximum=0
+        )
+        slicer.app.processEvents()
+        try:
+            with slicer.util.tryWithErrorDisplay(_("Failed to compute centerlines."), waitCursor=True):
+                self.logic.compute_centerlines(jobNode)
+                self.ui.statusLabel.text = _("Computed the centerlines of {job}.").format(job=jobNode.GetName())
+        finally:
+            progressDialog.close()
+        self._updateCenterlinesStatus()
+
+    def onSolverPathChanged(self, path: str) -> None:
+        """Keeps the solver path for this computer and looks for the solver again."""
+        qt.QSettings().setValue(SOLVER_PATH_SETTING, path or "")
+        self._updateSolverStatus()
+
+    def _updateSolverStatus(self) -> None:
+        """Says which svOneDSolver will run, or where to get it, and enables Run only when there is one."""
+        configured = self.ui.solverPathLineEdit.currentPath
+        solver = self.logic.find_solver(configured)
+        if solver:
+            text = _("Found {path}.").format(path=solver)
+            reason = ""
+        elif configured:
+            text = reason = _("There is no OneDSolver executable at {path}.").format(path=configured)
+        elif sys.platform == "win32":
+            text = reason = _(
+                "svOneDSolver was not found. Give the path of a build of your own. (There is currently no Windows installer.)"
+            )
+        else:
+            missing = _("svOneDSolver was not found. Install it from {url}, or give the path of a build of your own.")
+            text = missing.format(url=f'<a href="{INSTALLERS_URL}">{INSTALLERS_URL}</a>')
+            reason = missing.format(url=INSTALLERS_URL)
+        self.ui.solverFoundLabel.text = text
+        if self._process is None:
+            self.ui.runSimPushButton.enabled = bool(solver)
+            self.ui.runSimPushButton.toolTip = reason or _("Run svOneDSolver on the job's simulation files.")
+
+    def onRunSimulation(self) -> None:
+        """Runs svOneDSolver on the selected job's files, or stops the run going."""
+        if self._process is not None:
+            self._process.kill()
+            return
+        jobNode = self._parameterNode.job
+        if jobNode is None:
+            return
+        with slicer.util.tryWithErrorDisplay(_("Failed to run svOneDSolver."), waitCursor=True):
+            program, arguments, folder = self.logic.solver_command(jobNode, self.logic.find_solver(self.ui.solverPathLineEdit.currentPath))
+            process = qt.QProcess()
+            process.setWorkingDirectory(folder)
+            # The environment Slicer was started with, not the one its launcher made for its own Python.
+            environment = qt.QProcessEnvironment()
+            for name, value in slicer.util.startupEnvironment().items():
+                environment.insert(name, value)
+            process.setProcessEnvironment(environment)
+            process.setProcessChannelMode(qt.QProcess.MergedChannels)
+            output = []
+            jobName = jobNode.GetName()
+
+            def onOutput():
+                text = process.readAllStandardOutput().data()
+                text = text.decode(errors="replace") if isinstance(text, bytes) else str(text)
+                lines = [line for line in text.splitlines() if line.strip()]
+                output.extend(lines)
+                del output[:-20]
+                if lines:
+                    self.ui.statusLabel.text = f"{jobName}: {lines[-1].strip()}"
+
+            def onFinished(exitCode, exitStatus):
+                self._process = None
+                self.ui.runSimPushButton.text = _("Run Simulation")
+                self._updateSolverStatus()
+                if exitStatus == qt.QProcess.NormalExit and exitCode == 0:
+                    self.ui.statusLabel.text = _("svOneDSolver finished {job}.").format(job=jobName)
+                else:
+                    self.ui.statusLabel.text = _("svOneDSolver failed on {job} (exit {code}): {output}").format(
+                        job=jobName, code=exitCode, output=" ".join(output[-5:])
+                    )
+
+            process.readyReadStandardOutput.connect(onOutput)
+            # finished is overloaded; the signature picks the one that says whether it crashed.
+            process.connect("finished(int,QProcess::ExitStatus)", onFinished)
+            process.start(program, arguments)
+            if not process.waitForStarted():
+                raise RuntimeError(f"svOneDSolver could not be started: {process.errorString()}")
+            self._process = process
+            self.ui.runSimPushButton.text = _("Stop Simulation")
+            self.ui.runSimPushButton.toolTip = _("Stop the running simulation.")
+            self.ui.statusLabel.text = _("Running svOneDSolver on {job}...").format(job=jobName)
+
+    def _updateAdaptiveMeshingCheckBox(self, numberOfSegments: float) -> None:
+        """Enables Adaptive meshing only with more than one segment per branch, the only case it applies to."""
+        checkBox = self.ui.adaptiveMeshingCheckBox
+        checkBox.enabled = numberOfSegments > 1
+        checkBox.toolTip = (
+            _("Place segment boundaries where the cross-section area changes along a branch.")
+            if checkBox.enabled
+            else _("Only applies with more than one segment per branch.")
+        )
+
+    def onCreateFiles(self) -> None:
+        """Writes the selected job's case folder and solver input."""
+        jobNode = self._parameterNode.job
+        if jobNode is None:
+            return
+        with slicer.util.tryWithErrorDisplay(_("Failed to create the simulation files."), waitCursor=True):
+            folder = self.logic.write_case(jobNode)
+            self.ui.statusLabel.text = _("Wrote the simulation files to {folder}.").format(folder=folder)
 
     def _updateMaterialModelFields(self, materialModel: str) -> None:
         """Shows the selected material model's parameters."""
@@ -646,10 +849,174 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
         return centerlinesNode
 
     @staticmethod
+    def find_solver(configured: str = "") -> str | None:
+        """The svOneDSolver executable to run, or None. A configured path is used as is, or not at all, so
+        that a wrong one is reported rather than replaced. Otherwise the newest the installers put under
+        /usr/local/sv/oneDSolver (Ubuntu and macOS; there is no Windows build), then OneDSolver on the PATH
+        Slicer was started with, which is the environment the solver is run in."""
+
+        def isExecutable(path) -> bool:
+            return bool(path) and os.path.isfile(path) and os.access(path, os.X_OK)
+
+        if configured:
+            return configured if isExecutable(configured) else None
+        root = "/usr/local/sv/oneDSolver"
+        installed = []
+        for version in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+            installed += [os.path.join(root, version, "OneDSolver"), os.path.join(root, version, "bin", "OneDSolver")]
+        found = [path for path in installed if isExecutable(path)]
+        return found[-1] if found else shutil.which("OneDSolver", path=slicer.util.startupEnvironment().get("PATH"))
+
+    def solver_command(self, jobNode, solver: str | None) -> tuple[str, list[str], str]:
+        """The program, arguments and working folder that run solver on a job's simulation files. The
+        previous run's results are removed first, so that they cannot be read as this run's."""
+        if not solver:
+            raise ValueError("svOneDSolver was not found.")
+        folder = self.get_simulation_directory(jobNode)
+        if not folder or not os.path.isfile(os.path.join(folder, SOLVER_INPUT_NAME)):
+            raise ValueError("Create the simulation files first.")
+        for path in glob.glob(os.path.join(folder, "*branch*seg*_*.dat")):
+            os.remove(path)
+        logging.info(f"solver_command: {jobNode.GetName()}, solver={solver}, folder={folder}")
+        return solver, [SOLVER_INPUT_NAME], folder
+
+    @staticmethod
     def get_centerlines_node(jobNode):
         """Returns the model node holding a job's centerlines, its SV1DSolverCenterlines node
         reference, or None if they have not been computed."""
         return jobNode.GetNodeReference("SV1DSolverCenterlines")
+
+    def write_case(self, jobNode) -> str:
+        """Writes a job's case folder, its simulation folder, and returns it: the centerlines, the model's
+        surface and one file per face under mesh-complete (svromutils names the outlets from them), the
+        boundary condition files, and svOneDSolver's input with the 1D mesh, written by svromutils from the
+        job's settings. Files are written in LPS, as Slicer saves models and SimVascular reads them."""
+        folder = self.get_simulation_directory(jobNode)
+        if not folder:
+            raise ValueError("Save the project first: the simulation files go in its folder.")
+        centerlinesNode = self.get_centerlines_node(jobNode)
+        if centerlinesNode is None:
+            raise ValueError("Calculate the centerlines first.")
+        problems = self.get_boundary_condition_problems(jobNode)
+        if problems:
+            raise ValueError(" ".join(problems))
+        modelNode = self.get_job_model(jobNode)
+
+        os.makedirs(folder, exist_ok=True)
+        slicer.util.saveNode(centerlinesNode, os.path.join(folder, case.CENTERLINES_NAME))
+
+        # In LPS, the frame centerlines.vtp is saved in, since the outlets are paired with the face files by position.
+        transform = vtk.vtkTransform()
+        transform.SetMatrix(ras_to_lps_matrix())
+        transformFilter = vtk.vtkTransformPolyDataFilter()
+        transformFilter.SetTransform(transform)
+        transformFilter.SetInputData(modelNode.GetPolyData())
+        transformFilter.Update()
+        names = {faceID: face["name"] or f"face_{faceID}" for faceID, face in getModelFaceSettings(modelNode).items()}
+        case.write_surfaces(transformFilter.GetOutput(), names, folder, face_id_array_name="ModelFaceID")
+
+        caps = self.get_caps(modelNode)
+        conditions = self.get_boundary_conditions(jobNode)
+        inletFaceID = self.get_inlet_face_id(jobNode)
+        bcArguments = case.write_boundary_conditions(
+            folder,
+            {caps[faceID]: condition for faceID, condition in conditions.items() if faceID in caps},
+            caps[inletFaceID],
+        )
+
+        self.import_svromutils()
+        from svromutils.create_solver_file import create_solver_file
+
+        values = {name: info.default.value for name, info in SV1DSolverParameterNode.allParameters.items() if name != "job"}
+        values.update(self.get_job_parameters(jobNode))
+        if values["adaptiveMeshing"] and int(values["numberOfSegments"]) > 1:
+            self.import_pwlf()
+        surface, facesDirectory = case.surface_paths(folder)
+        solverInput = os.path.join(folder, SOLVER_INPUT_NAME)
+        if os.path.isfile(solverInput):
+            os.remove(solverInput)
+        # Values are passed as strings: svromutils skips a falsy argument, so a number 0 would leave its default.
+        with case._package_errors("The solver input could not be written") as errors:
+            result = create_solver_file(
+                model_order=1,
+                # svOneDSolver reads the name as one word and starts every results file with it.
+                model_name=re.sub(r"[^A-Za-z0-9_]+", "_", jobNode.GetName()),
+                output_directory=folder,
+                solver_output_file=SOLVER_INPUT_NAME,
+                surface_model=str(surface),
+                boundary_surfaces_directory=str(facesDirectory),
+                inlet_face_id=int(inletFaceID),
+                centerlines_input_file=os.path.join(folder, case.CENTERLINES_NAME),
+                units="mm",
+                element_size=str(values["elementSize"]),
+                seg_min_num=str(int(values["numberOfSegments"])),
+                seg_size_adaptive="1" if values["adaptiveMeshing"] else "0",
+                density=str(values["density"]),
+                viscosity=str(values["viscosity"]),
+                material_model=values["materialModel"].upper(),
+                linear_material_ehr=str(values["ehR"]),
+                linear_material_pressure=str(values["pressure"]),
+                olufsen_material_k1=str(values["olufsenK1"]),
+                olufsen_material_k2=str(values["olufsenK2"]),
+                olufsen_material_k3=str(values["olufsenK3"]),
+                olufsen_material_exp=str(values["olufsenExponent"]),
+                olufsen_material_pressure=str(values["pressure"]),
+                time_step=str(values["timeStepSize"]),
+                num_time_steps=str(int(values["numTimeSteps"])),
+                save_data_frequency=str(int(values["numTimeStepsSavingData"])),
+                **bcArguments,
+            )
+        if not result or not os.path.isfile(solverInput):
+            raise case.CaseError(case._message("The solver input could not be written", errors))
+        logging.info(f"write_case: {jobNode.GetName()}, folder={folder}, {result.strip()}")
+        return folder
+
+    @staticmethod
+    def import_svromutils() -> None:
+        """Makes svromutils importable, installing it from PyPI if the user agrees.
+
+        It is installed without its declared dependencies (numpy, scipy, vtk, vmtk), which would replace
+        Slicer's own. It imports vmtk.vtkvmtk at the top but uses it only to compute centerlines, which
+        SV1DSolver computes with sv.vmtk instead, so an empty module stands in for VMTK when it is absent.
+        """
+        try:
+            import vmtk  # noqa: F401
+        except ImportError:
+            package = types.ModuleType("vmtk")
+            package.__path__ = []
+            package.vtkvmtk = types.ModuleType("vmtk.vtkvmtk")
+            sys.modules["vmtk"] = package
+            sys.modules["vmtk.vtkvmtk"] = package.vtkvmtk
+        try:
+            import svromutils  # noqa: F401
+            return
+        except ImportError:
+            pass
+        if not slicer.util.confirmOkCancelDisplay(
+            _("Writing the solver input needs svromutils, which is not installed. Install it from PyPI now?")
+        ):
+            raise RuntimeError("svromutils is not installed.")
+        slicer.util.pip_install(f"--no-deps {SVROMUTILS_REQUIREMENT}")
+        importlib.invalidate_caches()
+        import svromutils  # noqa: F401
+
+    @staticmethod
+    def import_pwlf() -> None:
+        """Makes pwlf importable, installing it from PyPI if the user agrees. svromutils places adaptive
+        mesh segments with it, and without it quietly spaces them evenly. Its dependencies, numpy and scipy,
+        are Slicer's own, so it is installed without them."""
+        try:
+            import pwlf  # noqa: F401
+            return
+        except ImportError:
+            pass
+        if not slicer.util.confirmOkCancelDisplay(
+            _("Adaptive meshing needs pwlf, which is not installed. Install it from PyPI now?")
+        ):
+            raise RuntimeError("Adaptive meshing needs pwlf.")
+        slicer.util.pip_install(f"--no-deps {PWLF_REQUIREMENT}")
+        importlib.invalidate_caches()
+        import pwlf  # noqa: F401
 
 #
 # SV1DSolverTest

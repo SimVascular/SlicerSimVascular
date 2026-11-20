@@ -7,6 +7,14 @@ set(MODULE_PYTHON_SCRIPTS
   ${MODULE_NAME}Lib/__init__.py
   ${MODULE_NAME}Lib/svromsetup/__init__.py
   ${MODULE_NAME}Lib/svromsetup/boundary_conditions.py
+  ${MODULE_NAME}Lib/svromsetup/case.py
+  ${MODULE_NAME}Lib/svmeshcomplete/__init__.py
+  ${MODULE_NAME}Lib/svmeshcomplete/cells.py
+  ${MODULE_NAME}Lib/svmeshcomplete/face_table.py
+  ${MODULE_NAME}Lib/svmeshcomplete/faces.py
+  ${MODULE_NAME}Lib/svmeshcomplete/io.py
+  ${MODULE_NAME}Lib/svmeshcomplete/mesh_complete.py
+  ${MODULE_NAME}Lib/svmeshcomplete/testing.py
   )
 
 set(MODULE_PYTHON_RESOURCES

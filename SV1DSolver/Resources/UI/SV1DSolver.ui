@@ -100,11 +100,25 @@
        </widget>
       </item>
       <item row="4" column="0" colspan="2">
-       <widget class="ctkPushButton" name="calculateCenterlinesPushButton">
-        <property name="text">
-         <string>Calculate centerlines</string>
-        </property>
-       </widget>
+       <layout class="QHBoxLayout" name="centerlinesHorizontalLayout">
+        <item>
+         <widget class="ctkPushButton" name="calculateCenterlinesPushButton">
+          <property name="text">
+           <string>Calculate centerlines</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QLabel" name="centerlinesStatusLabel">
+          <property name="toolTip">
+           <string>Whether the job's centerlines have been calculated.</string>
+          </property>
+          <property name="text">
+           <string>Not calculated</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
       </item>
       <item row="6" column="0" colspan="2">
        <widget class="QGroupBox" name="inputMeshParametersGroupBox">
@@ -274,7 +288,7 @@
       <item>
        <widget class="QLabel" name="capBCHelpLabel">
         <property name="text">
-         <string>Double-click a cap to set its boundary condition.</string>
+         <string>Choose a cap and press Set BC, or double-click it in the table.</string>
         </property>
         <property name="wordWrap">
          <bool>true</bool>
@@ -282,7 +296,37 @@
        </widget>
       </item>
       <item>
+       <layout class="QHBoxLayout" name="capBCHorizontalLayout">
+        <item>
+         <widget class="ctkComboBox" name="capBCComboBox">
+          <property name="toolTip">
+           <string>The cap whose boundary condition to set.</string>
+          </property>
+          <property name="sizePolicy">
+           <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+            <horstretch>0</horstretch>
+            <verstretch>0</verstretch>
+           </sizepolicy>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="setCapBCPushButton">
+          <property name="toolTip">
+           <string>Set the chosen cap's boundary condition.</string>
+          </property>
+          <property name="text">
+           <string>Set BC...</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item>
        <widget class="QTableWidget" name="capBCTableWidget">
+        <property name="toolTip">
+         <string>Double-click a cap to set its boundary condition.</string>
+        </property>
         <property name="editTriggers">
          <set>QAbstractItemView::NoEditTriggers</set>
         </property>
@@ -667,7 +711,7 @@
       <item row="1" column="1">
        <widget class="ctkPathLineEdit" name="solverPathLineEdit">
         <property name="toolTip">
-         <string>The OneDSolver executable. Leave empty to use the installed one. Kept for this computer.</string>
+         <string>The OneDSolver executable, for a build of your own. Leave empty to use the newest the installers put in /usr/local/sv/oneDSolver, or the one on the PATH. Kept for this computer.</string>
         </property>
         <property name="filters">
          <set>ctkPathLineEdit::Files|ctkPathLineEdit::Executable</set>
