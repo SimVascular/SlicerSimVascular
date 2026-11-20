@@ -14,8 +14,8 @@ import numpy as np
 import vtk
 from vtk.util.numpy_support import numpy_to_vtk
 
-# The svromsetup and svmeshcomplete packages in SV1DSolverLib are copied unchanged from SlicerSimVascular, where
-# they import each other as top-level packages; their folder is put on the path for that.
+# The svromsetup and svmeshcomplete packages in SV1DSolverLib are copied from SlicerSimVascular (the changes are listed
+# in the README), where they import each other as top-level packages; their folder is put on the path for that.
 _LIB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "SV1DSolverLib")
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
@@ -38,7 +38,7 @@ from SVModelingLib.models import getModelFaceSettings
 from SVHomeLib.utils import ras_to_lps_matrix
 from svromsetup import boundary_conditions as bcs
 from svromsetup import case
-from SV1DSolverLib import results as solverResults
+from svromsetup import results_1d as solverResults
 
 # svOneDSolver's input file, written in the job's simulation folder.
 SOLVER_INPUT_NAME = "solver_1d.in"
