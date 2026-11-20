@@ -14,8 +14,10 @@ two: a control point label is free text -- spaces, punctuation, whatever was typ
 face name is a file name, so it has to be reduced to one, and duplicate labels upstream have
 to come out as distinct names rather than as a validation failure at export time.
 
-Convention `mesh_complete` relies on: `cap_*` is a face flow crosses, one boundary
-condition each; `wall` or `wall_*` is vessel wall, merged into `walls_combined.vtp`.
+Convention `mesh_complete` relies on: a cap is a face flow crosses, one boundary condition
+each; a wall face is vessel wall, merged into `walls_combined.vtp`. A face's kind is given
+where the host knows it, and otherwise read off its name: `cap_*` is a cap, `wall` or `wall_*`
+a wall.
 
 Where the names are *kept* is the host's business, not this module's. The Mesh Prep panel
 keeps the ones that were typed, and works the rest out from Clip Vessel's record on every
@@ -30,6 +32,10 @@ from typing import Mapping
 
 CAP_PREFIX = "cap_"
 WALL_PREFIX = "wall_"
+
+# A face's kind, where the host knows it rather than leaving it to the name.
+CAP_KIND = "cap"
+WALL_KIND = "wall"
 
 # The name a single-face wall carries, which is also what a wall face id is named when it comes
 # from upstream rather than from a person.
@@ -138,13 +144,19 @@ def names_from_labels(labels_by_face_id, wall_face_id: int | None = None) -> Der
 class Face:
     face_id: int
     name: str
+    kind: str | None = None
+    """`CAP_KIND` or `WALL_KIND`; None to read it off the name."""
 
     @property
     def is_cap(self) -> bool:
+        if self.kind:
+            return self.kind == CAP_KIND
         return self.name.startswith(CAP_PREFIX)
 
     @property
     def is_wall(self) -> bool:
+        if self.kind:
+            return self.kind == WALL_KIND
         # A one-face wall is usually just `wall`; a split one is `wall_LPA`.
         return self.name == WALL_NAME or self.name.startswith(WALL_PREFIX)
 
@@ -164,11 +176,17 @@ class FaceTable:
                 "Face names become file names and boundary condition names, so they have "
                 f"to be unique: {duplicates}"
             )
+        unsafe = [name for name in names if sanitized(name) != name]
+        if unsafe:
+            raise FaceTableError(
+                "Face names become file and boundary condition names, so they may hold only "
+                f"letters, digits, '_', '.' and '-': {unsafe}"
+            )
         unclassified = [f.name for f in self.faces if not (f.is_cap or f.is_wall)]
         if unclassified:
             raise FaceTableError(
-                f"Every name must be 'wall' or start with '{CAP_PREFIX}' or "
-                f"'{WALL_PREFIX}', so the wall can be told from the caps: {unclassified}"
+                f"Every face must be a cap or a wall: set its type, or name it '{WALL_NAME}' or "
+                f"start it with '{CAP_PREFIX}' or '{WALL_PREFIX}': {unclassified}"
             )
         if not self.caps:
             raise FaceTableError("No cap: flow has nowhere to enter or leave.")

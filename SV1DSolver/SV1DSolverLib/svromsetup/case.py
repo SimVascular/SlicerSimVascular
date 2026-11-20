@@ -126,20 +126,24 @@ class Centerlines:
 
 
 # -- the faces ------------------------------------------------------------------
-def write_surfaces(mesh, names, case_dir, face_id_array_name: str | None = None) -> Path:
+def write_surfaces(mesh, names, case_dir, face_id_array_name: str | None = None,
+                   kinds=None) -> Path:
     """Write the surface and one file per named face into `case/mesh-complete`.
 
     `mesh` is the volume mesh SimVascular Mesh Prep names -- written through its own
     `svmeshcomplete`, checks and all, so a case set up here holds the folder Mesh Prep's Export
     would have written -- or a labelled surface, which is all a 0D model needs of the geometry
-    and is written directly.
+    and is written directly, its caps only.
 
-    :param names: `{face id: name}` for every face, `cap_*` and `wall`/`wall_*` as Mesh Prep
-      names them. The names become the face file names, and through them the boundary
-      condition names, so they are what results come back labelled with.
+    :param names: `{face id: name}` for every face. The names become the face file names, and
+      through them the boundary condition names, so they are what results come back labelled with.
+    :param kinds: `{face id: "cap" or "wall"}`. A face without one is told by its name, `cap_*`
+      and `wall`/`wall_*` as Mesh Prep names them.
     """
     directory = Path(case_dir) / MESH_COMPLETE_DIR_NAME
-    table = FaceTable([Face(int(face_id), name) for face_id, name in names.items()])
+    kinds = kinds or {}
+    table = FaceTable([Face(int(face_id), name, kinds.get(face_id) or None)
+                       for face_id, name in names.items()])
     if isinstance(mesh, vtk.vtkUnstructuredGrid):
         write_mesh_complete(mesh, table, directory, face_id_array_name=face_id_array_name)
     else:
@@ -148,6 +152,11 @@ def write_surfaces(mesh, names, case_dir, face_id_array_name: str | None = None)
 
 
 def _write_surface_faces(surface, table, directory: Path, face_id_array_name):
+    # svromutils reads every face file not named `wall*` as a cap and never reads the wall's, so
+    # only the caps are written, and a cap must not be named like a wall.
+    wall_named = [face.name for face in table.caps if face.name.lower().startswith("wall")]
+    if wall_named:
+        raise CaseError(f"A cap's name cannot start with 'wall': {wall_named}")
     surfaces_dir = directory / MESH_SURFACES_DIR_NAME
     surfaces_dir.mkdir(parents=True, exist_ok=True)
     for stale in surfaces_dir.glob("*.vtp"):
@@ -163,7 +172,7 @@ def _write_surface_faces(surface, table, directory: Path, face_id_array_name):
     cells.add_int_array(exterior, FACE_ID_ARRAY, face_ids, on_points=False)
     cells.keep_only(exterior.GetCellData(), (FACE_ID_ARRAY,))
     io.write_dataset(exterior, directory / EXTERIOR_SURFACE_NAME)
-    for face in table:
+    for face in table.caps:
         piece = cells.as_polydata(cells.extract(exterior, np.flatnonzero(face_ids == face.face_id)))
         cells.keep_only(piece.GetCellData(), (FACE_ID_ARRAY,))
         io.write_dataset(piece, surfaces_dir / f"{face.name}.vtp")

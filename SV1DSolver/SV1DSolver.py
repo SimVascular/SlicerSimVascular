@@ -991,8 +991,10 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
         transformFilter.SetTransform(transform)
         transformFilter.SetInputData(modelNode.GetPolyData())
         transformFilter.Update()
-        names = {faceID: face["name"] or f"face_{faceID}" for faceID, face in getModelFaceSettings(modelNode).items()}
-        case.write_surfaces(transformFilter.GetOutput(), names, folder, face_id_array_name="ModelFaceID")
+        faces = getModelFaceSettings(modelNode)
+        names = {faceID: face["name"] or f"face_{faceID}" for faceID, face in faces.items()}
+        kinds = {faceID: face["type"] for faceID, face in faces.items()}
+        case.write_surfaces(transformFilter.GetOutput(), names, folder, face_id_array_name="ModelFaceID", kinds=kinds)
 
         caps = self.get_caps(modelNode)
         conditions = self.get_boundary_conditions(jobNode)
