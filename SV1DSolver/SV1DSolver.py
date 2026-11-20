@@ -170,8 +170,9 @@ class CreateJobDialog(qt.QDialog):
 
 
 class CapBoundaryConditionDialog(qt.QDialog):
-    """Dialog for setting one cap's boundary condition: an inflow waveform loaded from a file, or an RCR
-    or resistance typed one value to a box. Values are cgs."""
+    """Dialog for setting one cap's boundary condition: an inflow waveform loaded from a file, an RCR
+    or resistance typed one value to a box, or a coronary typed so with its intramyocardial pressure
+    loaded from a file. Values are cgs."""
 
     def __init__(self, capName: str, condition, defaultKind: str, parent="mainWindow"):
         super().__init__(slicer.util.mainWindow() if parent == "mainWindow" else parent)
@@ -182,6 +183,10 @@ class CapBoundaryConditionDialog(qt.QDialog):
         self._waveform = None
         if isinstance(condition, bcs.Inflow):
             self._waveform = condition.flipped() if condition.negated else condition
+        # A coronary's intramyocardial pressure as read from its file: (time, pressure, file name).
+        self._pressure = None
+        if isinstance(condition, bcs.Coronary):
+            self._pressure = (condition.time, condition.pressure, condition.source)
         self.condition = None
         self.setup(capName, condition, condition.kind if condition else defaultKind)
 
@@ -211,7 +216,7 @@ class CapBoundaryConditionDialog(qt.QDialog):
         self.stackedWidget.addWidget(inflowPage)
 
         self.valueLineEdits = {}
-        for outletKind in (bcs.RCR_KIND, bcs.RESISTANCE_KIND):
+        for outletKind in (bcs.RCR_KIND, bcs.RESISTANCE_KIND, bcs.CORONARY_KIND):
             page = qt.QWidget()
             pageLayout = qt.QFormLayout(page)
             fields = bcs.fields_of(condition) if condition is not None and condition.kind == outletKind else []
@@ -221,6 +226,18 @@ class CapBoundaryConditionDialog(qt.QDialog):
                 pageLayout.addRow(f"{name}:", lineEdit)
                 self.valueLineEdits[outletKind].append(lineEdit)
             self.stackedWidget.addWidget(page)
+        coronaryLayout = self.stackedWidget.widget(bcs.KINDS.index(bcs.CORONARY_KIND)).layout()
+        pressureLayout = qt.QHBoxLayout()
+        self.pressureFileLabel = qt.QLabel(self._pressure[2] if self._pressure else "")
+        pressureButton = qt.QToolButton()
+        pressureButton.text = "..."
+        pressureButton.clicked.connect(self.onLoadPressureFile)
+        pressureLayout.addWidget(self.pressureFileLabel, 1)
+        pressureLayout.addWidget(pressureButton)
+        coronaryLayout.addRow("Pim (from file):", pressureLayout)
+        periodLineEdit, scalingLineEdit = self.valueLineEdits[bcs.CORONARY_KIND][-2:]
+        periodLineEdit.toolTip = "Spreads the pressure over this period. Empty keeps the file's."
+        scalingLineEdit.toolTip = "Multiplies the pressure. Empty is 1."
 
         self.kindComboBox.currentIndexChanged.connect(self.stackedWidget.setCurrentIndex)
         self.kindComboBox.currentIndex = bcs.KINDS.index(kind)
@@ -249,6 +266,20 @@ class CapBoundaryConditionDialog(qt.QDialog):
             return
         self.flowFileLabel.text = self._waveform.source
 
+    def onLoadPressureFile(self) -> None:
+        """Reads a coronary's intramyocardial pressure from a file of time / pressure pairs."""
+        path = qt.QFileDialog.getOpenFileName(self, "Load Intramyocardial Pressure", "", "Pressure files (*.dat *.txt);;All files (*)")
+        if not path:
+            return
+        try:
+            # Read as a waveform, whose checks (two points at least, times from 0, increasing) hold for it too.
+            waveform = bcs.read_flow_file(path)
+        except (bcs.BoundaryConditionError, OSError) as error:
+            slicer.util.warningDisplay(str(error), windowTitle="Pressure File Error")
+            return
+        self._pressure = (waveform.time, waveform.flow, waveform.source)
+        self.pressureFileLabel.text = waveform.source
+
     def validateInputs(self) -> None:
         kind = self.kindComboBox.currentText
         if kind == bcs.INFLOW:
@@ -257,9 +288,12 @@ class CapBoundaryConditionDialog(qt.QDialog):
                 return
             self.condition = self._waveform.flipped() if self.flipCheckBox.checked else self._waveform
         else:
+            if kind == bcs.CORONARY_KIND and self._pressure is None:
+                slicer.util.warningDisplay("Please load an intramyocardial pressure file.", windowTitle="No Pressure File")
+                return
             fields = [lineEdit.text for lineEdit in self.valueLineEdits[kind]]
             try:
-                self.condition = bcs.from_fields(kind, fields)
+                self.condition = bcs.from_fields(kind, fields, pressure=self._pressure)
             except bcs.BoundaryConditionError as error:
                 slicer.util.warningDisplay(str(error), windowTitle="Invalid Value")
                 return
@@ -808,7 +842,7 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
             if faceID != inletFaceID and isinstance(conditions.get(faceID), bcs.Inflow)
         ]
         if outletInflows:
-            problems.append(f"Only the inlet can be an inflow; give these an RCR or a resistance: {', '.join(outletInflows)}.")
+            problems.append(f"Only the inlet can be an inflow; give these an RCR, a resistance or a coronary: {', '.join(outletInflows)}.")
         return problems
 
     @staticmethod

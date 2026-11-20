@@ -70,6 +70,7 @@ CAP_RESULTS_NAME = "cap_results.csv"
 # condition by which of them it is given.
 RCR_FILE_NAME = "rcrt.dat"
 RESISTANCE_FILE_NAME = "resistance.dat"
+CORONARY_FILE_NAME = "cort.dat"
 FLOW_LIST_FILE_NAME = "flow.dat"
 
 # The name the package gives the inlet's condition. Every other one is named after its face.
@@ -219,15 +220,16 @@ def write_boundary_conditions(case_dir, conditions_by_name, inlet_name: str) -> 
     """Write the conditions in SimVascular's files, and say which files the package is to read.
 
     The inlet's flow goes in `inflow.flow`, which is the package's own inflow; every other
-    inflow in `flow.dat` and a `.flow` file of its own; RCRs in `rcrt.dat` and resistances in
-    `resistance.dat`. Each kind's file is written only when some face has that kind, because
-    the package takes a file being named as there being outlets of that kind.
+    inflow in `flow.dat` and a `.flow` file of its own; RCRs in `rcrt.dat`, resistances in
+    `resistance.dat` and coronaries in `cort.dat`. Each kind's file is written only when some
+    face has that kind, because the package takes a file being named as there being outlets of
+    that kind.
 
     :return: the package's arguments for them.
     """
     case_dir = Path(case_dir)
     case_dir.mkdir(parents=True, exist_ok=True)
-    for stale in [case_dir / name for name in (RCR_FILE_NAME, RESISTANCE_FILE_NAME,
+    for stale in [case_dir / name for name in (RCR_FILE_NAME, RESISTANCE_FILE_NAME, CORONARY_FILE_NAME,
                                                FLOW_LIST_FILE_NAME, INFLOW_NAME)]:
         if stale.is_file():
             stale.unlink()
@@ -247,6 +249,7 @@ def write_boundary_conditions(case_dir, conditions_by_name, inlet_name: str) -> 
     flows = {name: c for name, c in others.items() if isinstance(c, bcs.Inflow)}
     rcrs = {name: c for name, c in others.items() if isinstance(c, bcs.RCR)}
     resistances = {name: c for name, c in others.items() if isinstance(c, bcs.Resistance)}
+    coronaries = {name: c for name, c in others.items() if isinstance(c, bcs.Coronary)}
 
     files = []
     if flows:
@@ -262,9 +265,12 @@ def write_boundary_conditions(case_dir, conditions_by_name, inlet_name: str) -> 
     if resistances:
         bcs.write_resistance(case_dir / RESISTANCE_FILE_NAME, resistances)
         files.append(RESISTANCE_FILE_NAME)
-    if not (rcrs or resistances):
-        raise CaseError("At least one outlet has to be an RCR or a resistance: with flow "
-                        "prescribed everywhere, nothing sets the pressure.")
+    if coronaries:
+        bcs.write_cort(case_dir / CORONARY_FILE_NAME, coronaries)
+        files.append(CORONARY_FILE_NAME)
+    if not (rcrs or resistances or coronaries):
+        raise CaseError("At least one outlet has to be an RCR, a resistance or a coronary: with "
+                        "flow prescribed everywhere, nothing sets the pressure.")
     return {
         "inflow_input_file": str(case_dir / INFLOW_NAME),
         "outflow_bc_type": ",".join(files),
