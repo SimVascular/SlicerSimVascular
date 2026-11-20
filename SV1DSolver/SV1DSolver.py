@@ -10,7 +10,9 @@ import types
 from typing import Annotated
 
 import qt
+import numpy as np
 import vtk
+from vtk.util.numpy_support import numpy_to_vtk
 
 # The svromsetup and svmeshcomplete packages in SV1DSolverLib are copied unchanged from SlicerSimVascular, where
 # they import each other as top-level packages; their folder is put on the path for that.
@@ -36,6 +38,7 @@ from SVModelingLib.models import getModelFaceSettings
 from SVHomeLib.utils import ras_to_lps_matrix
 from svromsetup import boundary_conditions as bcs
 from svromsetup import case
+from SV1DSolverLib import results as solverResults
 
 # svOneDSolver's input file, written in the job's simulation folder.
 SOLVER_INPUT_NAME = "solver_1d.in"
@@ -331,6 +334,7 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.solverPathLineEdit.currentPath = str(qt.QSettings().value(SOLVER_PATH_SETTING, "") or "")
         self.ui.solverPathLineEdit.currentPathChanged.connect(self.onSolverPathChanged)
         self.ui.runSimPushButton.clicked.connect(self.onRunSimulation)
+        self.ui.convertPushButton.clicked.connect(self.onConvertResults)
         self.ui.numberOfSegmentsDoubleSpinBox.valueChanged.connect(self._updateAdaptiveMeshingCheckBox)
         self._updateSolverStatus()
 
@@ -423,11 +427,27 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self.ui.resultsDirDirectoryButton.directory = self.logic.get_simulation_directory(jobNode) if jobNode else ""
             if jobNode:
                 self._restoreJobParameters(jobNode)
+            self._updateTimeRange(resetStop=True)
         elif jobNode:
             p = self._parameterNode
             self.logic.set_job_parameters(
                 jobNode, {name: getattr(p, name) for name in SV1DSolverParameterNode.allParameters if name != "job"}
             )
+            self._updateTimeRange(resetStop=False)
+
+    def _updateTimeRange(self, resetStop: bool) -> None:
+        """Limits the results' start and stop times to the simulated time, with stop at its end when resetStop
+        is set or it was there already."""
+        if self._parameterNode is None:
+            return
+        end = self._parameterNode.numTimeSteps * self._parameterNode.timeStepSize
+        stopSpinBox = self.ui.stopTimeDoubleSpinBox
+        atEnd = resetStop or stopSpinBox.value >= stopSpinBox.maximum
+        for spinBox in (self.ui.startTimeDoubleSpinBox, stopSpinBox):
+            spinBox.decimals = 4
+            spinBox.maximum = end
+        if atEnd:
+            stopSpinBox.value = end
 
     def _restoreJobParameters(self, jobNode) -> None:
         """Sets the panel's settings to the job's, or to the defaults for those the job does not have."""
@@ -658,6 +678,17 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             else _("Only applies with more than one segment per branch.")
         )
 
+    def onConvertResults(self) -> None:
+        """Puts the selected job's results for the chosen times on its centerlines."""
+        jobNode = self._parameterNode.job
+        if jobNode is None:
+            return
+        with slicer.util.tryWithErrorDisplay(_("Failed to convert the results."), waitCursor=True):
+            resultsNode = self.logic.convert_results(
+                jobNode, self.ui.startTimeDoubleSpinBox.value, self.ui.stopTimeDoubleSpinBox.value
+            )
+            self.ui.statusLabel.text = _("Put the results on {node}.").format(node=resultsNode.GetName())
+
     def onCreateFiles(self) -> None:
         """Writes the selected job's case folder and solver input."""
         jobNode = self._parameterNode.job
@@ -879,6 +910,54 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
             os.remove(path)
         logging.info(f"solver_command: {jobNode.GetName()}, solver={solver}, folder={folder}")
         return solver, [SOLVER_INPUT_NAME], folder
+
+    def convert_results(self, jobNode, startTime: float, stopTime: float):
+        """Puts a job's flow and pressure at the saved times from startTime to stopTime on its centerlines,
+        as flow_<time> and pressure_<time> point arrays, and returns the model node holding them: "<job>
+        results" under the job, its SV1DSolverResults node reference, replaced on each conversion."""
+        folder = self.get_simulation_directory(jobNode)
+        centerlinesNode = self.get_centerlines_node(jobNode)
+        if centerlinesNode is None:
+            raise ValueError("Calculate the centerlines first.")
+        fieldResults = {field: solverResults.read_results(folder, field) for field in ("flow", "pressure")} if folder else {}
+        if not fieldResults or not all(fieldResults.values()):
+            raise ValueError("Run the simulation first.")
+
+        timeStep, saveFrequency = solverResults.read_solver_options(os.path.join(folder, SOLVER_INPUT_NAME))
+        anySegment = next(iter(next(iter(fieldResults["flow"].values())).values()))
+        times = solverResults.saved_times(anySegment.shape[1], timeStep, saveFrequency)
+        # Within half a step, so that a time typed to fewer decimals than it has still counts.
+        tolerance = timeStep / 2
+        timeIndices = np.flatnonzero((times >= startTime - tolerance) & (times <= stopTime + tolerance))
+        if len(timeIndices) == 0:
+            raise ValueError(f"No results were saved from {startTime:g} to {stopTime:g} s.")
+        reader = vtk.vtkXMLPolyDataReader()
+        reader.SetFileName(os.path.join(folder, "1d_model.vtp"))
+        reader.Update()
+        arrays = solverResults.project_to_centerlines(
+            centerlinesNode.GetPolyData(), reader.GetOutput(), fieldResults, timeIndices, times[timeIndices]
+        )
+
+        polyData = vtk.vtkPolyData()
+        polyData.DeepCopy(centerlinesNode.GetPolyData())
+        for name, values in arrays.items():
+            array = numpy_to_vtk(np.ascontiguousarray(values), deep=1)
+            array.SetName(name)
+            polyData.GetPointData().AddArray(array)
+        resultsNode = jobNode.GetNodeReference("SV1DSolverResults")
+        if resultsNode is None:
+            resultsNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", f"{jobNode.GetName()} results")
+            resultsNode.CreateDefaultDisplayNodes()
+            shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+            shNode.SetItemParent(shNode.GetItemByDataNode(resultsNode), shNode.GetItemByDataNode(jobNode))
+            jobNode.SetNodeReferenceID("SV1DSolverResults", resultsNode.GetID())
+        resultsNode.SetAndObservePolyData(polyData)
+        displayNode = resultsNode.GetDisplayNode()
+        displayNode.SetActiveScalar(f"pressure_{times[timeIndices[-1]]:.6g}", vtk.vtkAssignAttribute.POINT_DATA)
+        displayNode.SetAndObserveColorNodeID("vtkMRMLColorTableNodeRainbow")
+        displayNode.SetScalarVisibility(True)
+        logging.info(f"convert_results: {jobNode.GetName()}, {len(timeIndices)} times from {startTime:g} to {stopTime:g} s")
+        return resultsNode
 
     @staticmethod
     def get_centerlines_node(jobNode):
