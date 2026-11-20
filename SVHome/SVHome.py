@@ -635,6 +635,10 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
             )
         return volumes[0] if volumes else None
 
+    def get_project_directory(self, projectItemID: int) -> str:
+        """The folder the project was created in, loaded from or last saved to, "" if unknown."""
+        return slicer.mrmlScene.GetSubjectHierarchyNode().GetItemAttribute(projectItemID, "SVProjectDirectory")
+
     def create_new_project(self, name: str, location: str) -> int | None:
         """Creates a new, empty SimVascular project's folder structure on disk
         and its Subject Hierarchy representation in the scene."""
@@ -658,6 +662,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         shNode.SetItemAttribute(projectItemID, "SimVascularProject", "1")
         # Stable project identity for tagging project nodes, since the project name is user-editable
         shNode.SetItemAttribute(projectItemID, "SVProjectID", str(uuid.uuid4()))
+        shNode.SetItemAttribute(projectItemID, "SVProjectDirectory", str(project_dir.resolve()))
         for folder in SV_PROJECT_FOLDERS:
             shNode.CreateFolderItem(projectItemID, folder)
 
@@ -674,6 +679,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         shNode.SetItemAttribute(projectItemID, "SimVascularProject", "1")
         # Stable project identity for tagging project nodes, since the project name is user-editable
         shNode.SetItemAttribute(projectItemID, "SVProjectID", str(uuid.uuid4()))
+        shNode.SetItemAttribute(projectItemID, "SVProjectDirectory", str(pdir.resolve()))
         meshesFolder = None
         for folder in SV_PROJECT_FOLDERS:
 
@@ -709,6 +715,11 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         writes SimVascular's simvascular.proj marker file if it is absent, so that both SimVascular
         and this extension can open the folder as a project."""
         pdir = Path(project_dir)
+        projectItemID = self.get_active_project_item_id()
+        if projectItemID:
+            slicer.mrmlScene.GetSubjectHierarchyNode().SetItemAttribute(
+                projectItemID, "SVProjectDirectory", str(pdir.resolve())
+            )
         self._save_legacy_images_folder(pdir / "Images")
         self._save_legacy_paths_folder(pdir / "Paths")
         self._save_legacy_segmentations_folder(pdir / "Segmentations")

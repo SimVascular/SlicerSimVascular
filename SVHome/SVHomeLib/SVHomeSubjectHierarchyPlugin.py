@@ -3,6 +3,7 @@ import slicer
 import vtk
 from SubjectHierarchyPlugins import AbstractScriptedSubjectHierarchyPlugin
 
+from SV1DSolver import CreateJobDialog
 from SVHome import ImportDialog
 from SVModeling import CreateModelDialog
 from SVPathPlanning import CreatePathDialog
@@ -67,7 +68,7 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
         # ROMSimulations folder actions
         self.createROMSimulationJobAction = qt.QAction("SV: Create ROM Simulation Job", scriptedPlugin)
         self.createROMSimulationJobAction.objectName = "SVCreateROMSimulationJob"
-        self.createROMSimulationJobAction.connect("triggered()", self.onCreateROMSimulationJob)
+        self.createROMSimulationJobAction.triggered.connect(self.onCreateROMSimulationJob)
         setPos(self.createROMSimulationJobAction, svSection)
 
         self._allActions = [
@@ -186,10 +187,14 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
         shNode.GetItemChildren(folderItemID, childItemIDs)
         return {shNode.GetItemName(childItemIDs.GetId(i)) for i in range(childItemIDs.GetNumberOfIds())}
 
-    # Place holder callbacks
-
     def onCreateROMSimulationJob(self):
-        slicer.util.infoDisplay("Create ROM Simulation Job — not yet implemented")
+        """Creates a ROM simulation job in the right-clicked ROMSimulations folder."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        folderItemID = slicer.qSlicerSubjectHierarchyPluginHandler.instance().currentItem()
+        projectID = shNode.GetItemAttribute(shNode.GetItemParent(folderItemID), "SVProjectID")
+        returncode, name, modelNode = CreateJobDialog(self._childNames(folderItemID), projectID).customexec_()
+        if returncode:
+            slicer.util.getModuleLogic("SV1DSolver").create_job(name, modelNode, folderItemID)
 
     # Subject Hierarchy tree item context menu
 

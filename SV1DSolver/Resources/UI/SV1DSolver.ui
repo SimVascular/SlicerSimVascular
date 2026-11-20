@@ -18,74 +18,84 @@
      </property>
      <layout class="QFormLayout" name="formLayout_2">
       <item row="0" column="0">
-       <widget class="QLabel" name="inputMeshLabel">
+       <widget class="QLabel" name="jobLabel">
         <property name="text">
-         <string>Input mesh:</string>
+         <string>Job:</string>
         </property>
        </widget>
       </item>
       <item row="0" column="1">
-       <widget class="qMRMLNodeComboBox" name="inputMeshMRMLNodeComboBox">
-        <property name="toolTip">
-         <string>Pick the input to the algorithm.</string>
-        </property>
-        <property name="nodeTypes">
-         <stringlist notr="true">
-          <string>vtkMRMLScalarVolumeNode</string>
-         </stringlist>
-        </property>
-        <property name="showChildNodeTypes">
-         <bool>false</bool>
-        </property>
-        <property name="addEnabled">
-         <bool>false</bool>
-        </property>
-        <property name="removeEnabled">
-         <bool>false</bool>
-        </property>
-        <property name="SlicerParameterName" stdset="0">
-         <string>inputVolume</string>
-        </property>
-       </widget>
+       <layout class="QHBoxLayout" name="jobHorizontalLayout">
+        <item>
+         <widget class="qMRMLNodeComboBox" name="jobMRMLNodeComboBox">
+          <property name="sizePolicy">
+           <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+            <horstretch>0</horstretch>
+            <verstretch>0</verstretch>
+           </sizepolicy>
+          </property>
+          <property name="toolTip">
+           <string>The ROM simulation job to work on.</string>
+          </property>
+          <property name="nodeTypes">
+           <stringlist notr="true">
+            <string>vtkMRMLTextNode</string>
+           </stringlist>
+          </property>
+          <property name="showChildNodeTypes">
+           <bool>false</bool>
+          </property>
+          <property name="addEnabled">
+           <bool>false</bool>
+          </property>
+          <property name="removeEnabled">
+           <bool>false</bool>
+          </property>
+          <property name="noneEnabled">
+           <bool>true</bool>
+          </property>
+          <property name="SlicerParameterName" stdset="0">
+           <string>job</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="newJobPushButton">
+          <property name="toolTip">
+           <string>Create a job for one of the project's models.</string>
+          </property>
+          <property name="text">
+           <string>New job</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
       </item>
-      <item row="2" column="0">
-       <widget class="QLabel" name="modelOrderLabel">
+      <item row="1" column="0">
+       <widget class="QLabel" name="modelLabel">
         <property name="text">
-         <string>Model order:</string>
+         <string>Model:</string>
         </property>
        </widget>
       </item>
-      <item row="2" column="1">
-       <widget class="ctkComboBox" name="modelOrderComboBox">
-        <item>
-         <property name="text">
-          <string>0</string>
-         </property>
-        </item>
-        <item>
-         <property name="text">
-          <string>1</string>
-         </property>
-        </item>
+      <item row="1" column="1">
+       <widget class="QLabel" name="modelNameLabel">
+        <property name="toolTip">
+         <string>The model the job simulates.</string>
+        </property>
        </widget>
       </item>
       <item row="3" column="0">
-       <widget class="QLabel" name="inletFaceLabel">
+       <widget class="QLabel" name="inletCapLabel">
         <property name="text">
-         <string>Inlet face:</string>
+         <string>Inlet cap:</string>
         </property>
        </widget>
       </item>
       <item row="3" column="1">
-       <widget class="qMRMLNodeComboBox" name="inletFaceMRMLNodeComboBox">
-        <property name="nodeTypes">
-         <stringlist notr="true"/>
-        </property>
-        <property name="hideChildNodeTypes">
-         <stringlist notr="true"/>
-        </property>
-        <property name="interactionNodeSingletonTag">
-         <string notr="true"/>
+       <widget class="ctkComboBox" name="inletCapComboBox">
+        <property name="toolTip">
+         <string>The cap the inflow enters through. The other caps are outlets.</string>
         </property>
        </widget>
       </item>
@@ -114,10 +124,41 @@
            <property name="text">
             <string>Adaptive meshing</string>
            </property>
+           <property name="toolTip">
+            <string>Place segment boundaries where the cross-section area changes along a branch.</string>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>adaptiveMeshing</string>
+           </property>
           </widget>
          </item>
          <item row="0" column="1">
-          <widget class="ctkSliderWidget" name="elementSizeSliderWidget"/>
+          <widget class="ctkDoubleSpinBox" name="elementSizeDoubleSpinBox">
+           <property name="toolTip">
+            <string>The length of the 1D finite elements along the centerlines.</string>
+           </property>
+           <property name="decimals">
+            <number>2</number>
+           </property>
+           <property name="singleStep">
+            <double>0.100000000000000</double>
+           </property>
+           <property name="minimum">
+            <double>0.010000000000000</double>
+           </property>
+           <property name="maximum">
+            <double>10.000000000000000</double>
+           </property>
+           <property name="value">
+            <double>1.000000000000000</double>
+           </property>
+           <property name="suffix">
+            <string> mm</string>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>elementSize</string>
+           </property>
+          </widget>
          </item>
          <item row="1" column="0">
           <widget class="QLabel" name="numberOfSegmentsPerBranchLabel">
@@ -127,7 +168,26 @@
           </widget>
          </item>
          <item row="1" column="1">
-          <widget class="ctkDoubleSpinBox" name="numberOfSegmentsDoubleSpinBox"/>
+          <widget class="ctkDoubleSpinBox" name="numberOfSegmentsDoubleSpinBox">
+           <property name="toolTip">
+            <string>The smallest number of segments a branch is split into.</string>
+           </property>
+           <property name="decimals">
+            <number>0</number>
+           </property>
+           <property name="minimum">
+            <double>1.000000000000000</double>
+           </property>
+           <property name="maximum">
+            <double>1000.000000000000000</double>
+           </property>
+           <property name="value">
+            <double>1.000000000000000</double>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>numberOfSegments</string>
+           </property>
+          </widget>
          </item>
         </layout>
        </widget>
@@ -141,8 +201,63 @@
       <string>Basic parameters</string>
      </property>
      <layout class="QFormLayout" name="formLayout_4">
+      <item row="0" column="0">
+       <widget class="QLabel" name="densityLabel">
+        <property name="text">
+         <string>Fluid density:</string>
+        </property>
+       </widget>
+      </item>
       <item row="0" column="1">
-       <widget class="qMRMLNodeAttributeTableView" name="basicParametersMRMLNodeAttributeTableView"/>
+       <widget class="ctkDoubleSpinBox" name="densityDoubleSpinBox">
+        <property name="toolTip">
+         <string>The blood density.</string>
+        </property>
+        <property name="decimals">
+         <number>4</number>
+        </property>
+        <property name="maximum">
+         <double>1000.000000000000000</double>
+        </property>
+        <property name="value">
+         <double>1.060000000000000</double>
+        </property>
+        <property name="suffix">
+         <string> g/cm³</string>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>density</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="viscosityLabel">
+        <property name="text">
+         <string>Fluid viscosity:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="ctkDoubleSpinBox" name="viscosityDoubleSpinBox">
+        <property name="toolTip">
+         <string>The blood dynamic viscosity.</string>
+        </property>
+        <property name="decimals">
+         <number>4</number>
+        </property>
+        <property name="maximum">
+         <double>1000.000000000000000</double>
+        </property>
+        <property name="value">
+         <double>0.040000000000000</double>
+        </property>
+        <property name="suffix">
+         <string> P</string>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>viscosity</string>
+        </property>
+       </widget>
       </item>
      </layout>
     </widget>
@@ -157,34 +272,50 @@
      </property>
      <layout class="QVBoxLayout" name="verticalLayout_2">
       <item>
-       <widget class="qMRMLSubjectHierarchyTreeView" name="inletOutletBCSubjectHierarchyTreeView">
-        <property name="levelFilter">
-         <stringlist notr="true"/>
+       <widget class="QLabel" name="capBCHelpLabel">
+        <property name="text">
+         <string>Double-click a cap to set its boundary condition.</string>
         </property>
-        <property name="nodeTypes">
-         <stringlist notr="true"/>
+        <property name="wordWrap">
+         <bool>true</bool>
         </property>
-        <property name="hideChildNodeTypes">
-         <stringlist notr="true"/>
+       </widget>
+      </item>
+      <item>
+       <widget class="QTableWidget" name="capBCTableWidget">
+        <property name="editTriggers">
+         <set>QAbstractItemView::NoEditTriggers</set>
         </property>
-        <property name="pluginAllowList">
-         <stringlist notr="true"/>
+        <property name="selectionMode">
+         <enum>QAbstractItemView::SingleSelection</enum>
         </property>
-        <property name="pluginBlockList">
-         <stringlist notr="true"/>
+        <property name="selectionBehavior">
+         <enum>QAbstractItemView::SelectRows</enum>
         </property>
-        <property name="includeItemAttributeNamesFilter">
-         <stringlist notr="true"/>
+        <property name="columnCount">
+         <number>3</number>
         </property>
-        <property name="includeNodeAttributeNamesFilter">
-         <stringlist notr="true"/>
-        </property>
-        <property name="excludeItemAttributeNamesFilter">
-         <stringlist notr="true"/>
-        </property>
-        <property name="excludeNodeAttributeNamesFilter">
-         <stringlist notr="true"/>
-        </property>
+        <attribute name="horizontalHeaderStretchLastSection">
+         <bool>true</bool>
+        </attribute>
+        <attribute name="verticalHeaderVisible">
+         <bool>false</bool>
+        </attribute>
+        <column>
+         <property name="text">
+          <string>Cap</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>Type</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>Values</string>
+         </property>
+        </column>
        </widget>
       </item>
      </layout>
@@ -198,7 +329,7 @@
      <property name="contentsFrameShape">
       <enum>QFrame::StyledPanel</enum>
      </property>
-     <layout class="QFormLayout" name="formLayout_3">
+     <layout class="QFormLayout" name="wallPropertiesFormLayout">
       <item row="0" column="0">
        <widget class="QLabel" name="materialModelLabel">
         <property name="text">
@@ -213,15 +344,21 @@
         </property>
        </widget>
       </item>
-      <item row="2" column="0">
+      <item row="6" column="0">
        <widget class="QLabel" name="pressureLabel">
         <property name="text">
-         <string>Pressure:</string>
+         <string>Reference pressure:</string>
         </property>
        </widget>
       </item>
       <item row="0" column="1">
        <widget class="ctkComboBox" name="materialModelComboBox">
+        <property name="toolTip">
+         <string>How the vessel wall stiffness is modeled.</string>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>materialModel</string>
+        </property>
         <item>
          <property name="text">
           <string>Linear</string>
@@ -235,10 +372,158 @@
        </widget>
       </item>
       <item row="1" column="1">
-       <widget class="ctkDoubleSpinBox" name="ehRDoubleSpinBox"/>
+       <widget class="ctkDoubleSpinBox" name="ehRDoubleSpinBox">
+        <property name="toolTip">
+         <string>The wall stiffness: Young's modulus times wall thickness over radius.</string>
+        </property>
+        <property name="decimals">
+         <number>1</number>
+        </property>
+        <property name="maximum">
+         <double>1000000000000.000000000000000</double>
+        </property>
+        <property name="value">
+         <double>10000000.000000000000000</double>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>ehR</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="0">
+       <widget class="QLabel" name="olufsenK1Label">
+        <property name="text">
+         <string>k1:</string>
+        </property>
+       </widget>
       </item>
       <item row="2" column="1">
-       <widget class="ctkDoubleSpinBox" name="pressureDoubleSpinBox"/>
+       <widget class="ctkDoubleSpinBox" name="olufsenK1DoubleSpinBox">
+        <property name="toolTip">
+         <string>Olufsen stiffness parameter k1.</string>
+        </property>
+        <property name="decimals">
+         <number>4</number>
+        </property>
+        <property name="minimum">
+         <double>-1000000000000.000000000000000</double>
+        </property>
+        <property name="maximum">
+         <double>1000000000000.000000000000000</double>
+        </property>
+        <property name="value">
+         <double>0.000000000000000</double>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>olufsenK1</string>
+        </property>
+       </widget>
+      </item>
+      <item row="3" column="0">
+       <widget class="QLabel" name="olufsenK2Label">
+        <property name="text">
+         <string>k2:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="3" column="1">
+       <widget class="ctkDoubleSpinBox" name="olufsenK2DoubleSpinBox">
+        <property name="toolTip">
+         <string>Olufsen stiffness parameter k2.</string>
+        </property>
+        <property name="decimals">
+         <number>4</number>
+        </property>
+        <property name="minimum">
+         <double>-1000000000000.000000000000000</double>
+        </property>
+        <property name="maximum">
+         <double>1000000000000.000000000000000</double>
+        </property>
+        <property name="value">
+         <double>-22.526700000000000</double>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>olufsenK2</string>
+        </property>
+       </widget>
+      </item>
+      <item row="4" column="0">
+       <widget class="QLabel" name="olufsenK3Label">
+        <property name="text">
+         <string>k3:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="4" column="1">
+       <widget class="ctkDoubleSpinBox" name="olufsenK3DoubleSpinBox">
+        <property name="toolTip">
+         <string>Olufsen stiffness parameter k3.</string>
+        </property>
+        <property name="decimals">
+         <number>1</number>
+        </property>
+        <property name="minimum">
+         <double>-1000000000000.000000000000000</double>
+        </property>
+        <property name="maximum">
+         <double>1000000000000.000000000000000</double>
+        </property>
+        <property name="value">
+         <double>10000000.000000000000000</double>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>olufsenK3</string>
+        </property>
+       </widget>
+      </item>
+      <item row="5" column="0">
+       <widget class="QLabel" name="olufsenExponentLabel">
+        <property name="text">
+         <string>Exponent:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="5" column="1">
+       <widget class="ctkDoubleSpinBox" name="olufsenExponentDoubleSpinBox">
+        <property name="toolTip">
+         <string>Olufsen pressure exponent.</string>
+        </property>
+        <property name="decimals">
+         <number>4</number>
+        </property>
+        <property name="maximum">
+         <double>1000.000000000000000</double>
+        </property>
+        <property name="value">
+         <double>1.000000000000000</double>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>olufsenExponent</string>
+        </property>
+       </widget>
+      </item>
+      <item row="6" column="1">
+       <widget class="ctkDoubleSpinBox" name="pressureDoubleSpinBox">
+        <property name="toolTip">
+         <string>The pressure at which the wall has its reference area.</string>
+        </property>
+        <property name="decimals">
+         <number>2</number>
+        </property>
+        <property name="minimum">
+         <double>-1000000000.000000000000000</double>
+        </property>
+        <property name="maximum">
+         <double>1000000000.000000000000000</double>
+        </property>
+        <property name="value">
+         <double>0.000000000000000</double>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>pressure</string>
+        </property>
+       </widget>
       </item>
      </layout>
     </widget>
@@ -273,10 +558,51 @@
           </widget>
          </item>
          <item row="0" column="1">
-          <widget class="ctkDoubleSpinBox" name="numTimeStepsDoubleSpinBox"/>
+          <widget class="ctkDoubleSpinBox" name="numTimeStepsDoubleSpinBox">
+           <property name="toolTip">
+            <string>How many time steps the solver runs.</string>
+           </property>
+           <property name="decimals">
+            <number>0</number>
+           </property>
+           <property name="minimum">
+            <double>1.000000000000000</double>
+           </property>
+           <property name="maximum">
+            <double>100000000.000000000000000</double>
+           </property>
+           <property name="value">
+            <double>1000.000000000000000</double>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>numTimeSteps</string>
+           </property>
+          </widget>
          </item>
          <item row="1" column="1">
-          <widget class="ctkDoubleSpinBox" name="timeStepSizeDoubleSpinBox"/>
+          <widget class="ctkDoubleSpinBox" name="timeStepSizeDoubleSpinBox">
+           <property name="toolTip">
+            <string>The length of one time step.</string>
+           </property>
+           <property name="decimals">
+            <number>6</number>
+           </property>
+           <property name="minimum">
+            <double>0.000001000000000</double>
+           </property>
+           <property name="maximum">
+            <double>10.000000000000000</double>
+           </property>
+           <property name="value">
+            <double>0.001000000000000</double>
+           </property>
+           <property name="suffix">
+            <string> s</string>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>timeStepSize</string>
+           </property>
+          </widget>
          </item>
         </layout>
        </widget>
@@ -295,7 +621,26 @@
           </widget>
          </item>
          <item row="0" column="1">
-          <widget class="ctkDoubleSpinBox" name="numOfTimeStepsSavingDataDoubleSpinBox"/>
+          <widget class="ctkDoubleSpinBox" name="numOfTimeStepsSavingDataDoubleSpinBox">
+           <property name="toolTip">
+            <string>How many time steps pass between saved results.</string>
+           </property>
+           <property name="decimals">
+            <number>0</number>
+           </property>
+           <property name="minimum">
+            <double>1.000000000000000</double>
+           </property>
+           <property name="maximum">
+            <double>100000000.000000000000000</double>
+           </property>
+           <property name="value">
+            <double>20.000000000000000</double>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>numTimeStepsSavingData</string>
+           </property>
+          </widget>
          </item>
         </layout>
        </widget>
@@ -304,17 +649,69 @@
     </widget>
    </item>
    <item>
-    <widget class="ctkPushButton" name="createFilesforSimPushButton">
+    <widget class="ctkCollapsibleButton" name="simulationCollapsibleButton">
      <property name="text">
-      <string>Create Files for Simulation</string>
+      <string>Simulation</string>
      </property>
-    </widget>
-   </item>
-   <item>
-    <widget class="ctkPushButton" name="runSimPushButton">
-     <property name="text">
-      <string>Run Simulation</string>
+     <property name="contentsFrameShape">
+      <enum>QFrame::StyledPanel</enum>
      </property>
+     <layout class="QFormLayout" name="simulationFormLayout">
+      <item row="1" column="0">
+       <widget class="QLabel" name="solverPathLabel">
+        <property name="text">
+         <string>Solver:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="ctkPathLineEdit" name="solverPathLineEdit">
+        <property name="toolTip">
+         <string>The OneDSolver executable. Leave empty to use the installed one. Kept for this computer.</string>
+        </property>
+        <property name="filters">
+         <set>ctkPathLineEdit::Files|ctkPathLineEdit::Executable</set>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="1">
+       <widget class="QLabel" name="solverFoundLabel">
+        <property name="text">
+         <string/>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+        <property name="openExternalLinks">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+      <item row="3" column="0" colspan="2">
+       <widget class="ctkPushButton" name="createFilesforSimPushButton">
+        <property name="text">
+         <string>Create Files for Simulation</string>
+        </property>
+       </widget>
+      </item>
+      <item row="4" column="0" colspan="2">
+       <widget class="ctkPushButton" name="runSimPushButton">
+        <property name="text">
+         <string>Run Simulation</string>
+        </property>
+       </widget>
+      </item>
+      <item row="5" column="0" colspan="2">
+       <widget class="QLabel" name="statusLabel">
+        <property name="text">
+         <string/>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+     </layout>
     </widget>
    </item>
    <item>
@@ -334,7 +731,14 @@
        </widget>
       </item>
       <item row="0" column="1">
-       <widget class="ctkDirectoryButton" name="resultsDirDirectoryButton"/>
+       <widget class="ctkDirectoryButton" name="resultsDirDirectoryButton">
+        <property name="sizePolicy">
+         <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
+          <horstretch>0</horstretch>
+          <verstretch>0</verstretch>
+         </sizepolicy>
+        </property>
+       </widget>
       </item>
       <item row="1" column="0">
        <widget class="QLabel" name="convertDirectoryLabel">
@@ -344,7 +748,14 @@
        </widget>
       </item>
       <item row="1" column="1">
-       <widget class="ctkDirectoryButton" name="convertDirDirectoryButton"/>
+       <widget class="ctkDirectoryButton" name="convertDirDirectoryButton">
+        <property name="sizePolicy">
+         <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
+          <horstretch>0</horstretch>
+          <verstretch>0</verstretch>
+         </sizepolicy>
+        </property>
+       </widget>
       </item>
       <item row="2" column="0" colspan="2">
        <widget class="QGroupBox" name="timeGroupBox">
@@ -511,24 +922,19 @@
    <header>ctkDoubleSpinBox.h</header>
   </customwidget>
   <customwidget>
+   <class>ctkPathLineEdit</class>
+   <extends>QWidget</extends>
+   <header>ctkPathLineEdit.h</header>
+  </customwidget>
+  <customwidget>
    <class>ctkPushButton</class>
    <extends>QPushButton</extends>
    <header>ctkPushButton.h</header>
   </customwidget>
   <customwidget>
-   <class>ctkSliderWidget</class>
-   <extends>QWidget</extends>
-   <header>ctkSliderWidget.h</header>
-  </customwidget>
-  <customwidget>
    <class>qMRMLListWidget</class>
    <extends>QListView</extends>
    <header>qMRMLListWidget.h</header>
-  </customwidget>
-  <customwidget>
-   <class>qMRMLNodeAttributeTableView</class>
-   <extends>QWidget</extends>
-   <header>qMRMLNodeAttributeTableView.h</header>
   </customwidget>
   <customwidget>
    <class>qMRMLNodeComboBox</class>
@@ -541,18 +947,13 @@
    <header>qMRMLWidget.h</header>
    <container>1</container>
   </customwidget>
-  <customwidget>
-   <class>qMRMLSubjectHierarchyTreeView</class>
-   <extends>QTreeView</extends>
-   <header>qMRMLSubjectHierarchyTreeView.h</header>
-  </customwidget>
  </customwidgets>
  <resources/>
  <connections>
   <connection>
    <sender>SV1DSolver</sender>
    <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
-   <receiver>inputMeshMRMLNodeComboBox</receiver>
+   <receiver>jobMRMLNodeComboBox</receiver>
    <slot>setMRMLScene(vtkMRMLScene*)</slot>
    <hints>
     <hint type="sourcelabel">
