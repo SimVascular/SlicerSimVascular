@@ -42,7 +42,42 @@ Then load the extension into Slicer via **Edit → Application Settings → Modu
 
 ## Documentation
 
-TBD
+### Copied code
+
+SV1DSolver reuses two packages of [SlicerSimVascular](https://github.com/SimVascular/SlicerSimVascular), copied
+at commit [`4a52c4b`](https://github.com/SimVascular/SlicerSimVascular/tree/4a52c4bbaa9a500f0012c8488331e9546a1abc74), and SimVascular's results converter, copied from
+[SimVascular](https://github.com/SimVascular/SimVascular) at commit
+[`b8c30d7`](https://github.com/SimVascular/SimVascular/tree/b8c30d7d6194f16246ae9a435514cc55f6f6ab0b):
+
+| Copied from | Copied to |
+| --- | --- |
+| [`SimVascularROM/svromsetup/boundary_conditions.py`, `case.py`](https://github.com/SimVascular/SlicerSimVascular/tree/4a52c4bbaa9a500f0012c8488331e9546a1abc74/SimVascularROM/svromsetup) | `SV1DSolver/SV1DSolverLib/svromsetup/` |
+| [`SimVascularMeshPrep/svmeshcomplete/`](https://github.com/SimVascular/SlicerSimVascular/tree/4a52c4bbaa9a500f0012c8488331e9546a1abc74/SimVascularMeshPrep/svmeshcomplete) | `SV1DSolver/SV1DSolverLib/svmeshcomplete/` |
+| [`Python/site-packages/sv_rom_extract_results/`](https://github.com/SimVascular/SimVascular/tree/b8c30d7d6194f16246ae9a435514cc55f6f6ab0b/Python/site-packages/sv_rom_extract_results) | `SV1DSolver/SV1DSolverLib/sv_rom_extract_results/` |
+
+Changes made to the copies:
+
+- [`2431ddb`](https://github.com/SimVascular/SlicerSimVascular-Kitware/commit/2431ddb): `svmeshcomplete/face_table.py` and
+  `svromsetup/case.py`. A face can carry its type (cap or wall), and only a face without one is classified by its
+  `cap_`/`wall_` name prefix. SimVascular models record each face's type, so their faces need not be renamed. Face
+  names are also checked to be safe as file and boundary condition names. A surface case folder holds the cap files
+  only, since svromutils reads any face file whose name does not start with `wall` as a cap.
+- [`e265b1c`](https://github.com/SimVascular/SlicerSimVascular-Kitware/commit/e265b1c),
+  [`39edbf7`](https://github.com/SimVascular/SlicerSimVascular-Kitware/commit/39edbf7): `svromsetup/results_1d.py`
+  is added, and is not in SlicerSimVascular. It converts svOneDSolver's results with `sv_rom_extract_results`. The
+  package's `results.py` is for svZeroDSolver only.
+- [`a9cebf3`](https://github.com/SimVascular/SlicerSimVascular-Kitware/commit/a9cebf3): `svromsetup/boundary_conditions.py`
+  and `svromsetup/case.py`. A Coronary kind (Ra, Ca, Ra-micro, Cim, Rv and the intramyocardial pressure) is added,
+  written to SimVascular's `cort.dat`, which svromutils reads for svOneDSolver. Its constants are computed as SimVascular's `CreateCORTFileContent` computes them, but every
+  block opens with the file's first line, because svromutils finds the blocks by that line.
+- [`090ea82`](https://github.com/SimVascular/SlicerSimVascular-Kitware/commit/090ea82):
+  `sv_rom_extract_results/post.py`.
+  - The check that each branch is as long in the 1D model as on the centerlines is removed, since the 1D model is in
+    cm and the centerlines in the model's mm and it is not needed.
+  - The centerlines' section area is converted from mm² to cm² before the flow is divided by it for the velocity on
+    the 3D mesh, since the flow is in cm³/s.
+  - The check that each centerline branch's path starts at 0 is removed. A branch's path is measured from the
+    bifurcation, whose last point belongs to the bifurcation, so the branch's first point is one step along it.
 
 ## Contributing
 
