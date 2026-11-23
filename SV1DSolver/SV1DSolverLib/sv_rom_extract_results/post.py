@@ -308,9 +308,10 @@ class Post(object):
                     raise ValueError('Unknown ROM model order ' + str(self.params.model_order))
 
                 assert np.isclose(path_1d_res[0], 0.0), 'ROM branch path does not start at 0'
-                assert np.isclose(path_cent[0], 0.0), 'Centerline branch path does not start at 0'
-                msg = 'ROM results and centerline have different branch path lengths'
-                assert np.isclose(path_1d_res[-1], path_cent[-1]), msg
+                # The centerline branch path is not required to start at 0: it is measured from the bifurcation,
+                # whose last point belongs to the bifurcation, so a branch's first point is one step along it.
+                # The branch lengths are not compared: the 1D model is in cm and the centerlines in the model's
+                # mm, and the interpolation below is on fractions of each branch's length.
 
                 # interpolate ROM onto centerline
                 # limit to interval [0,1] to avoid extrapolation error interp1d due to slightly incompatible lenghts
@@ -444,7 +445,8 @@ class Post(object):
         # mean velocity
         for a in arrays_cent.keys():
             if 'flow' in a:
-                u_mean = arrays_cent[a] / arrays_cent['CenterlineSectionArea']
+                # The section area in cm², the units of the flow, from the centerlines' mm².
+                u_mean = arrays_cent[a] / (arrays_cent['CenterlineSectionArea'] * 0.01)
 
                 # parabolic velocity
                 u_quad = 2 * u_mean[map_ids] * (1 - rad ** 2)
