@@ -951,6 +951,9 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
         centerlines = sv.vmtk.centerlines(
             modelNode.GetPolyData(), [inletFaceID], outletFaceIDs, split=True, use_face_ids=True
         )
+        # When VMTK's branch splitting fails, the centerlines come back unsplit.
+        if centerlines.GetPointData().GetArray("BranchId") is None:
+            raise ValueError("The centerlines could not be split into branches: they are not one connected piece.")
 
         centerlinesNode = self.get_centerlines_node(jobNode)
         if centerlinesNode is None:
