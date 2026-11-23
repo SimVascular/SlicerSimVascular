@@ -357,6 +357,8 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         # Buttons
 
+        # Shows "Select a Job" rather than the node class's "Select a Text" when no job is selected.
+        self.ui.jobMRMLNodeComboBox.setNodeTypeLabel("Job", "vtkMRMLTextNode")
         self.ui.newJobPushButton.clicked.connect(self.onNewJob)
         self.ui.materialModelComboBox.currentTextChanged.connect(self._updateMaterialModelFields)
         self.ui.inletCapComboBox.currentIndexChanged.connect(self.onInletCapChanged)
@@ -445,8 +447,11 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         return shNode.GetItemAttribute(projectItemID, "SVProjectID") if projectItemID else ""
 
     def onSVHomeParameterNodeModified(self, caller=None, event=None) -> None:
-        """Limits the job selector to the active project's jobs."""
-        self.ui.jobMRMLNodeComboBox.addAttribute("vtkMRMLTextNode", "SV1DSolverJob", self._activeProjectID())
+        """Limits the job selector to the active project's jobs, selecting the first if none is."""
+        comboBox = self.ui.jobMRMLNodeComboBox
+        comboBox.addAttribute("vtkMRMLTextNode", "SV1DSolverJob", self._activeProjectID())
+        if comboBox.currentNode() is None and comboBox.nodeCount():
+            comboBox.setCurrentNode(comboBox.nodeFromIndex(0))
 
     def _onParameterNodeModified(self, caller=None, event=None) -> None:
         """Loads the panel from a newly selected job, or saves the panel's settings to the selected job."""
@@ -596,6 +601,7 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def _updateCenterlinesStatus(self) -> None:
         """Shows whether the selected job has centerlines, and how many branches they have."""
         jobNode = self._observedJobNode
+        self.ui.calculateCenterlinesPushButton.enabled = jobNode is not None
         centerlinesNode = self.logic.get_centerlines_node(jobNode) if jobNode else None
         if centerlinesNode is None or centerlinesNode.GetPolyData() is None:
             self.ui.centerlinesStatusLabel.text = _("Not calculated")
