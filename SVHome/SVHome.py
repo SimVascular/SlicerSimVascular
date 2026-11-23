@@ -180,7 +180,7 @@ Creates, loads and saves SimVascular projects.
 Segmentations, Models, Meshes and simulations), whose items are created and imported from the folders'
 right-click menus.</li>
 <li>Legacy SimVascular projects are loaded and saved with their .pth path, .ctgr contour group and
-.vtp/.mdl model files, so they stay readable by SimVascular.</li>
+.vtp/.mdl model files, .msh meshes and .romsimjob ROM simulation jobs, so they stay readable by SimVascular.</li>
 </ul>
 The SimVascular toolbar selects the active project and switches between the SimVascular modules.
 """)
@@ -705,13 +705,16 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
                 self._load_segmentations_folder(folder_dir, folderItemID)
             elif folder == "Simulations":
                 self._load_simulations_folder(folder_dir, shNode, folderItemID)
+            elif folder == "ROMSimulations":
+                self._load_rom_simulations_folder(folder_dir, folderItemID)
 
         if meshesFolder is not None:
             self._load_mesh_folder(*meshesFolder)
         return projectItemID
 
     def save_legacy_project(self, project_dir: str) -> None:
-        """Saves the active project's image, paths, segmentations, models and meshes to project_dir, and
+        """Saves the active project's image, paths, segmentations, models, meshes and ROM simulation jobs to
+        project_dir, and
         writes SimVascular's simvascular.proj marker file if it is absent, so that both SimVascular
         and this extension can open the folder as a project."""
         pdir = Path(project_dir)
@@ -725,6 +728,7 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         self._save_legacy_segmentations_folder(pdir / "Segmentations")
         self._save_legacy_models_folder(pdir / "Models")
         self._save_legacy_meshes_folder(pdir / "Meshes")
+        self._save_legacy_rom_simulations_folder(pdir / "ROMSimulations")
         proj_file = pdir / "simvascular.proj"
         if not proj_file.exists():
             proj_file.write_text(
@@ -863,6 +867,39 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         message = f"Saved {saved} mesh(es) to {folder_dir}"
         logging.info(message)
         slicer.util.showStatusMessage(message, 3000)
+
+    def _save_legacy_rom_simulations_folder(self, folder_dir: Path) -> None:
+        """Writes every ROM simulation job of the active project out as a legacy .romsimjob (see
+        SV1DSolverLogic.write_legacy_job)."""
+        projectItemID = self.get_active_project_item_id()
+        solverLogic = slicer.util.getModuleLogic("SV1DSolver")
+        job_nodes = solverLogic.list_jobs(projectItemID) if projectItemID else []
+        if not job_nodes:
+            return
+
+        folder_dir.mkdir(parents=True, exist_ok=True)
+        for node in job_nodes:
+            file_path = folder_dir / f"{solverLogic.get_job_name(node)}.romsimjob"
+            try:
+                solverLogic.write_legacy_job(node, file_path)
+            except Exception as e:
+                raise RuntimeError(f"Failed to save job '{solverLogic.get_job_name(node)}' to {file_path}: {e}")
+
+        message = f"Saved {len(job_nodes)} ROM simulation job(s) to {folder_dir}"
+        logging.info(message)
+        slicer.util.showStatusMessage(message, 3000)
+
+    def _load_rom_simulations_folder(self, folder_dir: Path, romSimulationsFolderItemID) -> None:
+        """Loads each .romsimjob file as a job under romSimulationsFolderItemID (see
+        SV1DSolverLogic.read_legacy_job)."""
+        solverLogic = slicer.util.getModuleLogic("SV1DSolver")
+        for f in sorted(folder_dir.iterdir()):
+            if not f.is_file() or f.suffix.lower() != ".romsimjob":
+                continue
+            try:
+                solverLogic.read_legacy_job(f, romSimulationsFolderItemID)
+            except Exception as e:
+                raise RuntimeError(f"Failed to load {f}: {e}")
 
     def _load_mesh_folder(self, folder_dir: Path, shNode, meshesFolderItemID) -> None:
         """Loads each .msh file, with the .vtp and .vtu next to it, as a mesh under

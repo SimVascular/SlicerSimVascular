@@ -5,6 +5,7 @@ set(MODULE_NAME SV1DSolver)
 set(MODULE_PYTHON_SCRIPTS
   ${MODULE_NAME}.py
   ${MODULE_NAME}Lib/__init__.py
+  ${MODULE_NAME}Lib/legacy_romsimjob_io.py
   ${MODULE_NAME}Lib/svromsetup/results_1d.py
   ${MODULE_NAME}Lib/svromsetup/__init__.py
   ${MODULE_NAME}Lib/svromsetup/boundary_conditions.py

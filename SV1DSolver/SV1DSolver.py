@@ -9,6 +9,7 @@ import shutil
 import sys
 import tempfile
 import types
+from pathlib import Path
 from typing import Annotated
 
 import qt
@@ -39,6 +40,7 @@ from slicer import vtkMRMLScriptedModuleNode
 from SVModelingLib.models import getModelFaceSettings
 
 from SVHomeLib.utils import ras_to_lps_matrix
+from SV1DSolverLib.legacy_romsimjob_io import read_legacy_job_file, write_legacy_job_file
 from svromsetup import boundary_conditions as bcs
 from svromsetup import case
 from svromsetup import results_1d as solverResults
@@ -862,6 +864,13 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
         return json.loads(jobNode.GetAttribute("SV1DSolver.Parameters") or "{}")
 
     @staticmethod
+    def get_job_settings(jobNode) -> dict:
+        """A job's settings, with the defaults for those it does not have."""
+        values = {name: info.default.value for name, info in SV1DSolverParameterNode.allParameters.items() if name != "job"}
+        values.update(SV1DSolverLogic.get_job_parameters(jobNode))
+        return values
+
+    @staticmethod
     def set_job_parameters(jobNode, values: dict) -> None:
         """Sets a job's settings, by SV1DSolverParameterNode field name."""
         valuesJSON = json.dumps(values)
@@ -1095,7 +1104,7 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
             transformFilter.TransformAllInputVectorsOn()
             transformFilter.SetInputConnection(reader.GetOutputPort())
             transformFilter.Update()
-            resultsNode = self._get_results_node(jobNode, "SV1DSolverResults", f"{jobName} results")
+            resultsNode = self.get_results_node(jobNode, "SV1DSolverResults", f"{jobName} results")
             resultsNode.SetAndObservePolyData(transformFilter.GetPolyDataOutput())
             self._show_results(resultsNode, fields)
         if projectToMesh:
@@ -1107,15 +1116,15 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
             transformFilter.TransformAllInputVectorsOn()
             transformFilter.SetInputConnection(reader.GetOutputPort())
             transformFilter.Update()
-            meshResultsNode = self._get_results_node(jobNode, "SV1DSolverMeshResults", f"{jobName} 3D results")
+            meshResultsNode = self.get_results_node(jobNode, "SV1DSolverMeshResults", f"{jobName} 3D results")
             meshResultsNode.SetAndObserveMesh(transformFilter.GetOutput())
             self._show_results(meshResultsNode, fields)
         logging.info(f"convert_results: {jobName}, {', '.join(fields)} from {startTime:g} to {stopTime:g} s, to {outputFolder}")
         return outputFolder
 
-    def _get_results_node(self, jobNode, referenceRole: str, name: str):
-        """The model node a job's results are shown in, its referenceRole node reference, created in the job's
-        folder if absent."""
+    def get_results_node(self, jobNode, referenceRole: str, name: str):
+        """The model node a job holds as its referenceRole node reference, such as its results or centerlines,
+        created in the job's folder if absent."""
         resultsNode = jobNode.GetNodeReference(referenceRole)
         if resultsNode is None:
             resultsNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", name)
@@ -1186,8 +1195,7 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
         self.import_svromutils()
         from svromutils.create_solver_file import create_solver_file
 
-        values = {name: info.default.value for name, info in SV1DSolverParameterNode.allParameters.items() if name != "job"}
-        values.update(self.get_job_parameters(jobNode))
+        values = self.get_job_settings(jobNode)
         if values["adaptiveMeshing"] and int(values["numberOfSegments"]) > 1:
             self.import_pwlf()
         surface, facesDirectory = case.surface_paths(folder)
@@ -1229,6 +1237,33 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
             raise case.CaseError(case._message("The solver input could not be written", errors))
         logging.info(f"write_case: {self.get_job_name(jobNode)}, folder={folder}, {result.strip()}")
         return folder
+
+    #
+    # Legacy SimVascular jobs
+    #
+
+    @staticmethod
+    def list_jobs(projectItemID: int) -> list:
+        """The job nodes of the project at projectItemID."""
+        projectID = slicer.mrmlScene.GetSubjectHierarchyNode().GetItemAttribute(projectItemID, "SVProjectID")
+        return [
+            node for node in slicer.util.getNodesByClass("vtkMRMLScriptedModuleNode")
+            if node.GetAttribute("SV1DSolverJob") == projectID
+        ]
+
+    def read_legacy_job(self, jobPath: Path, folderItemID: int):
+        """Loads a SimVascular .romsimjob as a job in the ROMSimulations folder folderItemID, returning the job node,
+        or None if its model is not in the project (see legacy_romsimjob_io). SVHome calls this while loading a
+        legacy project."""
+        jobNode = read_legacy_job_file(self, jobPath, folderItemID)
+        logging.info(f"read_legacy_job: {jobPath}, loaded={jobNode is not None}")
+        return jobNode
+
+    def write_legacy_job(self, jobNode, jobPath: Path) -> None:
+        """Writes a job out as a SimVascular .romsimjob (see legacy_romsimjob_io). SVHome calls this while saving a
+        legacy project."""
+        write_legacy_job_file(self, jobNode, jobPath)
+        logging.info(f"write_legacy_job: {self.get_job_name(jobNode)}, {jobPath}")
 
     @staticmethod
     def import_svromutils() -> None:
@@ -1287,6 +1322,7 @@ class SV1DSolverTest(ScriptedLoadableModuleTest):
             self.test_write_case,
             self.test_convert,
             self.test_convert_to_mesh,
+            self.test_legacy_job,
         ):
             self.setUp()
             test()
@@ -1519,6 +1555,48 @@ class SV1DSolverTest(ScriptedLoadableModuleTest):
         # Each branch is split into at least the three segments asked for.
         for branch in range(3):
             self.assertGreaterEqual(len([name for name in segments if re.findall(r"\d+", name)[-2] == str(branch)]), 3)
+        self.delayDisplay("Test passed")
+
+    def test_legacy_job(self):
+        """A job written as a SimVascular .romsimjob reads back with its settings, inlet, boundary conditions and
+        centerlines, also with the waveforms' line breaks unescaped, as SimVascular writes them."""
+        self.delayDisplay("Writing and reading a .romsimjob")
+        logic = SV1DSolverLogic()
+        jobNode, caps = self._tJob()
+        logic.set_job_parameters(
+            jobNode, {**logic.get_job_parameters(jobNode), "materialModel": "Olufsen", "adaptiveMeshing": True, "timeStepSize": 0.00025}
+        )
+        # An inflow whose file's flows are negated.
+        logic.set_boundary_condition(jobNode, caps["inlet"], bcs.Inflow((0.0, 0.5, 1.0), (-1.0, -3.5, -1.0), "inflow.flow").flipped())
+        folder = Path(self._tempDir())
+        logic.write_legacy_job(jobNode, folder / "copy.romsimjob")
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        jobsFolderItemID = shNode.GetItemParent(logic.get_job_folder(jobNode))
+        copyNode = logic.read_legacy_job(folder / "copy.romsimjob", jobsFolderItemID)
+
+        # The settings the file holds, Olufsen's and not Linear's.
+        expected = logic.get_job_settings(jobNode)
+        read =logic.get_job_parameters(copyNode)
+        self.assertEqual(read["materialModel"], "Olufsen")
+        self.assertNotIn("ehR", read)
+        for name, value in read.items():
+            self.assertEqual(value, expected[name], name)
+        self.assertEqual(logic.get_inlet_face_id(copyNode), caps["inlet"])
+        conditions = logic.get_boundary_conditions(copyNode)
+        self.assertEqual(conditions, logic.get_boundary_conditions(jobNode))
+        self.assertTrue(conditions[caps["inlet"]].negated)
+        self.assertEqual((conditions[caps["inlet"]].source, conditions[caps["main"]].source), ("inflow.flow", "pim.dat"))
+        np.testing.assert_allclose(
+            vtk_to_numpy(logic.get_centerlines_node(copyNode).GetPolyData().GetPoints().GetData()),
+            vtk_to_numpy(logic.get_centerlines_node(jobNode).GetPolyData().GetPoints().GetData()), atol=1e-6,
+        )
+
+        # Without its folder, the inlet is the one the file names.
+        rawPath = folder / "raw.romsimjob"
+        rawPath.write_text((folder / "copy.romsimjob").read_text(encoding="utf-8").replace("&#10;", "\n"), encoding="utf-8")
+        rawNode = logic.read_legacy_job(rawPath, jobsFolderItemID)
+        self.assertEqual(logic.get_inlet_face_id(rawNode), caps["inlet"])
+        self.assertEqual(logic.get_boundary_conditions(rawNode), conditions)
         self.delayDisplay("Test passed")
 
     def test_convert(self):
