@@ -39,11 +39,14 @@
           </property>
           <property name="nodeTypes">
            <stringlist notr="true">
-            <string>vtkMRMLTextNode</string>
+            <string>vtkMRMLScriptedModuleNode</string>
            </stringlist>
           </property>
           <property name="showChildNodeTypes">
            <bool>false</bool>
+          </property>
+          <property name="showHidden">
+           <bool>true</bool>
           </property>
           <property name="addEnabled">
            <bool>false</bool>

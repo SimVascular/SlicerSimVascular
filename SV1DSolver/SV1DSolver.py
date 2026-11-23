@@ -34,7 +34,7 @@ from slicer.parameterNodeWrapper import (
     WithinRange,
 )
 
-from slicer import vtkMRMLTextNode
+from slicer import vtkMRMLScriptedModuleNode
 
 from SVModelingLib.models import getModelFaceSettings
 
@@ -97,7 +97,7 @@ class SV1DSolverParameterNode:
     """The panel's state: the selected job and its simulation settings, which are copied to and from the
     job (see SV1DSolverLogic.get_job_parameters). Lengths are in the model's mm."""
 
-    job: vtkMRMLTextNode
+    job: vtkMRMLScriptedModuleNode
     elementSize: float = 1.0
     numberOfSegments: float = 1
     adaptiveMeshing: bool = False
@@ -355,11 +355,16 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # These connections ensure that we update parameter node when scene is closed
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartCloseEvent, self.onSceneStartClose)
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.EndCloseEvent, self.onSceneEndClose)
+        self.addObserver(
+            slicer.mrmlScene.GetSubjectHierarchyNode(),
+            slicer.vtkMRMLSubjectHierarchyNode.SubjectHierarchyItemModifiedEvent,
+            self.onSubjectHierarchyItemModified,
+        )
 
         # Buttons
 
-        # Shows "Select a Job" rather than the node class's "Select a Text" when no job is selected.
-        self.ui.jobMRMLNodeComboBox.setNodeTypeLabel("Job", "vtkMRMLTextNode")
+        # Shows "Select a Job" rather than the node class's name when no job is selected.
+        self.ui.jobMRMLNodeComboBox.setNodeTypeLabel("Job", "vtkMRMLScriptedModuleNode")
         self.ui.newJobPushButton.clicked.connect(self.onNewJob)
         self.ui.materialModelComboBox.currentTextChanged.connect(self._updateMaterialModelFields)
         self.ui.inletCapComboBox.currentIndexChanged.connect(self.onInletCapChanged)
@@ -402,6 +407,17 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         """Called just before the scene is closed."""
         # Parameter node will be reset, do not use it anymore
         self.setParameterNode(None)
+
+    def onSubjectHierarchyItemModified(self, caller, event) -> None:
+        """Names each job node after its folder, so the job selector shows a renamed folder's name."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        for jobNode in slicer.util.getNodesByClass("vtkMRMLScriptedModuleNode"):
+            # A job being created has no item yet.
+            if jobNode.GetAttribute("SV1DSolverJob") is None or not shNode.GetItemByDataNode(jobNode):
+                continue
+            name = self.logic.get_job_name(jobNode)
+            if name and jobNode.GetName() != name:
+                jobNode.SetName(name)
 
     def onSceneEndClose(self, caller, event) -> None:
         """Called just after the scene is closed."""
@@ -451,7 +467,7 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         """Limits the job and mesh selectors to the active project's, selecting the first job if none is."""
         self.ui.projectResultsToMeshMRMLNodeComboBox.addAttribute("vtkMRMLModelNode", "SVMesh", self._activeProjectID())
         comboBox = self.ui.jobMRMLNodeComboBox
-        comboBox.addAttribute("vtkMRMLTextNode", "SV1DSolverJob", self._activeProjectID())
+        comboBox.addAttribute("vtkMRMLScriptedModuleNode", "SV1DSolverJob", self._activeProjectID())
         if comboBox.currentNode() is None and comboBox.nodeCount():
             comboBox.setCurrentNode(comboBox.nodeFromIndex(0))
 
@@ -628,7 +644,7 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         try:
             with slicer.util.tryWithErrorDisplay(_("Failed to compute centerlines."), waitCursor=True):
                 self.logic.compute_centerlines(jobNode)
-                self.ui.statusLabel.text = _("Computed the centerlines of {job}.").format(job=jobNode.GetName())
+                self.ui.statusLabel.text = _("Computed the centerlines of {job}.").format(job=self.logic.get_job_name(jobNode))
         finally:
             progressDialog.close()
         self._updateCenterlinesStatus()
@@ -679,7 +695,7 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             process.setProcessEnvironment(environment)
             process.setProcessChannelMode(qt.QProcess.MergedChannels)
             output = []
-            jobName = jobNode.GetName()
+            jobName = self.logic.get_job_name(jobNode)
 
             def onOutput():
                 text = process.readAllStandardOutput().data()
@@ -782,9 +798,8 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
     def getParameterNode(self):
         return SV1DSolverParameterNode(super().getParameterNode())
 
-    # A job is a text node in a project's ROMSimulations folder. Its text is
-    # unused: it holds its project (SV1DSolverJob), model, inlet, settings and centerlines as attributes
-    # and node references, and its centerlines are shown under it in the data tree.
+    # A job is a folder in ROMSimulations holding its centerlines, results and a hidden job node. The job node
+    # holds the job's settings as attributes and node references, which a folder cannot hold.
 
     @staticmethod
     def _get_jobs_folder(create: bool) -> int:
@@ -814,12 +829,27 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
         if name in self.get_job_names(folderItemID):
             raise ValueError(f"'{name}' already exists.")
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        jobNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLTextNode", name)
+        jobNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScriptedModuleNode", name)
+        jobNode.SetHideFromEditors(True)
         jobNode.SetAttribute("SV1DSolverJob", shNode.GetItemAttribute(shNode.GetItemParent(folderItemID), "SVProjectID"))
         jobNode.SetNodeReferenceID("SV1DSolverModel", modelNode.GetID())
-        shNode.SetItemParent(shNode.GetItemByDataNode(jobNode), folderItemID)
+        # The job node's item places it in its folder, and is excluded from the tree view.
+        jobItemID = shNode.CreateItem(shNode.CreateFolderItem(folderItemID, name), jobNode)
+        shNode.SetItemAttribute(jobItemID, slicer.vtkMRMLSubjectHierarchyConstants.GetSubjectHierarchyExcludeFromTreeAttributeName(), "1")
         logging.info(f"create_job: {name}, model={modelNode.GetName()}")
         return jobNode
+
+    @staticmethod
+    def get_job_folder(jobNode) -> int:
+        """The subject hierarchy folder of a job, holding its centerlines and results."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        return shNode.GetItemParent(shNode.GetItemByDataNode(jobNode))
+
+    @staticmethod
+    def get_job_name(jobNode) -> str:
+        """The name of a job: that of its folder."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        return shNode.GetItemName(SV1DSolverLogic.get_job_folder(jobNode))
 
     @staticmethod
     def get_job_model(jobNode):
@@ -891,7 +921,7 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
         svHomeLogic = slicer.util.getModuleLogic("SVHome")
         projectItemID = svHomeLogic.get_active_project_item_id()
         projectDirectory = svHomeLogic.get_project_directory(projectItemID) if projectItemID else ""
-        return os.path.join(projectDirectory, "ROMSimulations", jobNode.GetName()) if projectDirectory else ""
+        return os.path.join(projectDirectory, "ROMSimulations", SV1DSolverLogic.get_job_name(jobNode)) if projectDirectory else ""
 
     def compute_centerlines(self, jobNode):
         """Computes the centerlines of a job's model from its inlet cap to the other caps, split into
@@ -915,10 +945,10 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
 
         centerlinesNode = self.get_centerlines_node(jobNode)
         if centerlinesNode is None:
-            centerlinesNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", f"{jobNode.GetName()} centerlines")
+            centerlinesNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", f"{self.get_job_name(jobNode)} centerlines")
             centerlinesNode.CreateDefaultDisplayNodes()
             shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-            shNode.SetItemParent(shNode.GetItemByDataNode(centerlinesNode), shNode.GetItemByDataNode(jobNode))
+            shNode.SetItemParent(shNode.GetItemByDataNode(centerlinesNode), self.get_job_folder(jobNode))
             jobNode.SetNodeReferenceID("SV1DSolverCenterlines", centerlinesNode.GetID())
         centerlinesNode.SetAndObservePolyData(centerlines)
 
@@ -927,7 +957,7 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
             os.makedirs(simulationDirectory, exist_ok=True)
             slicer.util.saveNode(centerlinesNode, os.path.join(simulationDirectory, "centerlines.vtp"))
         logging.info(
-            f"compute_centerlines: {jobNode.GetName()}, model={modelNode.GetName()}, "
+            f"compute_centerlines: {self.get_job_name(jobNode)}, model={modelNode.GetName()}, "
             f"inletFaceID={inletFaceID}, outletFaceIDs={outletFaceIDs}"
         )
         return centerlinesNode
@@ -961,7 +991,7 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
             raise ValueError("Create the simulation files first.")
         for path in glob.glob(os.path.join(folder, "*branch*seg*_*.dat")):
             os.remove(path)
-        logging.info(f"solver_command: {jobNode.GetName()}, solver={solver}, folder={folder}")
+        logging.info(f"solver_command: {self.get_job_name(jobNode)}, solver={solver}, folder={folder}")
         return solver, [SOLVER_INPUT_NAME], folder
 
     def convert_results(self, jobNode, resultsFolder: str, convertFolder: str, fields: list[str], startTime: float,
@@ -985,7 +1015,7 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
             raise ValueError("No data names are selected to convert.")
         if projectToMesh and meshNode is None:
             raise ValueError("No mesh has been selected to project the results onto.")
-        jobName = jobNode.GetName()
+        jobName = self.get_job_name(jobNode)
         outputFolder = os.path.join(convertFolder, f"{jobName}-converted-results_1d")
         os.makedirs(outputFolder, exist_ok=True)
         # The centerlines Create Files saved in the job folder, in LPS as the model is.
@@ -1083,16 +1113,15 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
         logging.info(f"convert_results: {jobName}, {', '.join(fields)} from {startTime:g} to {stopTime:g} s, to {outputFolder}")
         return outputFolder
 
-    @staticmethod
-    def _get_results_node(jobNode, referenceRole: str, name: str):
-        """The model node a job's results are shown in, its referenceRole node reference, created under the job
-        if absent."""
+    def _get_results_node(self, jobNode, referenceRole: str, name: str):
+        """The model node a job's results are shown in, its referenceRole node reference, created in the job's
+        folder if absent."""
         resultsNode = jobNode.GetNodeReference(referenceRole)
         if resultsNode is None:
             resultsNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", name)
             resultsNode.CreateDefaultDisplayNodes()
             shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-            shNode.SetItemParent(shNode.GetItemByDataNode(resultsNode), shNode.GetItemByDataNode(jobNode))
+            shNode.SetItemParent(shNode.GetItemByDataNode(resultsNode), self.get_job_folder(jobNode))
             jobNode.SetNodeReferenceID(referenceRole, resultsNode.GetID())
         return resultsNode
 
@@ -1170,7 +1199,7 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
             result = create_solver_file(
                 model_order=1,
                 # svOneDSolver reads the name as one word and starts every results file with it.
-                model_name=re.sub(r"[^A-Za-z0-9_]+", "_", jobNode.GetName()),
+                model_name=re.sub(r"[^A-Za-z0-9_]+", "_", self.get_job_name(jobNode)),
                 output_directory=folder,
                 solver_output_file=SOLVER_INPUT_NAME,
                 surface_model=str(surface),
@@ -1198,7 +1227,7 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
             )
         if not result or not os.path.isfile(solverInput):
             raise case.CaseError(case._message("The solver input could not be written", errors))
-        logging.info(f"write_case: {jobNode.GetName()}, folder={folder}, {result.strip()}")
+        logging.info(f"write_case: {self.get_job_name(jobNode)}, folder={folder}, {result.strip()}")
         return folder
 
     @staticmethod
