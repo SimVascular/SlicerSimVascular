@@ -1365,12 +1365,14 @@ class SV1DSolverTest(ScriptedLoadableModuleTest):
         "main", "branch": cap face ID}); the centerlines are computed."""
         from SVModeling import SVModelingLogic, SVModelingTest
 
-        slicer.util.getModuleLogic("SVHome").create_new_project("project", self._tempDir())
+        projectItemID = slicer.util.getModuleLogic("SVHome").create_new_project("project", self._tempDir())
         groups = [
             SVModelingTest._circleGroup(SVModelingTest._straightPath(), "main"),
             SVModelingTest._circleGroup(self._path([(0, 10, 0), (8, 10, 0), (16, 10, 0)]), "branch", radius=1.0),
         ]
-        modelNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", "T")
+        # A model of the project, as a legacy job's model is looked up among them.
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        modelNode = SVModelingLogic().create_model("T", shNode.GetItemChildWithName(projectItemID, "Models"))
         SVModelingLogic().generate_polydata_model(modelNode, groups, 0)
         centers = self._capCenters(modelNode)
         self.assertEqual(len(centers), 3)
@@ -1571,6 +1573,7 @@ class SV1DSolverTest(ScriptedLoadableModuleTest):
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         jobsFolderItemID = shNode.GetItemParent(logic.get_job_folder(jobNode))
         copyNode = logic.read_legacy_job(folder / "copy.romsimjob", jobsFolderItemID)
+        self.assertIsNotNone(copyNode, "The job's model was not found among the project's models.")
 
         # The settings the file holds, Olufsen's and not Linear's.
         expected = logic.get_job_settings(jobNode)
