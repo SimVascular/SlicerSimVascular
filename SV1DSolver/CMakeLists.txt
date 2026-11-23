@@ -6,26 +6,26 @@ set(MODULE_PYTHON_SCRIPTS
   ${MODULE_NAME}.py
   ${MODULE_NAME}Lib/__init__.py
   ${MODULE_NAME}Lib/legacy_romsimjob_io.py
-  ${MODULE_NAME}Lib/svromsetup/results_1d.py
-  ${MODULE_NAME}Lib/svromsetup/__init__.py
-  ${MODULE_NAME}Lib/svromsetup/boundary_conditions.py
-  ${MODULE_NAME}Lib/svromsetup/case.py
-  ${MODULE_NAME}Lib/svmeshcomplete/__init__.py
-  ${MODULE_NAME}Lib/svmeshcomplete/cells.py
-  ${MODULE_NAME}Lib/svmeshcomplete/face_table.py
-  ${MODULE_NAME}Lib/svmeshcomplete/faces.py
-  ${MODULE_NAME}Lib/svmeshcomplete/io.py
-  ${MODULE_NAME}Lib/svmeshcomplete/mesh_complete.py
-  ${MODULE_NAME}Lib/svmeshcomplete/testing.py
-  ${MODULE_NAME}Lib/sv_rom_extract_results/__init__.py
-  ${MODULE_NAME}Lib/sv_rom_extract_results/extract_results.py
-  ${MODULE_NAME}Lib/sv_rom_extract_results/manage.py
-  ${MODULE_NAME}Lib/sv_rom_extract_results/node.py
-  ${MODULE_NAME}Lib/sv_rom_extract_results/parameters.py
-  ${MODULE_NAME}Lib/sv_rom_extract_results/post.py
-  ${MODULE_NAME}Lib/sv_rom_extract_results/segment.py
-  ${MODULE_NAME}Lib/sv_rom_extract_results/solver.py
-  ${MODULE_NAME}Lib/sv_rom_extract_results/vtk_functions.py
+  svromsetup/results_1d.py
+  svromsetup/__init__.py
+  svromsetup/boundary_conditions.py
+  svromsetup/case.py
+  svmeshcomplete/__init__.py
+  svmeshcomplete/cells.py
+  svmeshcomplete/face_table.py
+  svmeshcomplete/faces.py
+  svmeshcomplete/io.py
+  svmeshcomplete/mesh_complete.py
+  svmeshcomplete/testing.py
+  sv_rom_extract_results/__init__.py
+  sv_rom_extract_results/extract_results.py
+  sv_rom_extract_results/manage.py
+  sv_rom_extract_results/node.py
+  sv_rom_extract_results/parameters.py
+  sv_rom_extract_results/post.py
+  sv_rom_extract_results/segment.py
+  sv_rom_extract_results/solver.py
+  sv_rom_extract_results/vtk_functions.py
   )
 
 set(MODULE_PYTHON_RESOURCES

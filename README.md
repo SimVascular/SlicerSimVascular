@@ -51,9 +51,9 @@ at commit [`4a52c4b`](https://github.com/SimVascular/SlicerSimVascular/tree/4a52
 
 | Copied from | Copied to |
 | --- | --- |
-| [`SimVascularROM/svromsetup/boundary_conditions.py`, `case.py`](https://github.com/SimVascular/SlicerSimVascular/tree/4a52c4bbaa9a500f0012c8488331e9546a1abc74/SimVascularROM/svromsetup) | `SV1DSolver/SV1DSolverLib/svromsetup/` |
-| [`SimVascularMeshPrep/svmeshcomplete/`](https://github.com/SimVascular/SlicerSimVascular/tree/4a52c4bbaa9a500f0012c8488331e9546a1abc74/SimVascularMeshPrep/svmeshcomplete) | `SV1DSolver/SV1DSolverLib/svmeshcomplete/` |
-| [`Python/site-packages/sv_rom_extract_results/`](https://github.com/SimVascular/SimVascular/tree/b8c30d7d6194f16246ae9a435514cc55f6f6ab0b/Python/site-packages/sv_rom_extract_results) | `SV1DSolver/SV1DSolverLib/sv_rom_extract_results/` |
+| [`SimVascularROM/svromsetup/boundary_conditions.py`, `case.py`](https://github.com/SimVascular/SlicerSimVascular/tree/4a52c4bbaa9a500f0012c8488331e9546a1abc74/SimVascularROM/svromsetup) | `SV1DSolver/svromsetup/` |
+| [`SimVascularMeshPrep/svmeshcomplete/`](https://github.com/SimVascular/SlicerSimVascular/tree/4a52c4bbaa9a500f0012c8488331e9546a1abc74/SimVascularMeshPrep/svmeshcomplete) | `SV1DSolver/svmeshcomplete/` |
+| [`Python/site-packages/sv_rom_extract_results/`](https://github.com/SimVascular/SimVascular/tree/b8c30d7d6194f16246ae9a435514cc55f6f6ab0b/Python/site-packages/sv_rom_extract_results) | `SV1DSolver/sv_rom_extract_results/` |
 
 Changes made to the copies:
 
