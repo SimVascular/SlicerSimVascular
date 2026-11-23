@@ -775,12 +775,12 @@
        </widget>
       </item>
       <item row="0" column="1">
-       <widget class="ctkDirectoryButton" name="resultsDirDirectoryButton">
-        <property name="sizePolicy">
-         <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
-          <horstretch>0</horstretch>
-          <verstretch>0</verstretch>
-         </sizepolicy>
+       <widget class="ctkPathLineEdit" name="resultsDirPathLineEdit">
+        <property name="toolTip">
+         <string>The folder svOneDSolver wrote its results in.</string>
+        </property>
+        <property name="filters">
+         <set>ctkPathLineEdit::Dirs|ctkPathLineEdit::Drives|ctkPathLineEdit::NoDot|ctkPathLineEdit::NoDotDot</set>
         </property>
        </widget>
       </item>
@@ -792,12 +792,12 @@
        </widget>
       </item>
       <item row="1" column="1">
-       <widget class="ctkDirectoryButton" name="convertDirDirectoryButton">
-        <property name="sizePolicy">
-         <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
-          <horstretch>0</horstretch>
-          <verstretch>0</verstretch>
-         </sizepolicy>
+       <widget class="ctkPathLineEdit" name="convertDirPathLineEdit">
+        <property name="toolTip">
+         <string>The folder the converted results are written in.</string>
+        </property>
+        <property name="filters">
+         <set>ctkPathLineEdit::Dirs|ctkPathLineEdit::Drives|ctkPathLineEdit::NoDot|ctkPathLineEdit::NoDotDot</set>
         </property>
        </widget>
       </item>
@@ -865,7 +865,39 @@
           </widget>
          </item>
          <item row="1" column="1">
-          <widget class="qMRMLListWidget" name="dataMRMLListWidget"/>
+          <widget class="QListWidget" name="dataListWidget">
+           <property name="toolTip">
+            <string>The results to convert.</string>
+           </property>
+           <property name="selectionMode">
+            <enum>QAbstractItemView::MultiSelection</enum>
+           </property>
+           <item>
+            <property name="text">
+             <string>area</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>flow</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>pressure</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>wss</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>Re</string>
+            </property>
+           </item>
+          </widget>
          </item>
         </layout>
        </widget>
@@ -885,8 +917,22 @@
          </item>
          <item row="0" column="1">
           <widget class="qMRMLNodeComboBox" name="projectResultsToMeshMRMLNodeComboBox">
+           <property name="toolTip">
+            <string>The volume mesh of the job's model to project the results onto.</string>
+           </property>
            <property name="nodeTypes">
-            <stringlist notr="true"/>
+            <stringlist notr="true">
+             <string>vtkMRMLModelNode</string>
+            </stringlist>
+           </property>
+           <property name="addEnabled">
+            <bool>false</bool>
+           </property>
+           <property name="removeEnabled">
+            <bool>false</bool>
+           </property>
+           <property name="renameEnabled">
+            <bool>false</bool>
            </property>
            <property name="hideChildNodeTypes">
             <stringlist notr="true"/>
@@ -956,11 +1002,6 @@
    <header>ctkComboBox.h</header>
   </customwidget>
   <customwidget>
-   <class>ctkDirectoryButton</class>
-   <extends>QWidget</extends>
-   <header>ctkDirectoryButton.h</header>
-  </customwidget>
-  <customwidget>
    <class>ctkDoubleSpinBox</class>
    <extends>QWidget</extends>
    <header>ctkDoubleSpinBox.h</header>
@@ -974,11 +1015,6 @@
    <class>ctkPushButton</class>
    <extends>QPushButton</extends>
    <header>ctkPushButton.h</header>
-  </customwidget>
-  <customwidget>
-   <class>qMRMLListWidget</class>
-   <extends>QListView</extends>
-   <header>qMRMLListWidget.h</header>
   </customwidget>
   <customwidget>
    <class>qMRMLNodeComboBox</class>
@@ -1009,6 +1045,12 @@
      <y>61</y>
     </hint>
    </hints>
+  </connection>
+  <connection>
+   <sender>SV1DSolver</sender>
+   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
+   <receiver>projectResultsToMeshMRMLNodeComboBox</receiver>
+   <slot>setMRMLScene(vtkMRMLScene*)</slot>
   </connection>
  </connections>
 </ui>

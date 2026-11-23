@@ -6,16 +6,18 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import types
 from typing import Annotated
 
 import qt
 import numpy as np
 import vtk
-from vtk.util.numpy_support import numpy_to_vtk
+from vtk.util.numpy_support import numpy_to_vtk, vtk_to_numpy
 
-# The svromsetup and svmeshcomplete packages in SV1DSolverLib are copied from SlicerSimVascular (the changes are listed
-# in the README), where they import each other as top-level packages; their folder is put on the path for that.
+# The svromsetup and svmeshcomplete packages in SV1DSolverLib are copied from SlicerSimVascular, and
+# sv_rom_extract_results from SimVascular (the changes are listed in the README). They are top-level packages there,
+# so their folder is put on the path.
 _LIB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "SV1DSolverLib")
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
@@ -65,7 +67,7 @@ class SV1DSolver(ScriptedLoadableModule):
         ScriptedLoadableModule.__init__(self, parent)
         self.parent.title = _("SV1DSolver")
         self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular-Kitware")]
-        self.parent.dependencies = ["SVHome", "SVModeling"]
+        self.parent.dependencies = ["SVHome", "SVModeling", "SVMeshing"]
         self.parent.contributors = ["Kitware Inc."]
         self.parent.helpText = _("""
 Sets up, runs and reads back a 1D reduced-order blood flow simulation of an SVModeling model.
@@ -447,7 +449,8 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         return shNode.GetItemAttribute(projectItemID, "SVProjectID") if projectItemID else ""
 
     def onSVHomeParameterNodeModified(self, caller=None, event=None) -> None:
-        """Limits the job selector to the active project's jobs, selecting the first if none is."""
+        """Limits the job and mesh selectors to the active project's, selecting the first job if none is."""
+        self.ui.projectResultsToMeshMRMLNodeComboBox.addAttribute("vtkMRMLModelNode", "SVMesh", self._activeProjectID())
         comboBox = self.ui.jobMRMLNodeComboBox
         comboBox.addAttribute("vtkMRMLTextNode", "SV1DSolverJob", self._activeProjectID())
         if comboBox.currentNode() is None and comboBox.nodeCount():
@@ -463,7 +466,9 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self._populateInletCapComboBox()
             self._populateBoundaryConditionTable()
             self._updateCenterlinesStatus()
-            self.ui.resultsDirDirectoryButton.directory = self.logic.get_simulation_directory(jobNode) if jobNode else ""
+            # The run's own folder to read from, and no folder to write to until one is chosen.
+            self.ui.resultsDirPathLineEdit.currentPath = (self.logic.get_simulation_directory(jobNode) or "") if jobNode else ""
+            self.ui.convertDirPathLineEdit.currentPath = ""
             if jobNode:
                 self._restoreJobParameters(jobNode)
             self._updateTimeRange(resetStop=True)
@@ -719,15 +724,24 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         )
 
     def onConvertResults(self) -> None:
-        """Puts the selected job's results for the chosen times on its centerlines."""
+        """Converts the selected job's results as the Convert Results panel says."""
         jobNode = self._parameterNode.job
         if jobNode is None:
             return
         with slicer.util.tryWithErrorDisplay(_("Failed to convert the results."), waitCursor=True):
-            resultsNode = self.logic.convert_results(
-                jobNode, self.ui.startTimeDoubleSpinBox.value, self.ui.stopTimeDoubleSpinBox.value
+            outputFolder = self.logic.convert_results(
+                jobNode,
+                self.ui.resultsDirPathLineEdit.currentPath.strip(),
+                self.ui.convertDirPathLineEdit.currentPath.strip(),
+                [item.text() for item in self.ui.dataListWidget.selectedItems()],
+                self.ui.startTimeDoubleSpinBox.value,
+                self.ui.stopTimeDoubleSpinBox.value,
+                outletSegments=self.ui.segmentsComboBox.currentText == "Outlets",
+                projectToCenterlines=self.ui.projectResultsToCenterlineCheckBox.checked,
+                projectToMesh=self.ui.projectResultsToMeshCheckBox.checked,
+                meshNode=self.ui.projectResultsToMeshMRMLNodeComboBox.currentNode(),
             )
-            self.ui.statusLabel.text = _("Put the results on {node}.").format(node=resultsNode.GetName())
+            self.ui.statusLabel.text = _("Wrote the converted results to {folder}.").format(folder=outputFolder)
 
     def onCreateFiles(self) -> None:
         """Writes the selected job's case folder and solver input."""
@@ -951,53 +965,149 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
         logging.info(f"solver_command: {jobNode.GetName()}, solver={solver}, folder={folder}")
         return solver, [SOLVER_INPUT_NAME], folder
 
-    def convert_results(self, jobNode, startTime: float, stopTime: float):
-        """Puts a job's flow and pressure at the saved times from startTime to stopTime on its centerlines,
-        as flow_<time> and pressure_<time> point arrays, and returns the model node holding them: "<job>
-        results" under the job, its SV1DSolverResults node reference, replaced on each conversion."""
-        folder = self.get_simulation_directory(jobNode)
-        centerlinesNode = self.get_centerlines_node(jobNode)
-        if centerlinesNode is None:
-            raise ValueError("Calculate the centerlines first.")
-        fieldResults = {field: solverResults.read_results(folder, field) for field in ("flow", "pressure")} if folder else {}
-        if not fieldResults or not all(fieldResults.values()):
-            raise ValueError("Run the simulation first.")
+    def convert_results(self, jobNode, resultsFolder: str, convertFolder: str, fields: list[str], startTime: float,
+                        stopTime: float, outletSegments: bool = True, projectToCenterlines: bool = False,
+                        projectToMesh: bool = False, meshNode=None) -> str:
+        """Converts the fields ("area", "flow", "pressure", "wss", "Re") of the run in resultsFolder from startTime
+        to stopTime into <convertFolder>/<job>-converted-results_1d (see svromsetup.results_1d), and returns
+        that folder: a CSV per field over the outlet segments, or all with outletSegments unset, and <job>.npy.
 
-        timeStep, saveFrequency = solverResults.read_solver_options(os.path.join(folder, SOLVER_INPUT_NAME))
-        anySegment = next(iter(next(iter(fieldResults["flow"].values())).values()))
-        times = solverResults.saved_times(anySegment.shape[1], timeStep, saveFrequency)
-        # Within half a step, so that a time typed to fewer decimals than it has still counts.
-        tolerance = timeStep / 2
-        timeIndices = np.flatnonzero((times >= startTime - tolerance) & (times <= stopTime + tolerance))
-        if len(timeIndices) == 0:
-            raise ValueError(f"No results were saved from {startTime:g} to {stopTime:g} s.")
-        reader = vtk.vtkXMLPolyDataReader()
-        reader.SetFileName(os.path.join(folder, "1d_model.vtp"))
-        reader.Update()
-        arrays = solverResults.project_to_centerlines(
-            centerlinesNode.GetPolyData(), reader.GetOutput(), fieldResults, timeIndices, times[timeIndices]
-        )
+        With projectToCenterlines, also <job>.vtp, the job's centerlines with <field>_<time> point arrays, shown in
+        "<job> results" under the job (its SV1DSolverResults node reference). With projectToMesh, also <job>.vtu,
+        the volume of meshNode (an SVMeshing mesh of the job's model) with the same arrays and a velocity per flow,
+        shown in "<job> 3D results" (SV1DSolverMeshResults). Both nodes are replaced on each conversion."""
+        if not resultsFolder:
+            raise ValueError("No results directory has been set.")
+        if not convertFolder:
+            raise ValueError("No convert directory has been set.")
+        if stopTime < startTime:
+            raise ValueError("The stop time must be larger than the start time.")
+        if not fields:
+            raise ValueError("No data names are selected to convert.")
+        if projectToMesh and meshNode is None:
+            raise ValueError("No mesh has been selected to project the results onto.")
+        jobName = jobNode.GetName()
+        outputFolder = os.path.join(convertFolder, f"{jobName}-converted-results_1d")
+        os.makedirs(outputFolder, exist_ok=True)
+        # The centerlines Create Files saved in the job folder, in LPS as the model is.
+        centerlinesFile = os.path.join(self.get_simulation_directory(jobNode) or "", case.CENTERLINES_NAME)
+        if (projectToCenterlines or projectToMesh) and not os.path.isfile(centerlinesFile):
+            raise ValueError("Create the simulation files first.")
+        rasToLps = vtk.vtkTransform()
+        rasToLps.SetMatrix(ras_to_lps_matrix())
 
-        polyData = vtk.vtkPolyData()
-        polyData.DeepCopy(centerlinesNode.GetPolyData())
-        for name, values in arrays.items():
-            array = numpy_to_vtk(np.ascontiguousarray(values), deep=1)
-            array.SetName(name)
-            polyData.GetPointData().AddArray(array)
-        resultsNode = jobNode.GetNodeReference("SV1DSolverResults")
+        with tempfile.TemporaryDirectory() as meshFolder:
+            volumeFile = wallsFile = None
+            if projectToMesh:
+                if meshNode.GetNodeReference("SVMeshingSource") is not self.get_job_model(jobNode):
+                    raise ValueError(f"{meshNode.GetName()} is not a mesh of the job's model.")
+                volumeNode = slicer.util.getModuleLogic("SVMeshing").get_mesh_volume_node(meshNode)
+                if volumeNode is None:
+                    raise ValueError(f"{meshNode.GetName()} has no volume mesh.")
+                wallFaceIDs = [faceID for faceID, face in getModelFaceSettings(meshNode).items() if face["type"] == "wall"]
+                if not wallFaceIDs:
+                    raise ValueError(f"{meshNode.GetName()} has no wall faces.")
+
+                # The volume and its wall faces, in LPS as the centerlines are.
+                volumeFilter = vtk.vtkTransformFilter()
+                volumeFilter.SetTransform(rasToLps)
+                volumeFilter.SetInputData(volumeNode.GetMesh())
+                volumeFilter.Update()
+                volume = volumeFilter.GetOutput()
+                volumeFile = os.path.join(meshFolder, "mesh-complete.mesh.vtu")
+                volumeWriter = vtk.vtkXMLUnstructuredGridWriter()
+                volumeWriter.SetFileName(volumeFile)
+                volumeWriter.SetInputData(volume)
+                volumeWriter.Write()
+
+                surfaceFilter = vtk.vtkTransformPolyDataFilter()
+                surfaceFilter.SetTransform(rasToLps)
+                surfaceFilter.SetInputData(meshNode.GetPolyData())
+                surfaceFilter.Update()
+                surface = surfaceFilter.GetOutput()
+                faceIDs = vtk_to_numpy(surface.GetCellData().GetArray("ModelFaceID"))
+                wallCellIDs = vtk.vtkIdList()
+                for cellID in np.flatnonzero(np.isin(faceIDs, wallFaceIDs)):
+                    wallCellIDs.InsertNextId(int(cellID))
+                extractor = vtk.vtkExtractCells()
+                extractor.SetInputData(surface)
+                extractor.SetCellList(wallCellIDs)
+                geometryFilter = vtk.vtkGeometryFilter()
+                geometryFilter.SetInputConnection(extractor.GetOutputPort())
+                geometryFilter.Update()
+                walls = geometryFilter.GetOutput()
+                # Each wall point's GlobalNodeID: the 1-based ID of the volume point at the same place.
+                locator = vtk.vtkPointLocator()
+                locator.SetDataSet(volume)
+                locator.BuildLocator()
+                globalNodeIDs = np.array(
+                    [locator.FindClosestPoint(walls.GetPoint(pointID)) + 1 for pointID in range(walls.GetNumberOfPoints())]
+                )
+                globalNodeIDArray = numpy_to_vtk(globalNodeIDs, deep=1, array_type=vtk.VTK_INT)
+                globalNodeIDArray.SetName("GlobalNodeID")
+                walls.GetPointData().AddArray(globalNodeIDArray)
+                wallsFile = os.path.join(meshFolder, "walls_combined.vtp")
+                wallsWriter = vtk.vtkXMLPolyDataWriter()
+                wallsWriter.SetFileName(wallsFile)
+                wallsWriter.SetInputData(walls)
+                wallsWriter.Write()
+
+            solverResults.convert(
+                resultsFolder, SOLVER_INPUT_NAME, outputFolder, jobName, fields, startTime, stopTime, outletSegments,
+                centerlinesFile if projectToCenterlines or projectToMesh else None, volumeFile, wallsFile,
+            )
+
+        if projectToCenterlines:
+            reader = vtk.vtkXMLPolyDataReader()
+            reader.SetFileName(os.path.join(outputFolder, f"{jobName}.vtp"))
+            # Back from LPS to the scene's RAS, the section normals with the points.
+            transformFilter = vtk.vtkTransformFilter()
+            transformFilter.SetTransform(rasToLps)
+            transformFilter.TransformAllInputVectorsOn()
+            transformFilter.SetInputConnection(reader.GetOutputPort())
+            transformFilter.Update()
+            resultsNode = self._get_results_node(jobNode, "SV1DSolverResults", f"{jobName} results")
+            resultsNode.SetAndObservePolyData(transformFilter.GetPolyDataOutput())
+            self._show_results(resultsNode, fields)
+        if projectToMesh:
+            reader = vtk.vtkXMLUnstructuredGridReader()
+            reader.SetFileName(os.path.join(outputFolder, f"{jobName}.vtu"))
+            # Back to RAS, the velocities with the points.
+            transformFilter = vtk.vtkTransformFilter()
+            transformFilter.SetTransform(rasToLps)
+            transformFilter.TransformAllInputVectorsOn()
+            transformFilter.SetInputConnection(reader.GetOutputPort())
+            transformFilter.Update()
+            meshResultsNode = self._get_results_node(jobNode, "SV1DSolverMeshResults", f"{jobName} 3D results")
+            meshResultsNode.SetAndObserveMesh(transformFilter.GetOutput())
+            self._show_results(meshResultsNode, fields)
+        logging.info(f"convert_results: {jobName}, {', '.join(fields)} from {startTime:g} to {stopTime:g} s, to {outputFolder}")
+        return outputFolder
+
+    @staticmethod
+    def _get_results_node(jobNode, referenceRole: str, name: str):
+        """The model node a job's results are shown in, its referenceRole node reference, created under the job
+        if absent."""
+        resultsNode = jobNode.GetNodeReference(referenceRole)
         if resultsNode is None:
-            resultsNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", f"{jobNode.GetName()} results")
+            resultsNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", name)
             resultsNode.CreateDefaultDisplayNodes()
             shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
             shNode.SetItemParent(shNode.GetItemByDataNode(resultsNode), shNode.GetItemByDataNode(jobNode))
-            jobNode.SetNodeReferenceID("SV1DSolverResults", resultsNode.GetID())
-        resultsNode.SetAndObservePolyData(polyData)
+            jobNode.SetNodeReferenceID(referenceRole, resultsNode.GetID())
+        return resultsNode
+
+    @staticmethod
+    def _show_results(resultsNode, fields: list[str]) -> None:
+        """Colors resultsNode by the last time's array of pressure, or of the first field without it."""
+        shownField = "pressure" if "pressure" in fields else fields[0]
+        pointData = resultsNode.GetMesh().GetPointData()
+        names = [pointData.GetArrayName(index) for index in range(pointData.GetNumberOfArrays())]
         displayNode = resultsNode.GetDisplayNode()
-        displayNode.SetActiveScalar(f"pressure_{times[timeIndices[-1]]:.6g}", vtk.vtkAssignAttribute.POINT_DATA)
+        displayNode.SetActiveScalar([name for name in names if name.startswith(f"{shownField}_")][-1],
+                                    vtk.vtkAssignAttribute.POINT_DATA)
         displayNode.SetAndObserveColorNodeID("vtkMRMLColorTableNodeRainbow")
         displayNode.SetScalarVisibility(True)
-        logging.info(f"convert_results: {jobNode.GetName()}, {len(timeIndices)} times from {startTime:g} to {stopTime:g} s")
-        return resultsNode
 
     @staticmethod
     def get_centerlines_node(jobNode):

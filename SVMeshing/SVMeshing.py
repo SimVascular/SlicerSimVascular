@@ -1106,6 +1106,11 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
         folderItemID = shNode.GetItemChildWithName(parentItemID, meshName) if parentItemID else 0
         return self._find_mesh_node(folderItemID, "surface") if folderItemID else None
 
+    def get_mesh_volume_node(self, meshNode):
+        """The volume node of the mesh whose surface node is meshNode, or None if it has no volume."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        return self._find_mesh_node(shNode.GetItemParent(shNode.GetItemByDataNode(meshNode)), "volume")
+
     @staticmethod
     def _find_mesh_node(folderItemID: int, role: str):
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()

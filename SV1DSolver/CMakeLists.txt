@@ -16,6 +16,15 @@ set(MODULE_PYTHON_SCRIPTS
   ${MODULE_NAME}Lib/svmeshcomplete/io.py
   ${MODULE_NAME}Lib/svmeshcomplete/mesh_complete.py
   ${MODULE_NAME}Lib/svmeshcomplete/testing.py
+  ${MODULE_NAME}Lib/sv_rom_extract_results/__init__.py
+  ${MODULE_NAME}Lib/sv_rom_extract_results/extract_results.py
+  ${MODULE_NAME}Lib/sv_rom_extract_results/manage.py
+  ${MODULE_NAME}Lib/sv_rom_extract_results/node.py
+  ${MODULE_NAME}Lib/sv_rom_extract_results/parameters.py
+  ${MODULE_NAME}Lib/sv_rom_extract_results/post.py
+  ${MODULE_NAME}Lib/sv_rom_extract_results/segment.py
+  ${MODULE_NAME}Lib/sv_rom_extract_results/solver.py
+  ${MODULE_NAME}Lib/sv_rom_extract_results/vtk_functions.py
   )
 
 set(MODULE_PYTHON_RESOURCES
