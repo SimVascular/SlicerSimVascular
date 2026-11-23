@@ -1845,7 +1845,8 @@ class SVModelingLogic(ScriptedLoadableModuleLogic):
         )
 
     def cut_by_plane(self, modelNode, planeNode, keepAbove: bool) -> None:
-        """Keeps the part of the model above planeNode (keepAbove) or below it, then fills the openings
+        """Keeps the part of the model behind planeNode (keepAbove), opposite its normal, or in front of it, where its
+        normal points, then fills the openings
         smaller than vtkFillHolesFilter's default hole size. Each fill joins the face of the cells
         nearest to it. Faces left without cells are removed; the others are kept."""
         surface, faces = self._get_surface_and_faces(modelNode)

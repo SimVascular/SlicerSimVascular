@@ -1069,20 +1069,20 @@ Press "S" outside of any face to deselect all faces.</string>
              <item row="3" column="0" colspan="2">
               <widget class="ctkPushButton" name="keepAbovePushButton">
                <property name="toolTip">
-                <string>Cuts the model with the plane and keeps the part above it.</string>
+                <string>Cuts the model with the plane and keeps the part behind it, opposite the plane's normal arrow.</string>
                </property>
                <property name="text">
-                <string>Cut - Keep Above</string>
+                <string>Cut - Keep Behind</string>
                </property>
               </widget>
              </item>
              <item row="4" column="0" colspan="2">
               <widget class="ctkPushButton" name="keepBelowPushButton">
                <property name="toolTip">
-                <string>Cuts the model with the plane and keeps the part below it.</string>
+                <string>Cuts the model with the plane and keeps the part in front of it, where the plane's normal arrow points.</string>
                </property>
                <property name="text">
-                <string>Cut - Keep Below</string>
+                <string>Cut - Keep In Front</string>
                </property>
               </widget>
              </item>
