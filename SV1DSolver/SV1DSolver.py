@@ -1,5 +1,6 @@
 import glob
 import importlib
+import importlib.util
 import json
 import logging
 import os
@@ -44,9 +45,7 @@ from svromsetup import results_1d as solverResults
 
 # svOneDSolver's input file, written in the job's simulation folder.
 SOLVER_INPUT_NAME = "solver_1d.in"
-# Pinned, since svromutils is called by its argument names.
-SVROMUTILS_REQUIREMENT = "svromutils==0.1.2"
-# For adaptive meshing. From 2.5.0 it needs only numpy and scipy (earlier versions also need pyDOE).
+SVROMUTILS_REQUIREMENT = "svromutils==0.1.2" # For adaptive meshing
 PWLF_REQUIREMENT = "pwlf==2.7.0"
 # Where svOneDSolver is installed from, and the QSettings key of a solver path the user gives.
 INSTALLERS_URL = "https://simtk.org/frs/?group_id=188"
@@ -1204,49 +1203,37 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
 
     @staticmethod
     def import_svromutils() -> None:
-        """Makes svromutils importable, installing it from PyPI if the user agrees.
-
-        It is installed without its declared dependencies (numpy, scipy, vtk, vmtk), which would replace
-        Slicer's own. It imports vmtk.vtkvmtk at the top but uses it only to compute centerlines, which
-        SV1DSolver computes with sv.vmtk instead, so an empty module stands in for VMTK when it is absent.
-        """
+        """Makes svromutils importable, installing it if the user agrees. It imports vmtk.vtkvmtk but uses it only
+        for centerlines, which come from sv.vmtk, so an empty module stands in when vtkvmtk cannot be imported."""
         try:
-            import vmtk  # noqa: F401
+            from vmtk import vtkvmtk  # noqa: F401
         except ImportError:
             package = types.ModuleType("vmtk")
             package.__path__ = []
             package.vtkvmtk = types.ModuleType("vmtk.vtkvmtk")
             sys.modules["vmtk"] = package
             sys.modules["vmtk.vtkvmtk"] = package.vtkvmtk
-        try:
-            import svromutils  # noqa: F401
-            return
-        except ImportError:
-            pass
-        if not slicer.util.confirmOkCancelDisplay(
-            _("Writing the solver input needs svromutils, which is not installed. Install it from PyPI now?")
-        ):
-            raise RuntimeError("svromutils is not installed.")
-        slicer.util.pip_install(f"--no-deps {SVROMUTILS_REQUIREMENT}")
-        importlib.invalidate_caches()
+        # Only a missing package is offered for install, so that any other failure to import it shows as it is.
+        if importlib.util.find_spec("svromutils") is None:
+            if not slicer.util.confirmOkCancelDisplay(
+                _("Writing the solver input needs svromutils. Install it now?")
+            ):
+                raise RuntimeError("svromutils is not installed.")
+            slicer.util.pip_install(f"--no-deps {SVROMUTILS_REQUIREMENT}")
+            importlib.invalidate_caches()
         import svromutils  # noqa: F401
 
     @staticmethod
     def import_pwlf() -> None:
-        """Makes pwlf importable, installing it from PyPI if the user agrees. svromutils places adaptive
-        mesh segments with it, and without it quietly spaces them evenly. Its dependencies, numpy and scipy,
-        are Slicer's own, so it is installed without them."""
-        try:
-            import pwlf  # noqa: F401
-            return
-        except ImportError:
-            pass
-        if not slicer.util.confirmOkCancelDisplay(
-            _("Adaptive meshing needs pwlf, which is not installed. Install it from PyPI now?")
-        ):
-            raise RuntimeError("Adaptive meshing needs pwlf.")
-        slicer.util.pip_install(f"--no-deps {PWLF_REQUIREMENT}")
-        importlib.invalidate_caches()
+        """Makes pwlf, which svromutils uses for adaptive meshing, importable, installing it if the user agrees."""
+        # Only a missing package is offered for install, so that any other failure to import it shows as it is.
+        if importlib.util.find_spec("pwlf") is None:
+            if not slicer.util.confirmOkCancelDisplay(
+                _("Adaptive meshing needs pwlf. Install it now?")
+            ):
+                raise RuntimeError("Adaptive meshing needs pwlf.")
+            slicer.util.pip_install(f"--no-deps {PWLF_REQUIREMENT}")
+            importlib.invalidate_caches()
         import pwlf  # noqa: F401
 
 #
