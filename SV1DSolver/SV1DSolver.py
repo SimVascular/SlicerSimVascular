@@ -45,8 +45,8 @@ from svromsetup import results_1d as solverResults
 
 # svOneDSolver's input file, written in the job's simulation folder.
 SOLVER_INPUT_NAME = "solver_1d.in"
-SVROMUTILS_REQUIREMENT = "svromutils==0.1.2" # For adaptive meshing
-PWLF_REQUIREMENT = "pwlf==2.7.0"
+SVROMUTILS_REQUIREMENT = "svromutils==0.1.2"
+PWLF_REQUIREMENT = "pwlf==2.7.0"  # For adaptive meshing
 # Where svOneDSolver is installed from, and the QSettings key of a solver path the user gives.
 INSTALLERS_URL = "https://simtk.org/frs/?group_id=188"
 SOLVER_PATH_SETTING = "SV1DSolver/SolverPath"
@@ -95,7 +95,7 @@ Sets up, runs and reads back a 1D reduced-order blood flow simulation of an SVMo
 @parameterNodeWrapper
 class SV1DSolverParameterNode:
     """The panel's state: the selected job and its simulation settings, which are copied to and from the
-    job (see SV1DSolverLogic.get_job_parameters). Defaults are SimVascular's; lengths are in the model's mm."""
+    job (see SV1DSolverLogic.get_job_parameters). Lengths are in the model's mm."""
 
     job: vtkMRMLTextNode
     elementSize: float = 1.0
@@ -782,7 +782,7 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
     def getParameterNode(self):
         return SV1DSolverParameterNode(super().getParameterNode())
 
-    # A job is a text node in a project's ROMSimulations folder, as a SimVascular ROM job is. Its text is
+    # A job is a text node in a project's ROMSimulations folder. Its text is
     # unused: it holds its project (SV1DSolverJob), model, inlet, settings and centerlines as attributes
     # and node references, and its centerlines are shown under it in the data tree.
 
@@ -1118,7 +1118,7 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
         """Writes a job's case folder, its simulation folder, and returns it: the centerlines, the model's
         surface and one file per face under mesh-complete (svromutils names the outlets from them), the
         boundary condition files, and svOneDSolver's input with the 1D mesh, written by svromutils from the
-        job's settings. Files are written in LPS, as Slicer saves models and SimVascular reads them."""
+        job's settings. Files are written in LPS, the frame Slicer saves models in."""
         folder = self.get_simulation_directory(jobNode)
         if not folder:
             raise ValueError("Save the project first: the simulation files go in its folder.")
@@ -1242,16 +1242,342 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
 
 
 class SV1DSolverTest(ScriptedLoadableModuleTest):
-    """
-    This is the test case for your scripted module.
-    Uses ScriptedLoadableModuleTest base class, available at:
-    https://github.com/Slicer/Slicer/blob/main/Base/Python/slicer/ScriptedLoadableModule.py
-    """
+    """Tests of the libraries SV1DSolver calls: svromsetup, svmeshcomplete, sv.vmtk's centerlines, svromutils and
+    pwlf, and sv_rom_extract_results. svOneDSolver is not run: its output is written by _writeSolverOutput, in its
+    file format, with values the conversion can be checked against."""
 
     def setUp(self):
-        """Do whatever is needed to reset the state - typically a scene clear will be enough."""
         slicer.mrmlScene.Clear()
+        self._installPackages()
 
     def runTest(self):
-        """Run as few or as many tests as needed here."""
-        self.setUp()
+        for test in (
+            self.test_coronary_cort,
+            self.test_case_surfaces,
+            self.test_centerlines,
+            self.test_write_case,
+            self.test_convert,
+            self.test_convert_to_mesh,
+        ):
+            self.setUp()
+            test()
+
+    @staticmethod
+    def _installPackages() -> None:
+        """Installs svromutils and pwlf if they are missing, without asking."""
+        for module, requirement in (("svromutils", SVROMUTILS_REQUIREMENT), ("pwlf", PWLF_REQUIREMENT)):
+            if importlib.util.find_spec(module) is None:
+                slicer.util.pip_install(f"--no-deps {requirement}")
+        importlib.invalidate_caches()
+        SV1DSolverLogic.import_svromutils()
+
+    def _tempDir(self) -> str:
+        # Removed after the tests; the converter's log file may still be open, so errors are ignored.
+        path = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, path, True)
+        return path
+
+    @staticmethod
+    def _path(points):
+        """A Kochanek path through points with 101 path points."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        pathLogic = slicer.util.getModuleLogic("SVPathPlanning")
+        pathNode = pathLogic.create_path("path", 2, "Total Number", 101, shNode.GetSceneItemID())
+        for point in points:
+            pathNode.AddControlPoint(*point)
+        pathLogic.recompute_path_if_needed(pathNode)
+        return pathNode
+
+    @staticmethod
+    def _capCenters(modelNode) -> dict:
+        """{cap face ID: center} of a model's caps."""
+        from SVModeling import SVModelingTest
+
+        return {faceID: SVModelingTest._faceCellCenters(modelNode, faceID).mean(axis=0) for faceID in SV1DSolverLogic.get_caps(modelNode)}
+
+    def _tJob(self):
+        """A job in a new project simulating a T: a main vessel of radius 2 along A from y = 2 to 18, and a branch
+        of radius 1 along R from inside it to x = 14.4, at y = 10. The inlet is the main vessel's cap at y = 2, with
+        a steady inflow; the main outlet is a coronary and the branch outlet an RCR. Returns (job node, {"inlet",
+        "main", "branch": cap face ID}); the centerlines are computed."""
+        from SVModeling import SVModelingLogic, SVModelingTest
+
+        slicer.util.getModuleLogic("SVHome").create_new_project("project", self._tempDir())
+        groups = [
+            SVModelingTest._circleGroup(SVModelingTest._straightPath(), "main"),
+            SVModelingTest._circleGroup(self._path([(0, 10, 0), (8, 10, 0), (16, 10, 0)]), "branch", radius=1.0),
+        ]
+        modelNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", "T")
+        SVModelingLogic().generate_polydata_model(modelNode, groups, 0)
+        centers = self._capCenters(modelNode)
+        self.assertEqual(len(centers), 3)
+        caps = {
+            "inlet": min(centers, key=lambda faceID: centers[faceID][1]),
+            "main": max(centers, key=lambda faceID: centers[faceID][1]),
+            "branch": max(centers, key=lambda faceID: centers[faceID][0]),
+        }
+
+        logic = SV1DSolverLogic()
+        jobNode = logic.create_job("T job", modelNode)
+        logic.set_inlet_face_id(jobNode, caps["inlet"])
+        logic.set_boundary_condition(jobNode, caps["inlet"], bcs.Inflow.steady(5.0))
+        logic.set_boundary_condition(jobNode, caps["branch"], bcs.RCR(100.0, 1.0e-4, 1000.0))
+        logic.set_boundary_condition(jobNode, caps["main"], self._coronary())
+        logic.set_job_parameters(jobNode, {"numTimeSteps": 100, "timeStepSize": 0.001, "numTimeStepsSavingData": 10})
+        logic.compute_centerlines(jobNode)
+        return jobNode, caps
+
+    @staticmethod
+    def _coronary(points: int = 3) -> bcs.Coronary:
+        times = tuple(np.linspace(0.0, 1.0, points))
+        return bcs.Coronary(1.28e3, 2.6e-5, 2.09e3, 2.14e-4, 6.4e2, 0.9, 2.0, times,
+                            tuple(1.0e4 * np.sin(np.pi * t) for t in times), "pim.dat")
+
+    @staticmethod
+    def _readSolverInput(path: str) -> dict:
+        """A solver input file's MODEL name, SOLVEROPTIONS (time step, save frequency, steps), NODE coordinates by
+        ID, SEGMENT tokens by name, and DATATABLE rows by name."""
+        found = {"nodes": {}, "segments": {}, "tables": {}}
+        table = None
+        with open(path) as file:
+            for line in file:
+                tokens = line.split()
+                if not tokens:
+                    continue
+                if table is not None:
+                    if tokens[0] == "ENDDATATABLE":
+                        table = None
+                    else:
+                        found["tables"][table].append([float(value) for value in tokens])
+                elif tokens[0] == "MODEL":
+                    found["model"] = tokens[1]
+                elif tokens[0] == "SOLVEROPTIONS":
+                    found["options"] = (float(tokens[1]), int(tokens[2]), int(tokens[3]))
+                elif tokens[0] == "NODE":
+                    found["nodes"][tokens[1]] = np.array([float(value) for value in tokens[2:5]])
+                elif tokens[0] == "SEGMENT":
+                    found["segments"][tokens[1]] = tokens
+                elif tokens[0] == "DATATABLE":
+                    table = tokens[1]
+                    found["tables"][table] = []
+        return found
+
+    @staticmethod
+    def _fakeFlow(branch: int, column: int) -> float:
+        return 1.0 + branch + column
+
+    def _writeSolverOutput(self, folder: str) -> dict:
+        """Writes svOneDSolver's flow and pressure files for the solver input in folder, as it writes them: per
+        segment, <model><segment>_<field>.dat, a row per node and a column per saved step from time 0. A branch's
+        flow is _fakeFlow, and its pressure at column c is c plus the node's fraction of the branch's length in
+        1d_model.vtp. Returns {"columns": the saved step count, "branches": {segment: branch}}."""
+        solverInput = self._readSolverInput(os.path.join(folder, SOLVER_INPUT_NAME))
+        timeStep, saveFrequency, steps = solverInput["options"]
+        columns = steps // saveFrequency + 1
+        reader = vtk.vtkXMLPolyDataReader()
+        reader.SetFileName(os.path.join(folder, "1d_model.vtp"))
+        reader.Update()
+        branchIDs = vtk_to_numpy(reader.GetOutput().GetPointData().GetArray("BranchId"))
+        paths = vtk_to_numpy(reader.GetOutput().GetPointData().GetArray("Path"))
+        branches = {}
+        for name, tokens in solverInput["segments"].items():
+            branch, segment = (int(number) for number in re.findall(r"\d+", name)[-2:])
+            branches[name] = branch
+            branchPath = paths[branchIDs == branch]
+            nodes = int(tokens[4]) + 1
+            fractions = np.linspace(branchPath[segment], branchPath[segment + 1], nodes) / branchPath[-1]
+            for field, values in (
+                ("flow", [[self._fakeFlow(branch, column) for column in range(columns)] for _ in fractions]),
+                ("pressure", [[column + fraction for column in range(columns)] for fraction in fractions]),
+            ):
+                with open(os.path.join(folder, f"{solverInput['model']}{name}_{field}.dat"), "w") as file:
+                    file.writelines(" ".join(repr(float(value)) for value in row) + "\n" for row in values)
+        return {"columns": columns, "branches": branches, "times": [column * saveFrequency * timeStep for column in range(columns)]}
+
+    def test_coronary_cort(self):
+        """A coronary's constants written to cort.dat give its values back through svromutils' reader."""
+        from svromutils.io_1d import read_variable_outflow_bcs
+
+        self.delayDisplay("Writing and reading cort.dat")
+        coronary, other = self._coronary(), self._coronary(points=5)
+        # Saved with the job and read back unchanged.
+        self.assertEqual(bcs.from_json(bcs.to_json({3: coronary}))[3], coronary)
+
+        # Two outlets with different pressure point counts, read by svromutils as it reads them for svOneDSolver.
+        folder = self._tempDir()
+        bcs.write_cort(os.path.join(folder, "cort.dat"), {"cap_a": coronary, "cap_b": other})
+        params = types.SimpleNamespace(outflow_bc_type=["cort.dat"], outflow_bc_file=folder)
+        read, _kinds = read_variable_outflow_bcs(params)
+        self.assertEqual(set(read), {"cap_a", "cap_b"})
+        # svromutils recovers the values from the constants, and the pressure is respread and scaled.
+        for name, written in (("cap_a", coronary), ("cap_b", other)):
+            values = read[name]["var"]
+            for key, expected in (("Ra1", written.Ra), ("Ca", written.Ca), ("Ra2", written.Ram), ("Cc", written.Cim), ("Rv1", written.Rv)):
+                self.assertAlmostEqual(values[key] / expected, 1.0, places=9)
+            np.testing.assert_allclose(read[name]["time"], np.array(written.time) * written.pim_period / written.time[-1])
+            np.testing.assert_allclose(read[name]["pressure"], np.array(written.pressure) * written.pim_scaling)
+        self.delayDisplay("Test passed")
+
+    def test_case_surfaces(self):
+        """Faces with a type are written by name whatever the name, and only the caps."""
+        from SVModeling import SVModelingTest
+        from svmeshcomplete.face_table import FaceTableError
+
+        self.delayDisplay("Writing the case surfaces")
+        modelNode, _pathNode = SVModelingTest()._vesselModel()
+        surface = modelNode.GetPolyData()
+        kinds = {1: "wall", 2: "cap", 3: "cap"}
+        folder = self._tempDir()
+        # Names without a cap_ or wall_ prefix; only the caps get a file.
+        case.write_surfaces(surface, {1: "aorta", 2: "inlet", 3: "outlet"}, folder, "ModelFaceID", kinds=kinds)
+        written = sorted(os.listdir(os.path.join(folder, case.MESH_COMPLETE_DIR_NAME, "mesh-surfaces")))
+        self.assertEqual(written, ["inlet.vtp", "outlet.vtp"])
+        # A name that is not a safe file name.
+        with self.assertRaises(FaceTableError):
+            case.write_surfaces(surface, {1: "aorta", 2: "in let", 3: "outlet"}, folder, "ModelFaceID", kinds=kinds)
+        # A cap svromutils would take for a wall.
+        with self.assertRaises(case.CaseError):
+            case.write_surfaces(surface, {1: "aorta", 2: "wall_in", 3: "outlet"}, folder, "ModelFaceID", kinds=kinds)
+        # A face with neither a type nor a prefix.
+        with self.assertRaises(FaceTableError):
+            case.write_surfaces(surface, {1: "aorta", 2: "inlet", 3: "outlet"}, folder, "ModelFaceID", kinds={2: "cap", 3: "cap"})
+        self.delayDisplay("Test passed")
+
+    def test_centerlines(self):
+        """The centerlines of a T carry the arrays svromutils and sv_rom_extract_results read."""
+        self.delayDisplay("Computing the centerlines of a T")
+        jobNode, _caps = self._tJob()
+        pointData = SV1DSolverLogic.get_centerlines_node(jobNode).GetPolyData().GetPointData()
+        for name in ("BranchId", "Path", "BifurcationId", "CenterlineId", "CenterlineSectionArea", "CenterlineSectionNormal"):
+            self.assertIsNotNone(pointData.GetArray(name), name)
+        # The main vessel splits into two branches at the T, beside the side branch.
+        self.assertEqual(sorted(set(vtk_to_numpy(pointData.GetArray("BranchId")).tolist()) - {-1}), [0, 1, 2])
+        self.assertGreaterEqual(vtk_to_numpy(pointData.GetArray("BifurcationId")).max(), 0)
+        self.delayDisplay("Test passed")
+
+    def test_write_case(self):
+        """svromutils writes the solver input with each outlet's condition on its own cap, with pwlf placing
+        adaptive segments."""
+        self.delayDisplay("Writing the solver input")
+        logic = SV1DSolverLogic()
+        jobNode, _caps = self._tJob()
+        folder = logic.write_case(jobNode)
+        self.assertTrue(os.path.isfile(os.path.join(folder, "1d_model.vtp")))
+        # The job name made one word, and the job's time settings.
+        solverInput = self._readSolverInput(os.path.join(folder, SOLVER_INPUT_NAME))
+        self.assertEqual(solverInput["model"], "T_job")
+        self.assertEqual(solverInput["options"], (0.001, 10, 100))
+
+        # The RCR ends at the branch's cap, far along R, and the coronary at the main vessel's, far along A.
+        outlets = {tokens[15]: tokens for tokens in solverInput["segments"].values() if tokens[15] != "NOBOUND"}
+        self.assertEqual(set(outlets), {"RCR", "CORONARY"})
+        rcrEnd = np.abs(solverInput["nodes"][outlets["RCR"][6]])
+        coronaryEnd = np.abs(solverInput["nodes"][outlets["CORONARY"][6]])
+        self.assertGreater(rcrEnd[0], rcrEnd[1])
+        self.assertGreater(coronaryEnd[1], coronaryEnd[0])
+        # Each outlet's data table holds the values set for its cap.
+        np.testing.assert_allclose([row[1] for row in solverInput["tables"][outlets["RCR"][16]]], [100.0, 1.0e-4, 1000.0, 0.0])
+        coronary = self._coronary()
+        np.testing.assert_allclose(
+            [row[1] for row in solverInput["tables"][outlets["CORONARY"][16]][:5]],
+            [coronary.Ra, coronary.Ram, coronary.Ca, coronary.Cim, coronary.Rv], rtol=1e-6,
+        )
+
+        self.delayDisplay("Writing the solver input with adaptive meshing")
+        logic.set_job_parameters(jobNode, {**logic.get_job_parameters(jobNode), "numberOfSegments": 3, "adaptiveMeshing": True})
+        logic.write_case(jobNode)
+        segments = self._readSolverInput(os.path.join(folder, SOLVER_INPUT_NAME))["segments"]
+        # Each branch is split into at least the three segments asked for.
+        for branch in range(3):
+            self.assertGreaterEqual(len([name for name in segments if re.findall(r"\d+", name)[-2] == str(branch)]), 3)
+        self.delayDisplay("Test passed")
+
+    def test_convert(self):
+        """sv_rom_extract_results writes the segment CSVs, the NumPy file and the centerlines with the results."""
+        self.delayDisplay("Converting fake svOneDSolver output")
+        logic = SV1DSolverLogic()
+        jobNode, _caps = self._tJob()
+        folder = logic.write_case(jobNode)
+        output = self._writeSolverOutput(folder)
+        times = output["times"]
+        outletSegments = [name for name, tokens in self._readSolverInput(os.path.join(folder, SOLVER_INPUT_NAME))["segments"].items() if tokens[15] != "NOBOUND"]
+
+        outputFolder = logic.convert_results(jobNode, folder, self._tempDir(), ["flow", "pressure"], 0.0, 0.1,
+                                             outletSegments=True, projectToCenterlines=True)
+        # The outlet segments' CSV: a row per saved time from 0, each segment's last node value.
+        with open(os.path.join(outputFolder, "T job_flow.csv")) as file:
+            rows = [line.strip().split(",") for line in file]
+        self.assertEqual(rows[0], ["time"] + outletSegments)
+        self.assertEqual(len(rows) - 1, len(times))
+        for row, time, column in zip(rows[1:], times, range(len(times))):
+            self.assertAlmostEqual(float(row[0]), time)
+            self.assertEqual([float(value) for value in row[1:]], [self._fakeFlow(output["branches"][name], column) for name in outletSegments])
+        # The NumPy file holds every branch's results.
+        results = np.load(os.path.join(outputFolder, "T job.npy"), allow_pickle=True).item()
+        self.assertEqual(sorted(results["flow"]), [0, 1, 2])
+
+        # On a branch, the flow is the branch's and the pressure is linear in the fraction of its length; within
+        # the bifurcation, the flow lies between the branches'.
+        reader = vtk.vtkXMLPolyDataReader()
+        reader.SetFileName(os.path.join(outputFolder, "T job.vtp"))
+        reader.Update()
+        pointData = reader.GetOutput().GetPointData()
+        branchIDs = vtk_to_numpy(pointData.GetArray("BranchId"))
+        paths = vtk_to_numpy(pointData.GetArray("Path"))
+        for column in range(1, len(times)):
+            flow = vtk_to_numpy(pointData.GetArray(f"flow_{times[column]}"))
+            pressure = vtk_to_numpy(pointData.GetArray(f"pressure_{times[column]}"))
+            for branch in (0, 1, 2):
+                onBranch = branchIDs == branch
+                np.testing.assert_allclose(flow[onBranch], self._fakeFlow(branch, column))
+                np.testing.assert_allclose(pressure[onBranch], column + paths[onBranch] / paths[onBranch].max(), atol=1e-9)
+            inJunction = branchIDs == -1
+            self.assertTrue(np.all(flow[inJunction] >= self._fakeFlow(0, column) - 1e-9))
+            self.assertTrue(np.all(flow[inJunction] <= self._fakeFlow(2, column) + 1e-9))
+
+        self.delayDisplay("Converting all segments over part of the time")
+        outputFolder = logic.convert_results(jobNode, folder, self._tempDir(), ["pressure"], 0.02, 0.05, outletSegments=False)
+        # Every segment, and only the times in the range.
+        with open(os.path.join(outputFolder, "T job_pressure.csv")) as file:
+            rows = [line.strip().split(",") for line in file]
+        self.assertEqual(sorted(rows[0][1:]), sorted(output["branches"]))
+        self.assertEqual([float(row[0]) for row in rows[1:]], [time for time in times if 0.02 <= time <= 0.05])
+        self.delayDisplay("Test passed")
+
+    def test_convert_to_mesh(self):
+        """sv_rom_extract_results projects the results onto a TetGen volume mesh of the model, with a velocity whose
+        mean over each centerline point's volume points is its flow over its section area."""
+        from SVMeshing import SVMeshingLogic, TetGenMeshingOptions
+
+        self.delayDisplay("Projecting fake svOneDSolver output onto a volume mesh")
+        logic = SV1DSolverLogic()
+        jobNode, _caps = self._tJob()
+        folder = logic.write_case(jobNode)
+        times = self._writeSolverOutput(folder)["times"]
+        # A TetGen mesh of the job's model, with a volume.
+        surfaceNode, _volumeNode = SVMeshingLogic().create_mesh(
+            logic.get_job_model(jobNode), TetGenMeshingOptions(global_edge_size=0.6), "T mesh"
+        )
+        outputFolder = logic.convert_results(jobNode, folder, self._tempDir(), ["flow", "pressure"], 0.0, 0.1,
+                                             projectToMesh=True, meshNode=surfaceNode)
+        reader = vtk.vtkXMLUnstructuredGridReader()
+        reader.SetFileName(os.path.join(outputFolder, "T job.vtu"))
+        reader.Update()
+        pointData = reader.GetOutput().GetPointData()
+        for name in ("Pressure", "Velocity", "MapIds", f"velocity_{times[-1]}"):
+            self.assertIsNotNone(pointData.GetArray(name), name)
+
+        # MapIds gives each volume point's centerline point. The parabolic velocity of a centerline point's volume
+        # points averages to its flow over its section area; points that are all on the wall have no velocity.
+        mapIDs = vtk_to_numpy(pointData.GetArray("MapIds"))
+        speed = np.linalg.norm(vtk_to_numpy(pointData.GetArray(f"velocity_{times[-1]}")), axis=1)
+        # The flow in cm³/s over the area converted from mm² to cm².
+        meanSpeed = vtk_to_numpy(pointData.GetArray(f"flow_{times[-1]}")) / (vtk_to_numpy(pointData.GetArray("CenterlineSectionArea")) * 0.01)
+        checked = 0
+        for mapID in np.unique(mapIDs):
+            points = mapIDs == mapID
+            if np.all(np.isfinite(speed[points])) and speed[points].max() > 0:
+                self.assertAlmostEqual(speed[points].mean() / meanSpeed[points][0], 1.0, places=6)
+                checked += 1
+        self.assertGreater(checked, 0)
+        self.delayDisplay("Test passed")
