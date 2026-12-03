@@ -524,8 +524,17 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         """Called when the logic class is instantiated. Can be used for initializing member variables."""
         ScriptedLoadableModuleLogic.__init__(self)
 
+    # The one wrapper of the parameter node that getParameterNode returns. A parameter node wrapper
+    # caches its values and refreshes them from its own observer of the node, so a second wrapper
+    # can read a value from before a change in observers that run before that refresh. SVHome's
+    # widget read the previous activeProject when another module set a new one, and so hid it.
+    _sharedParameterNode = None
+
     def getParameterNode(self):
-        return SVHomeParameterNode(super().getParameterNode())
+        parameterNode = super().getParameterNode()
+        if SVHomeLogic._sharedParameterNode is None or SVHomeLogic._sharedParameterNode.parameterNode is not parameterNode:
+            SVHomeLogic._sharedParameterNode = SVHomeParameterNode(parameterNode)
+        return SVHomeLogic._sharedParameterNode
 
     def list_project_items(self) -> list[tuple[str, int]]:
         """Returns (displayName, itemID) for every direct child of the scene
