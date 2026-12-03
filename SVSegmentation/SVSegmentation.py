@@ -523,6 +523,11 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def onSVHomeParameterNodeModified(self, caller=None, event=None) -> None:
         """Called when the active SimVascular project changes. Rebuilds the project-scoped selectors,
         keeping the current selections if they still belong to the active project."""
+        # Closing the scene changes the active project while its nodes are being removed. The
+        # selectors are rebuilt after the close instead (see onSceneEndClose and enter), as
+        # changing folder visibility now crashes Slicer.
+        if slicer.mrmlScene.IsClosing():
+            return
         currentVolume = self._currentInputVolume()
         currentGroup = self._currentContourGroup()
         self._populateInputVolumeSelector(selectNodeID=currentVolume.GetID() if currentVolume else None)
