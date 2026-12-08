@@ -653,7 +653,9 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
 
     def create_new_project(self, name: str, location: str) -> int | None:
         """Creates a new, empty SimVascular project's folder structure on disk
-        and its Subject Hierarchy representation in the scene."""
+        and its Subject Hierarchy representation in the scene. The folder holds simvascular.proj and an
+        image_information.xml naming no image, as SimVascular writes for a new project, so that both
+        SimVascular and this extension can open it."""
         project_dir = Path(location) / name
 
         if project_dir.exists():
@@ -667,6 +669,8 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         project_dir.mkdir(parents=True, exist_ok=True)
         for folder in SV_PROJECT_FOLDERS:
             (project_dir / folder).mkdir(exist_ok=True)
+        self._write_image_info_manifest(project_dir / "Images", "", "", "", "1")
+        self._write_project_file(project_dir)
 
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         projectItemID = shNode.CreateSubjectItem(shNode.GetSceneItemID(), name)
@@ -741,12 +745,18 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         self._save_legacy_models_folder(pdir / "Models")
         self._save_legacy_meshes_folder(pdir / "Meshes")
         self._save_legacy_rom_simulations_folder(pdir / "ROMSimulations")
-        proj_file = pdir / "simvascular.proj"
-        if not proj_file.exists():
-            proj_file.write_text(
-                '<?xml version="1.0" encoding="UTF-8"?>\n<simvascular_project version="1.0"/>\n',
-                encoding="utf-8",
-            )
+        if not (pdir / "simvascular.proj").exists():
+            self._write_project_file(pdir)
+
+    @staticmethod
+    def _write_project_file(project_dir: Path) -> None:
+        """Writes SimVascular's simvascular.proj marker file to project_dir. SimVascular reads only the
+        root's version attribute, so created_with records the writer without affecting it."""
+        (project_dir / "simvascular.proj").write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<simvascular_project version="1.0" created_with="SlicerSimVascular"/>\n',
+            encoding="utf-8",
+        )
 
     def _save_legacy_images_folder(self, folder_dir: Path) -> None:
         """Writes the active project's volume to folder_dir as a .vti image with its .vti.hdr header,

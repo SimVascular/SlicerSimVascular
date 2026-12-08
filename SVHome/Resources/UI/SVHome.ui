@@ -20,7 +20,7 @@
       <item row="0" column="1">
        <widget class="ctkPushButton" name="createSVProjectPushButton">
         <property name="toolTip">
-         <string>Create a new SimVascular project</string>
+         <string>Create a new SimVascular project, which legacy SimVascular can also open.</string>
         </property>
         <property name="text">
          <string>Create SV Project</string>
