@@ -250,6 +250,11 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # "setMRMLScene(vtkMRMLScene*)" slot.
         uiWidget.setMRMLScene(slicer.mrmlScene)
 
+        # The undo key _registerShortcuts binds, shown as the platform writes it (Cmd on macOS)
+        self._undoShortcutKey = "Ctrl+Z"
+        undoKeyText = qt.QKeySequence(self._undoShortcutKey).toString(qt.QKeySequence.NativeText)
+        self.ui.undoToolButton.toolTip = f"{self.ui.undoToolButton.toolTip} (Shortcut: {undoKeyText})"
+
         # Create logic class. Logic implements all computations that should be possible to run
         # in batch mode, without a graphical user interface.
         self.logic = SVModelingLogic()
@@ -373,7 +378,7 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._unregisterShortcuts()
         set_slicer_undo_shortcut_enabled(False)
         shortcut = qt.QShortcut(slicer.util.mainWindow())
-        shortcut.setKey(qt.QKeySequence("Ctrl+Z"))
+        shortcut.setKey(qt.QKeySequence(self._undoShortcutKey))
         shortcut.connect("activated()", self.ui.undoToolButton.click)
         self._shortcuts.append(shortcut)
         # Observing the view's interactor, rather than a QShortcut, leaves the keys to the face list's

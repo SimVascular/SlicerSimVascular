@@ -315,7 +315,7 @@
         <item row="4" column="0" colspan="2">
          <widget class="ctkPushButton" name="deletePushButton">
           <property name="toolTip">
-           <string>Delete the selected control point(s). (Shortcut: Del or Ctrl+D)</string>
+           <string>Delete the selected control point(s).</string>
           </property>
           <property name="text">
            <string>Delete</string>
@@ -348,7 +348,7 @@
         <item row="2" column="0" colspan="2">
          <widget class="ctkPushButton" name="addPushButton">
           <property name="toolTip">
-           <string>Add a control point at the current slice intersection. (Shortcut: Ctrl+A) </string>
+           <string>Add a control point at the current slice intersection.</string>
           </property>
           <property name="text">
            <string>Add</string>
@@ -360,7 +360,7 @@
           <item>
            <widget class="QToolButton" name="undoToolButton">
             <property name="toolTip">
-             <string>Undo the last control point edit for this path. (Shortcut: Ctrl+Z)</string>
+             <string>Undo the last control point edit for this path.</string>
             </property>
            </widget>
           </item>

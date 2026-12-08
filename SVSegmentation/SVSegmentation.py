@@ -263,6 +263,21 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # "setMRMLScene(vtkMRMLScene*)" slot.
         uiWidget.setMRMLScene(slicer.mrmlScene)
 
+        # Each shortcut's keys, the action they run and the button whose tooltip lists them, shown as the
+        # platform writes them (Cmd on macOS). _registerShortcuts binds the keys.
+        self._shortcutBindings = [
+            (("Ctrl+C",), self.onCopyContourButtonClicked, self.ui.copyPushButton),
+            (("Ctrl+V",), self.onPasteContourButtonClicked, self.ui.pastePushButton),
+            (("Del", "Ctrl+D"), self.onDeleteContourButtonClicked, self.ui.deletePushButton),
+            (("Esc",), self._stopContourPlacement, None),
+            (("Ctrl+Z",), self.ui.undoToolButton.click, self.ui.undoToolButton),
+        ]
+        for keys, _, button in self._shortcutBindings:
+            if button is None:
+                continue
+            keyText = " or ".join(qt.QKeySequence(key).toString(qt.QKeySequence.NativeText) for key in keys)
+            button.toolTip = f"{button.toolTip} (Shortcut: {keyText})"
+
         # Register custom layout: Red and Yellow slice views stacked on the left, 3D view on the right.
         if slicer.app.layoutManager() is not None:
             layoutNode = slicer.app.layoutManager().layoutLogic().GetLayoutNode()
@@ -361,20 +376,13 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         """Registers keyboard shortcuts for contour copy/paste/delete and for stopping contour
         placement, scoped to this module."""
         self._unregisterShortcuts()
-        shortcutBindings = [
-            ("Ctrl+C", self.onCopyContourButtonClicked),
-            ("Ctrl+V", self.onPasteContourButtonClicked),
-            ("Del", self.onDeleteContourButtonClicked),
-            ("Ctrl+D", self.onDeleteContourButtonClicked),
-            ("Esc", self._stopContourPlacement),
-            ("Ctrl+Z", self.ui.undoToolButton.click),
-        ]
         set_slicer_undo_shortcut_enabled(False)
-        for keySequence, callback in shortcutBindings:
-            shortcut = qt.QShortcut(slicer.util.mainWindow())
-            shortcut.setKey(qt.QKeySequence(keySequence))
-            shortcut.connect("activated()", callback)
-            self._shortcuts.append(shortcut)
+        for keys, callback, _ in self._shortcutBindings:
+            for keySequence in keys:
+                shortcut = qt.QShortcut(slicer.util.mainWindow())
+                shortcut.setKey(qt.QKeySequence(keySequence))
+                shortcut.connect("activated()", callback)
+                self._shortcuts.append(shortcut)
 
     def _unregisterShortcuts(self) -> None:
         """Tears down shortcuts created by _registerShortcuts()."""

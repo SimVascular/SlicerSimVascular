@@ -324,6 +324,17 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # "setMRMLScene(vtkMRMLScene*)" slot.
         uiWidget.setMRMLScene(slicer.mrmlScene)
 
+        # Each shortcut's keys, the action they run and the button whose tooltip lists them, shown as the
+        # platform writes them (Cmd on macOS). _registerShortcuts binds the keys.
+        self._shortcutBindings = [
+            (("Del", "Ctrl+D"), self.onDeleteButtonClicked, self.ui.deletePushButton),
+            (("Ctrl+A",), self.onAddButtonClicked, self.ui.addPushButton),
+            (("Ctrl+Z",), self.ui.undoToolButton.click, self.ui.undoToolButton),
+        ]
+        for keys, _, button in self._shortcutBindings:
+            keyText = " or ".join(qt.QKeySequence(key).toString(qt.QKeySequence.NativeText) for key in keys)
+            button.toolTip = f"{button.toolTip} (Shortcut: {keyText})"
+
         # Create logic class. Logic implements all computations that should be possible to run
         # in batch mode, without a graphical user interface.
         self.logic = SVPathPlanningLogic()
@@ -409,18 +420,13 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         """Registers keyboard shortcuts for control point add/delete, scoped to
         this module."""
         self._unregisterShortcuts()
-        shortcutBindings = [
-            ("Del", self.onDeleteButtonClicked),
-            ("Ctrl+D", self.onDeleteButtonClicked),
-            ("Ctrl+A", self.onAddButtonClicked),
-            ("Ctrl+Z", self.ui.undoToolButton.click),
-        ]
         set_slicer_undo_shortcut_enabled(False)
-        for keySequence, callback in shortcutBindings:
-            shortcut = qt.QShortcut(slicer.util.mainWindow())
-            shortcut.setKey(qt.QKeySequence(keySequence))
-            shortcut.connect("activated()", callback)
-            self._shortcuts.append(shortcut)
+        for keys, callback, _ in self._shortcutBindings:
+            for keySequence in keys:
+                shortcut = qt.QShortcut(slicer.util.mainWindow())
+                shortcut.setKey(qt.QKeySequence(keySequence))
+                shortcut.connect("activated()", callback)
+                self._shortcuts.append(shortcut)
 
     def _unregisterShortcuts(self) -> None:
         """Tears down shortcuts created by _registerShortcuts()."""

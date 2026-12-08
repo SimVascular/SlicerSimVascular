@@ -295,7 +295,7 @@
            <item>
             <widget class="ctkPushButton" name="pastePushButton">
              <property name="toolTip">
-              <string>Paste the copied contour at the current path point. (Shortcut: Ctrl+V)</string>
+              <string>Paste the copied contour at the current path point.</string>
              </property>
              <property name="text">
               <string>Paste</string>
@@ -305,7 +305,7 @@
            <item>
             <widget class="ctkPushButton" name="copyPushButton">
              <property name="toolTip">
-              <string>Copy the selected contour&apos;s shape to paste at another path point. (Shortcut: Ctrl+C)</string>
+              <string>Copy the selected contour&apos;s shape to paste at another path point.</string>
              </property>
              <property name="text">
               <string>Copy</string>
@@ -315,7 +315,7 @@
            <item>
             <widget class="ctkPushButton" name="deletePushButton">
              <property name="toolTip">
-              <string>Delete the selected contour. (Shortcut: Del or Ctrl+D)</string>
+              <string>Delete the selected contour.</string>
              </property>
              <property name="text">
               <string>Delete</string>
@@ -327,7 +327,7 @@
              <item>
               <widget class="QToolButton" name="undoToolButton">
                <property name="toolTip">
-                <string>Undo the last contour edit for this group. (Shortcut: Ctrl+Z)</string>
+                <string>Undo the last contour edit for this group.</string>
                </property>
               </widget>
              </item>
