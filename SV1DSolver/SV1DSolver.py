@@ -691,17 +691,17 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 environment.insert(name, value)
             process.setProcessEnvironment(environment)
             process.setProcessChannelMode(qt.QProcess.MergedChannels)
-            output = []
             jobName = self.logic.get_job_name(jobNode)
+            self.ui.runLogTextEdit.clear()
 
             def onOutput():
                 text = process.readAllStandardOutput().data()
                 text = text.decode(errors="replace") if isinstance(text, bytes) else str(text)
-                lines = [line for line in text.splitlines() if line.strip()]
-                output.extend(lines)
-                del output[:-20]
-                if lines:
-                    self.ui.statusLabel.text = f"{jobName}: {lines[-1].strip()}"
+                # Output comes in chunks that can end mid-line, so it is inserted as is at the end.
+                log = self.ui.runLogTextEdit
+                log.moveCursor(qt.QTextCursor.End)
+                log.insertPlainText(text)
+                log.ensureCursorVisible()
 
             def onFinished(exitCode, exitStatus):
                 self._process = None
@@ -710,8 +710,8 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 if exitStatus == qt.QProcess.NormalExit and exitCode == 0:
                     self.ui.statusLabel.text = _("svOneDSolver finished {job}.").format(job=jobName)
                 else:
-                    self.ui.statusLabel.text = _("svOneDSolver failed on {job} (exit {code}): {output}").format(
-                        job=jobName, code=exitCode, output=" ".join(output[-5:])
+                    self.ui.statusLabel.text = _("svOneDSolver failed on {job} (exit {code}). See the log.").format(
+                        job=jobName, code=exitCode
                     )
 
             process.readyReadStandardOutput.connect(onOutput)
