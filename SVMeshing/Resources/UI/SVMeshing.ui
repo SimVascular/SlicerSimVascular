@@ -64,7 +64,7 @@
       <item row="2" column="1">
        <widget class="qMRMLNodeComboBox" name="inputModelSelector">
         <property name="toolTip">
-         <string>The SVModeling model to mesh. Its walls and caps are taken from the face types set in SVModeling.</string>
+         <string>Select an existing SVModeling model, or one created from a 3D segmentation below.</string>
         </property>
         <property name="nodeTypes">
          <stringlist notr="true">
@@ -98,7 +98,7 @@
       <item row="1" column="1">
        <widget class="QComboBox" name="meshTypeComboBox">
         <property name="toolTip">
-         <string>SimVascular: TetGen meshes an SVModeling model, with boundary layers, radius-based meshing and local refinement. SegmentMesher: TetGen meshes segments of a segmentation directly with SegmentMesher's TetGen.</string>
+         <string>SimVascular: TetGen meshes an SVModeling model, with boundary layers, radius-based meshing and local refinement. SegmentMesher: TetGen meshes segments of a 3D segmentation MRML node directly with SegmentMesher's TetGen.</string>
         </property>
         <item>
          <property name="text">
@@ -112,14 +112,14 @@
         </item>
        </widget>
       </item>
-      <item row="3" column="0">
+      <item row="4" column="0">
        <widget class="QLabel" name="globalEdgeSizeLabel">
         <property name="text">
          <string>Global max edge size:</string>
         </property>
        </widget>
       </item>
-      <item row="3" column="1">
+      <item row="4" column="1">
        <layout class="QHBoxLayout" name="globalEdgeSizeLayout">
         <item>
          <widget class="ctkDoubleSpinBox" name="globalEdgeSizeSpinBox">
@@ -152,14 +152,14 @@
         </item>
        </layout>
       </item>
-      <item row="4" column="0">
+      <item row="5" column="0">
        <widget class="QLabel" name="meshNameLabel">
         <property name="text">
          <string>Mesh name:</string>
         </property>
        </widget>
       </item>
-      <item row="4" column="1">
+      <item row="5" column="1">
        <widget class="QLineEdit" name="meshNameLineEdit">
         <property name="toolTip">
          <string>The name of the new mesh.</string>
@@ -169,10 +169,13 @@
         </property>
        </widget>
       </item>
-      <item row="5" column="0" colspan="2">
-       <widget class="QGroupBox" name="segmentationGroupBox">
+      <item row="3" column="0" colspan="2">
+       <widget class="ctkCollapsibleGroupBox" name="segmentationCollapsibleGroupBox">
         <property name="title">
-         <string>Create model from segmentation</string>
+         <string>Create new input model from 3D segmentation</string>
+        </property>
+        <property name="collapsed">
+         <bool>true</bool>
         </property>
         <layout class="QFormLayout" name="segmentationFormLayout">
          <item row="0" column="0">
@@ -184,6 +187,9 @@
          </item>
          <item row="0" column="1">
           <widget class="qMRMLNodeComboBox" name="segmentationSelector">
+           <property name="toolTip">
+            <string>A 3D segmentation MRML node. SVSegmentation contour groups are not listed.</string>
+           </property>
            <property name="nodeTypes">
             <stringlist notr="true">
              <string>vtkMRMLSegmentationNode</string>
@@ -206,7 +212,7 @@
          <item row="1" column="0" colspan="2">
           <widget class="qMRMLSegmentsTableView" name="segmentsTableView">
            <property name="toolTip">
-            <string>The segments to use. Select one to create a model from it, or one or more to mesh with SegmentMesher.</string>
+            <string>Select one segment to create a model, or one or more to mesh with SegmentMesher.</string>
            </property>
           </widget>
          </item>
@@ -830,6 +836,12 @@
    <class>ctkCollapsibleButton</class>
    <extends>QWidget</extends>
    <header>ctkCollapsibleButton.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>ctkCollapsibleGroupBox</class>
+   <extends>QGroupBox</extends>
+   <header>ctkCollapsibleGroupBox.h</header>
    <container>1</container>
   </customwidget>
   <customwidget>

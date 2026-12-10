@@ -357,6 +357,8 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def onMeshTypeChanged(self, index: int) -> None:
         if self._parameterNode and 0 <= index < len(MESH_TYPES):
             self._parameterNode.meshType = MESH_TYPES[index]
+            # Expanded for SegmentMesher, whose input it is
+            self.ui.segmentationCollapsibleGroupBox.collapsed = MESH_TYPES[index] == MESH_TYPE_SV_TETGEN
 
     def _onParameterNodeModified(self, caller=None, event=None) -> None:
         """Updates what the parameter node does not drive directly: the settings of a newly
@@ -397,7 +399,9 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         for widget in (self.ui.inputModelLabel, self.ui.inputModelSelector):
             widget.visible = svTetGen
-        self.ui.segmentationGroupBox.title = _("Create model from segmentation") if svTetGen else _("Segmentation")
+        self.ui.segmentationCollapsibleGroupBox.title = (
+            _("Create new input model from 3D segmentation") if svTetGen else _("Create input mesh from 3D segmentation")
+        )
         for widget in (self.ui.faceAngleLabel, self.ui.faceAngleSpinBox, self.ui.createModelPushButton):
             widget.visible = svTetGen
         for widget in (
