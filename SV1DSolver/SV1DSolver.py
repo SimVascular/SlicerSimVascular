@@ -30,7 +30,7 @@ from slicer.parameterNodeWrapper import (
 
 from slicer import vtkMRMLScriptedModuleNode
 
-from SVModelingLib.models import getModelFaceSettings
+from SVModelingLib.models import faceColorTable, getModelFaceSettings
 
 from SVHomeLib.utils import ras_to_lps_matrix
 from SV1DSolverLib.legacy_romsimjob_io import read_legacy_job_file, write_legacy_job_file
@@ -450,8 +450,6 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             # ui element that needs connection.
             self._parameterNodeGuiTag = self._parameterNode.connectGui(self.ui)
             self.addObserver(self._parameterNode, vtk.vtkCommand.ModifiedEvent, self._onParameterNodeModified)
-        # Reloads the job on entering, so face edits made in SVModeling show.
-        self._observedJobNode = None
         self._onParameterNodeModified()
 
     @staticmethod
@@ -473,14 +471,19 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         jobNode = self._parameterNode.job if self._parameterNode else None
         if jobNode is not self._observedJobNode:
             self._observedJobNode = jobNode
+            self.removeObservers(self.onJobsModelNodeChanged)
             modelNode = self.logic.get_job_model(jobNode) if jobNode else None
-            self.ui.modelNameLabel.text = modelNode.GetName() if modelNode else ""
-            self._populateInletCapComboBox()
-            self._populateBoundaryConditionTable()
+            if modelNode:
+                # Face types are on the model, face names in its face color table.
+                for node in (modelNode, faceColorTable(modelNode)):
+                    if node:
+                        self.addObserver(node, vtk.vtkCommand.ModifiedEvent, self.onJobsModelNodeChanged)
+            self.onJobsModelNodeChanged()
             self._updateCenterlinesStatus()
-            # The run's own folder to read from, and no folder to write to until one is chosen.
-            self.ui.resultsDirPathLineEdit.currentPath = (self.logic.get_simulation_directory(jobNode) or "") if jobNode else ""
-            self.ui.convertDirPathLineEdit.currentPath = ""
+            # The run's own folder, both to read the results from and to write the converted results to.
+            simulationDirectory = (self.logic.get_simulation_directory(jobNode) or "") if jobNode else ""
+            self.ui.resultsDirPathLineEdit.currentPath = simulationDirectory
+            self.ui.convertDirPathLineEdit.currentPath = simulationDirectory
             if jobNode:
                 self._restoreJobParameters(jobNode)
             self._updateTimeRange(resetStop=True)
@@ -490,6 +493,13 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 jobNode, {name: getattr(p, name) for name in SV1DSolverParameterNode.allParameters if name != "job"}
             )
             self._updateTimeRange(resetStop=False)
+
+    def onJobsModelNodeChanged(self, caller=None, event=None) -> None:
+        """Shows the selected job's model name and caps."""
+        modelNode = self.logic.get_job_model(self._observedJobNode) if self._observedJobNode else None
+        self.ui.modelNameLabel.text = modelNode.GetName() if modelNode else ""
+        self._populateInletCapComboBox()
+        self._populateBoundaryConditionTable()
 
     def _updateTimeRange(self, resetStop: bool) -> None:
         """Limits the results' start and stop times to the simulated time, with stop at its end when resetStop
