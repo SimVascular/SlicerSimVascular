@@ -1,6 +1,10 @@
 import json
 import logging
 import math
+import os
+import shutil
+import sys
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
@@ -252,6 +256,7 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._observedModelNode = None
         self._observedSegmentationNode = None
         self._updatingTables = False
+        self._meshing = False
 
     def setup(self) -> None:
         """Called when the user opens the module the first time and the widget is initialized."""
@@ -684,8 +689,11 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         )
 
     def onCreateMesh(self) -> None:
-        """Meshes the selected model or segments and puts the mesh in the project's Meshes
-        folder."""
+        """Meshes the selected model or segments into the project's Meshes folder, or cancels the
+        meshing under way."""
+        if self._meshing:
+            self.logic.cancel_meshing()
+            return
         p = self._parameterNode
         meshType = self._meshType()
         inputNode = p.inputModel if meshType == MESH_TYPE_SV_TETGEN else p.inputSegmentation
@@ -695,25 +703,50 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 _("A mesh named {name} already exists. Replace it?").format(name=newMeshName), windowTitle=_("Mesh exists")
             ):
                 return
+
+        def showLog(line: str) -> None:
+            # appendPlainText scrolls to the new line.
+            self.ui.meshLogTextEdit.appendPlainText(line)
+            slicer.util.showStatusMessage(line)
+
+        # Slicer stays responsive while meshing: keep the inputs from changing, and make the button cancel.
+        sections = (
+            self.ui.inputsCollapsibleButton,
+            self.ui.segmentMesherCollapsibleButton,
+            self.ui.meshingOptionsCollapsibleButton,
+            self.ui.localSizeCollapsibleButton,
+            self.ui.regionalRefinementCollapsibleButton,
+            self.ui.advancedFlagsCollapsibleButton,
+        )
+        for section in sections:
+            section.enabled = False
+        self.ui.createMeshPushButton.text = _("Cancel")
+        self._meshing = True
         self.ui.meshInfoLabel.text = _("Meshing...")
+        self.ui.meshLogTextEdit.clear()
         slicer.app.processEvents()
         succeeded = False
-        with slicer.util.tryWithErrorDisplay(_("Failed to create the mesh."), waitCursor=True):
+        with slicer.util.tryWithErrorDisplay(_("Failed to create the mesh.")):
             startTime = time.time()
             if meshType == MESH_TYPE_SV_TETGEN:
                 meshName = p.meshName or p.inputModel.GetName()
-                surfaceNode, volumeNode = self.logic.create_mesh(p.inputModel, self.meshing_options(), meshName)
+                surfaceNode, volumeNode = self.logic.create_mesh(p.inputModel, self.meshing_options(), meshName, showLog)
             else:
                 segmentIDs = self._selectedSegmentIDs()
                 meshName = p.meshName or p.inputSegmentation.GetName()
                 surfaceNode, volumeNode = self.logic.create_mesh_with_segment_mesher(
-                    p.inputSegmentation, segmentIDs, self.segment_mesher_options(), meshName
+                    p.inputSegmentation, segmentIDs, self.segment_mesher_options(), meshName, showLog
                 )
             p.mesh = surfaceNode
             self.ui.meshInfoLabel.text = self.logic.mesh_summary(surfaceNode, volumeNode, time.time() - startTime)
             succeeded = True
+        self._meshing = False
+        self.ui.createMeshPushButton.text = _("Create mesh")
+        for section in sections:
+            section.enabled = True
         if not succeeded:
             self.ui.meshInfoLabel.text = ""
+        slicer.util.showStatusMessage(self.ui.meshInfoLabel.text, 3000)
 
 
 #
@@ -727,6 +760,11 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
     Uses ScriptedLoadableModuleLogic base class, available at:
     https://github.com/Slicer/Slicer/blob/main/Base/Python/slicer/ScriptedLoadableModule.py
     """
+
+    def __init__(self) -> None:
+        ScriptedLoadableModuleLogic.__init__(self)
+        # The TetGen process generate_mesh is running, for cancel_meshing to stop.
+        self._meshingProcess = None
 
     def getParameterNode(self):
         return SVMeshingParameterNode(super().getParameterNode())
@@ -885,15 +923,17 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
     # SimVascular: TetGen
     #
 
-    @staticmethod
-    def generate_mesh(surface: vtk.vtkPolyData, wallFaceIDs: list[int], options: TetGenMeshingOptions) -> MeshResult:
+    def generate_mesh(
+        self, surface: vtk.vtkPolyData, wallFaceIDs: list[int], options: TetGenMeshingOptions, logCallback=None
+    ) -> MeshResult:
         """Meshes a closed, triangulated model surface with TetGen.
 
         surface must have a ModelFaceID cell array labeling its faces. wallFaceIDs are the face IDs
         of its walls, which boundary layer meshing needs.
-        """
-        import sv
 
+        TetGen runs in a PythonSlicer process (SVMeshingLib/tetgen_mesh.py), so that Slicer stays
+        responsive and cancel_meshing can stop it. Each line it prints is passed to logCallback.
+        """
         if surface is None or surface.GetNumberOfCells() == 0:
             raise ValueError(_("The model has no surface."))
         if surface.GetCellData().GetArray("ModelFaceID") is None:
@@ -912,71 +952,82 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
         triangulator.PassLinesOff()
         triangulator.PassVertsOff()
         triangulator.Update()
-        modelSurface = vtk.vtkPolyData()
-        modelSurface.DeepCopy(triangulator.GetOutput())
 
-        mesher = sv.meshing.TetGen()
-        mesher.set_model(sv.modeling.PolyData(modelSurface))
-        mesher.set_walls(list(wallFaceIDs))
+        folder = Path(tempfile.mkdtemp(dir=slicer.app.temporaryPath))
+        try:
+            writer = vtk.vtkXMLPolyDataWriter()
+            writer.SetFileName(str(folder / "model.vtp"))
+            writer.SetInputData(triangulator.GetOutput())
+            writer.Write()
+            (folder / "options.json").write_text(json.dumps({**asdict(options), "wall_face_ids": list(wallFaceIDs)}))
 
-        tetgenOptions = sv.meshing.TetGenOptions(
-            global_edge_size=options.global_edge_size,
-            surface_mesh_flag=options.surface_meshing,
-            volume_mesh_flag=options.volume_meshing,
-        )
-        tetgenOptions.use_mmg = not options.fast_meshing
-        tetgenOptions.allow_multiple_regions = options.allow_multiple_regions
-        tetgenOptions.optimization = options.optimization_level
-        tetgenOptions.quality_ratio = options.quality_ratio
-        tetgenOptions.minimum_dihedral_angle = options.min_dihedral_angle
-        tetgenOptions.no_bisect = options.no_bisect
-        tetgenOptions.no_merge = options.no_merge
+            process = qt.QProcess()
+            environment = qt.QProcessEnvironment.systemEnvironment()
+            # sv is on a path Slicer adds to sys.path at startup, which a new process would not have.
+            environment.insert("PYTHONPATH", os.pathsep.join(sys.path))
+            process.setProcessEnvironment(environment)
+            process.setProcessChannelMode(qt.QProcess.MergedChannels)
+            script = Path(__file__).parent / "SVMeshingLib" / "tetgen_mesh.py"
+            process.start(shutil.which("PythonSlicer"), ["-u", str(script), str(folder)])
+            if not process.waitForStarted():
+                raise RuntimeError(_("TetGen could not be started: {error}").format(error=process.errorString()))
+            self._meshingProcess = process
 
-        if options.local_edge_sizes:
-            tetgenOptions.local_edge_size_on = True
-            for faceID, size in sorted(options.local_edge_sizes.items()):
-                tetgenOptions.local_edge_size.append(tetgenOptions.create_local_edge_size(int(faceID), float(size)))
-        if options.spheres:
-            tetgenOptions.sphere_refinement_on = True
-            for center, radius, size in options.spheres:
-                tetgenOptions.sphere_refinement.append(
-                    tetgenOptions.create_sphere_refinement(float(size), float(radius), [float(c) for c in center])
-                )
-        if options.radius_meshing:
-            tetgenOptions.radius_meshing_on = True
-            tetgenOptions.radius_meshing_scale = options.radius_meshing_scale
-            tetgenOptions.radius_meshing_compute_centerlines = True
-        if options.boundary_layer:
-            tetgenOptions.boundary_layer_inside = options.boundary_layer_inside
-            mesher.set_boundary_layer_options(
-                number_of_layers=options.boundary_layer_count,
-                edge_size_fraction=options.boundary_layer_edge_size_fraction,
-                layer_decreasing_ratio=options.boundary_layer_decreasing_ratio,
-                constant_thickness=options.boundary_layer_constant_thickness,
-            )
+            # Wait in short steps, processing events between them, so that Slicer stays responsive
+            # while TetGen is silent. Lines left when it exits are read on the last pass.
+            output = []
+            while True:
+                running = process.state() != qt.QProcess.NotRunning
+                if running:
+                    process.waitForReadyRead(100)
+                while process.canReadLine() or (not running and process.bytesAvailable()):
+                    data = process.readLine().data()
+                    line = (data.decode(errors="replace") if isinstance(data, bytes) else str(data)).rstrip()
+                    if line:
+                        output.append(line)
+                        logging.info(line)
+                        if logCallback:
+                            logCallback(line)
+                slicer.app.processEvents()
+                if not running:
+                    break
+            if process.exitStatus() != qt.QProcess.NormalExit or process.exitCode() != 0:
+                raise RuntimeError(_("TetGen stopped before finishing.") + "\n" + "\n".join(output[-5:]))
 
-        logging.info(f"Meshing with TetGen: {tetgenOptions.get_values()}")
-        mesher.generate_mesh(tetgenOptions)
-
-        meshSurface = vtk.vtkPolyData()
-        meshSurface.DeepCopy(mesher.get_surface())
-        if meshSurface.GetNumberOfCells() == 0:
-            raise RuntimeError(_("TetGen returned an empty surface mesh."))
-        meshVolume = None
-        if options.volume_meshing:
-            meshVolume = vtk.vtkUnstructuredGrid()
-            meshVolume.DeepCopy(mesher.get_mesh())
-            if meshVolume.GetNumberOfCells() == 0:
-                raise RuntimeError(_("TetGen returned an empty volume mesh."))
+            surfaceReader = vtk.vtkXMLPolyDataReader()
+            surfaceReader.SetFileName(str(folder / "surface.vtp"))
+            surfaceReader.Update()
+            meshSurface = surfaceReader.GetOutput()
+            if meshSurface.GetNumberOfCells() == 0:
+                raise RuntimeError(_("TetGen returned an empty surface mesh."))
+            meshVolume = None
+            if options.volume_meshing:
+                volumeReader = vtk.vtkXMLUnstructuredGridReader()
+                volumeReader.SetFileName(str(folder / "volume.vtu"))
+                volumeReader.Update()
+                meshVolume = volumeReader.GetOutput()
+                if meshVolume.GetNumberOfCells() == 0:
+                    raise RuntimeError(_("TetGen returned an empty volume mesh."))
+        finally:
+            self._meshingProcess = None
+            shutil.rmtree(folder, ignore_errors=True)
         return MeshResult(meshSurface, meshVolume)
 
-    def create_mesh(self, modelNode, options: TetGenMeshingOptions, meshName: str) -> tuple:
+    def cancel_meshing(self) -> None:
+        """Stops the mesh being created by generate_mesh or create_mesh_with_segment_mesher."""
+        if self._meshingProcess is not None:
+            self._meshingProcess.kill()
+        if segment_mesher_available():
+            # SegmentMesher stops its TetGen when this is set, and clears it when it starts.
+            slicer.util.getModuleLogic("SegmentMesher").abortRequested = True
+
+    def create_mesh(self, modelNode, options: TetGenMeshingOptions, meshName: str, logCallback=None) -> tuple:
         """Meshes modelNode with SimVascular: TetGen and stores the result as the mesh meshName
-        (see _store_mesh), its surface colored by the model's faces. Returns (surface node, volume
-        node or None)."""
+        (see _store_mesh), its surface colored by the model's faces. logCallback is passed to
+        generate_mesh. Returns (surface node, volume node or None)."""
         faces = getModelFaceSettings(modelNode)
         wallFaceIDs = [faceID for faceID, face in faces.items() if face["type"] == "wall"]
-        result = self.generate_mesh(modelNode.GetPolyData(), wallFaceIDs, options)
+        result = self.generate_mesh(modelNode.GetPolyData(), wallFaceIDs, options, logCallback)
         surfaceNode, volumeNode = self._store_mesh(meshName, result, json.dumps(asdict(options)), modelNode, MESH_TYPE_SV_TETGEN)
         if faces:
             updateFaceColorTable(surfaceNode, faces)
@@ -986,10 +1037,13 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
     # SegmentMesher
     #
 
-    def create_mesh_with_segment_mesher(self, segmentationNode, segmentIDs: list[str], options: SegmentMesherOptions, meshName: str) -> tuple:
+    def create_mesh_with_segment_mesher(
+        self, segmentationNode, segmentIDs: list[str], options: SegmentMesherOptions, meshName: str, logCallback=None
+    ) -> tuple:
         """Meshes segments of segmentationNode with the SegmentMesher extension's TetGen, and
         stores the result as the mesh meshName (see _store_mesh), with the volume mesh's outer
-        surface as its surface. Returns (surface node, volume node)."""
+        surface as its surface. Each line SegmentMesher logs is passed to logCallback. Returns
+        (surface node, volume node)."""
         if not segment_mesher_available():
             raise RuntimeError(_("The SegmentMesher extension is not installed."))
         if not segmentIDs:
@@ -1010,6 +1064,9 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
             set_source_representation_name(meshedSegmentationNode, closedSurfaceName)
             for segmentID in segmentIDs:
                 meshedSegmentation.CopySegmentFromSegmentation(segmentationNode.GetSegmentation(), segmentID)
+        # Have SegmentMesher pass on TetGen's output as it runs, for this run only.
+        savedLogSettings = (segmentMesherLogic.logCallback, segmentMesherLogic.logStandardOutput)
+        segmentMesherLogic.logCallback, segmentMesherLogic.logStandardOutput = logCallback, True
         try:
             volume = regular_tetrahedron_volume(options.global_edge_size)
             # SegmentMesher writes the volume switch with two decimals, so volumes under 0.005
@@ -1031,6 +1088,7 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
             volume = vtk.vtkUnstructuredGrid()
             volume.DeepCopy(mesh)
         finally:
+            segmentMesherLogic.logCallback, segmentMesherLogic.logStandardOutput = savedLogSettings
             slicer.mrmlScene.RemoveNode(outputNode)
             if meshedSegmentationNode is not segmentationNode:
                 slicer.mrmlScene.RemoveNode(meshedSegmentationNode)
@@ -1473,7 +1531,7 @@ class SVMeshingTest(ScriptedLoadableModuleTest):
     def test_generate_mesh(self):
         """The mesh has tetrahedra, and its surface keeps the model's face IDs."""
         self.delayDisplay("Meshing a cylinder")
-        result = SVMeshingLogic.generate_mesh(make_test_cylinder(), [1], TetGenMeshingOptions(global_edge_size=0.3))
+        result = SVMeshingLogic().generate_mesh(make_test_cylinder(), [1], TetGenMeshingOptions(global_edge_size=0.3))
         self.assertGreater(result.volume.GetNumberOfCells(), 1000)
         cellTypes = vtk.vtkCellTypes()
         result.volume.GetCellTypes(cellTypes)
@@ -1483,22 +1541,22 @@ class SVMeshingTest(ScriptedLoadableModuleTest):
         self.assertFaceIDs(result.surface, {1, 2, 3})
 
         self.delayDisplay("Meshing only the surface of a cylinder")
-        surfaceOnly = SVMeshingLogic.generate_mesh(
+        surfaceOnly = SVMeshingLogic().generate_mesh(
             make_test_cylinder(), [1], TetGenMeshingOptions(global_edge_size=0.3, volume_meshing=False)
         )
         self.assertIsNone(surfaceOnly.volume)
         self.assertFaceIDs(surfaceOnly.surface, {1, 2, 3})
 
         with self.assertRaises(ValueError):
-            SVMeshingLogic.generate_mesh(make_test_cylinder(), [], TetGenMeshingOptions(global_edge_size=0.3))
+            SVMeshingLogic().generate_mesh(make_test_cylinder(), [], TetGenMeshingOptions(global_edge_size=0.3))
         self.delayDisplay("Test passed")
 
     def test_refinement(self):
         """Sphere refinement makes the elements smaller inside the sphere only."""
         self.delayDisplay("Meshing a cylinder with sphere refinement")
         center = (1.0, 0.0, 0.0)
-        plain = SVMeshingLogic.generate_mesh(make_test_cylinder(), [1], TetGenMeshingOptions(global_edge_size=0.3))
-        refined = SVMeshingLogic.generate_mesh(
+        plain = SVMeshingLogic().generate_mesh(make_test_cylinder(), [1], TetGenMeshingOptions(global_edge_size=0.3))
+        refined = SVMeshingLogic().generate_mesh(
             make_test_cylinder(), [1], TetGenMeshingOptions(global_edge_size=0.3, spheres=[(center, 0.8, 0.1)])
         )
         plainSize = self.medianEdgeLengthNear(plain.volume, center, 0.8)
@@ -1508,7 +1566,7 @@ class SVMeshingTest(ScriptedLoadableModuleTest):
         self.assertGreater(farSize, 0.8 * self.medianEdgeLengthNear(plain.volume, (0.0, 2.5, 0.0), 0.8))
 
         self.delayDisplay("Meshing a cylinder with a finer cap")
-        capRefined = SVMeshingLogic.generate_mesh(
+        capRefined = SVMeshingLogic().generate_mesh(
             make_test_cylinder(), [1], TetGenMeshingOptions(global_edge_size=0.3, local_edge_sizes={2: 0.1})
         )
         plainFaceIDs = vtk_to_numpy(plain.surface.GetCellData().GetArray("ModelFaceID"))
@@ -1517,17 +1575,17 @@ class SVMeshingTest(ScriptedLoadableModuleTest):
         self.assertLess((refinedFaceIDs == 3).sum(), 2 * (plainFaceIDs == 3).sum())
 
         self.delayDisplay("Meshing a cylinder with radius-based meshing")
-        fineRadius = SVMeshingLogic.generate_mesh(
+        fineRadius = SVMeshingLogic().generate_mesh(
             make_test_cylinder(), [1], TetGenMeshingOptions(global_edge_size=0.3, radius_meshing=True, radius_meshing_scale=0.1)
         )
-        coarseRadius = SVMeshingLogic.generate_mesh(
+        coarseRadius = SVMeshingLogic().generate_mesh(
             make_test_cylinder(), [1], TetGenMeshingOptions(global_edge_size=0.3, radius_meshing=True, radius_meshing_scale=0.5)
         )
         self.assertPositiveTetVolumes(fineRadius.volume)
         self.assertGreater(fineRadius.volume.GetNumberOfCells(), coarseRadius.volume.GetNumberOfCells())
 
         self.delayDisplay("Meshing a cylinder with fast meshing")
-        fast = SVMeshingLogic.generate_mesh(
+        fast = SVMeshingLogic().generate_mesh(
             make_test_cylinder(), [1], TetGenMeshingOptions(global_edge_size=0.3, fast_meshing=True)
         )
         self.assertPositiveTetVolumes(fast.volume)
@@ -1537,8 +1595,8 @@ class SVMeshingTest(ScriptedLoadableModuleTest):
     def test_boundary_layer(self):
         """Boundary layer meshing adds elements along the wall and keeps the face IDs."""
         self.delayDisplay("Meshing a cylinder with a boundary layer")
-        plain = SVMeshingLogic.generate_mesh(make_test_cylinder(), [1], TetGenMeshingOptions(global_edge_size=0.3))
-        layered = SVMeshingLogic.generate_mesh(
+        plain = SVMeshingLogic().generate_mesh(make_test_cylinder(), [1], TetGenMeshingOptions(global_edge_size=0.3))
+        layered = SVMeshingLogic().generate_mesh(
             make_test_cylinder(), [1], TetGenMeshingOptions(global_edge_size=0.3, boundary_layer=True, boundary_layer_count=2)
         )
         self.assertGreater(layered.volume.GetNumberOfCells(), plain.volume.GetNumberOfCells())

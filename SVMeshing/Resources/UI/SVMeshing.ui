@@ -273,6 +273,22 @@
     </widget>
    </item>
    <item>
+    <widget class="QPlainTextEdit" name="meshLogTextEdit">
+     <property name="toolTip">
+      <string>Mesher's output log</string>
+     </property>
+     <property name="maximumSize">
+      <size>
+       <width>16777215</width>
+       <height>150</height>
+      </size>
+     </property>
+     <property name="readOnly">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
     <widget class="ctkCollapsibleButton" name="segmentMesherCollapsibleButton">
      <property name="text">
       <string>SegmentMesher Options</string>

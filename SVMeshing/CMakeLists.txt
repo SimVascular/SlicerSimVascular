@@ -4,6 +4,7 @@ set(MODULE_NAME SVMeshing)
 #-----------------------------------------------------------------------------
 set(MODULE_PYTHON_SCRIPTS
   ${MODULE_NAME}.py
+  ${MODULE_NAME}Lib/tetgen_mesh.py
   )
 
 set(MODULE_PYTHON_RESOURCES
