@@ -1678,8 +1678,8 @@ class SV1DSolverTest(ScriptedLoadableModuleTest):
         copyNode = logic.read_legacy_job(folder / "copy.romsimjob", jobsFolderItemID)
         self.assertIsNotNone(copyNode, "The job's model was not found among the project's models.")
 
-        # The settings the file holds, Olufsen's and not Linear's.
-        expected = logic.get_job_settings(jobNode)
+        # The settings the file holds, Olufsen's and not Linear's, and cm, which SimVascular's jobs always are.
+        expected = {**logic.get_job_settings(jobNode), "units": "cm"}
         read =logic.get_job_parameters(copyNode)
         self.assertEqual(read["materialModel"], "Olufsen")
         self.assertNotIn("ehR", read)

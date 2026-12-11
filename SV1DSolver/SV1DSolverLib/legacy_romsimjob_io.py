@@ -69,7 +69,8 @@ def read_legacy_job_file(logic, jobPath: Path, folderItemID: int):
         group: {prop.get("key"): prop.get("value", "") for prop in root.iterfind(f"job/{group}/prop")}
         for group in LEGACY_JOB_GROUPS
     }
-    values = {}
+    # SimVascular's ROM jobs are always in cm, which the file does not record.
+    values = {"units": "cm"}
     materialModel = props["wall_props"].get("Material Model", "").capitalize()
     if materialModel in ("Linear", "Olufsen"):
         values["materialModel"] = materialModel
