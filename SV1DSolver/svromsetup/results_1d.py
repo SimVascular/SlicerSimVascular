@@ -10,14 +10,16 @@ from sv_rom_extract_results import extract_results
 
 
 def convert(results_directory: str, solver_file_name: str, output_directory: str, output_file_name: str,
-            data_names, start_time: float, stop_time: float, outlet_segments: bool,
+            data_names, start_time: float, stop_time: float, outlet_segments: bool, units: str,
             centerlines_file: str | None = None, volume_mesh_file: str | None = None,
             walls_mesh_file: str | None = None) -> str:
     """Converts the 1D results in results_directory into output_directory and returns the converter's report.
-    walls_mesh_file holds the volume mesh's wall faces, each point with the 1-based GlobalNodeID of its volume mesh
-    point. Raises the report when it logged an error."""
+    units ("mm" or "cm") are the centerlines' and the volume mesh's. walls_mesh_file holds the volume mesh's wall
+    faces, each point with the 1-based GlobalNodeID of its volume mesh point. Raises the report when it logged an
+    error."""
     params = {
         "model_order": "1",
+        "units": units,
         "results_directory": results_directory,
         "solver_file_name": solver_file_name,
         "data_names": ",".join(data_names),

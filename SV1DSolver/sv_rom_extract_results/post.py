@@ -311,7 +311,7 @@ class Post(object):
                 # The centerline branch path is not required to start at 0: it is measured from the bifurcation,
                 # whose last point belongs to the bifurcation, so a branch's first point is one step along it.
                 # The branch lengths are not compared: the 1D model is in cm and the centerlines in the model's
-                # mm, and the interpolation below is on fractions of each branch's length.
+                # units, and the interpolation below is on fractions of each branch's length.
 
                 # interpolate ROM onto centerline
                 # limit to interval [0,1] to avoid extrapolation error interp1d due to slightly incompatible lenghts
@@ -445,8 +445,9 @@ class Post(object):
         # mean velocity
         for a in arrays_cent.keys():
             if 'flow' in a:
-                # The section area in cm², the units of the flow, from the centerlines' mm².
-                u_mean = arrays_cent[a] / (arrays_cent['CenterlineSectionArea'] * 0.01)
+                # The section area in cm², the units of the flow.
+                area_to_cm2 = 0.01 if self.params.units == 'mm' else 1.0
+                u_mean = arrays_cent[a] / (arrays_cent['CenterlineSectionArea'] * area_to_cm2)
 
                 # parabolic velocity
                 u_quad = 2 * u_mean[map_ids] * (1 - rad ** 2)

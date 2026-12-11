@@ -73,11 +73,13 @@ Changes made to the copies:
 - [`090ea82`](https://github.com/SimVascular/SlicerSimVascular-Kitware/commit/090ea82):
   `sv_rom_extract_results/post.py`.
   - The check that each branch is as long in the 1D model as on the centerlines is removed, since the 1D model is in
-    cm and the centerlines in the model's mm and it is not needed.
-  - The centerlines' section area is converted from mm² to cm² before the flow is divided by it for the velocity on
-    the 3D mesh, since the flow is in cm³/s.
+    cm and the centerlines in the model's units and it is not needed.
   - The check that each centerline branch's path starts at 0 is removed. A branch's path is measured from the
     bifurcation, whose last point belongs to the bifurcation, so the branch's first point is one step along it.
+- (commit pending): `sv_rom_extract_results/extract_results.py`, `parameters.py`, `post.py` and
+  `svromsetup/results_1d.py`. The converter takes a `units` argument (mm or cm, cm by default as upstream), the
+  units of the centerlines and volume mesh. For mm, the section area is converted from mm² to cm² before the
+  flow, in cm³/s, is divided by it for the velocity on the 3D mesh.
 
 ## Contributing
 

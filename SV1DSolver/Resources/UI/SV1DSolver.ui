@@ -130,13 +130,40 @@
         </property>
         <layout class="QFormLayout" name="formLayout">
          <item row="0" column="0">
+          <widget class="QLabel" name="unitsLabel">
+           <property name="text">
+            <string>Model units:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="0" column="1">
+          <widget class="ctkComboBox" name="unitsComboBox">
+           <property name="toolTip">
+            <string>The units of the model's coordinates.</string>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>units</string>
+           </property>
+           <item>
+            <property name="text">
+             <string>mm</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>cm</string>
+            </property>
+           </item>
+          </widget>
+         </item>
+         <item row="1" column="0">
           <widget class="QLabel" name="elementSizeLabel">
            <property name="text">
             <string>Element size:</string>
            </property>
           </widget>
          </item>
-         <item row="2" column="0">
+         <item row="3" column="0">
           <widget class="ctkCheckBox" name="adaptiveMeshingCheckBox">
            <property name="text">
             <string>Adaptive meshing</string>
@@ -149,42 +176,39 @@
            </property>
           </widget>
          </item>
-         <item row="0" column="1">
+         <item row="1" column="1">
           <widget class="ctkDoubleSpinBox" name="elementSizeDoubleSpinBox">
            <property name="toolTip">
-            <string>The length of the 1D finite elements along the centerlines.</string>
+            <string>Sets the number of elements per segment from the change in its cross-section area. Smaller gives more elements.</string>
            </property>
            <property name="decimals">
-            <number>2</number>
+            <number>3</number>
            </property>
            <property name="singleStep">
-            <double>0.100000000000000</double>
+            <double>0.010000000000000</double>
            </property>
            <property name="minimum">
-            <double>0.010000000000000</double>
+            <double>0.001000000000000</double>
            </property>
            <property name="maximum">
             <double>10.000000000000000</double>
            </property>
            <property name="value">
-            <double>1.000000000000000</double>
-           </property>
-           <property name="suffix">
-            <string> mm</string>
+            <double>0.010000000000000</double>
            </property>
            <property name="SlicerParameterName" stdset="0">
             <string>elementSize</string>
            </property>
           </widget>
          </item>
-         <item row="1" column="0">
+         <item row="2" column="0">
           <widget class="QLabel" name="numberOfSegmentsPerBranchLabel">
            <property name="text">
             <string>Number of segments per branch:</string>
            </property>
           </widget>
          </item>
-         <item row="1" column="1">
+         <item row="2" column="1">
           <widget class="ctkDoubleSpinBox" name="numberOfSegmentsDoubleSpinBox">
            <property name="toolTip">
             <string>The smallest number of segments a branch is split into.</string>

@@ -68,6 +68,8 @@ class Parameters():
         self.centerlines_file = None
         self.volume_mesh_file = None
         self.walls_mesh_file = None
+        # Units of the centerlines and volume mesh, "mm" or "cm".
+        self.units = "cm"
 
         self.display_geometry = False
         self.node_sphere_radius = 0.1

@@ -102,6 +102,7 @@ class Args(object):
     SELECT_SEGMENTS = "select_segments"
     SOLVER_FILE_NAME = "solver_file_name"
     TIME_RANGE = "time_range"
+    UNITS = "units"
     WALLS_MESH_FILE = "walls_mesh_file"
     
 def cmd(name):
@@ -166,6 +167,9 @@ def parse_args():
 
     parser.add_argument(cmd(Args.TIME_RANGE), 
       help="Time range to save and plot.")
+
+    parser.add_argument(cmd(Args.UNITS), default="cm",
+      help="Units of the centerlines and volume mesh (mm or cm).")
 
     parser.add_argument(cmd(Args.VOLUME_MESH_FILE),
       help="Volume mesh file.")
@@ -256,6 +260,10 @@ def set_parameters(**kwargs):
         time_range = kwargs.get(Args.TIME_RANGE).replace('"', '')
         params.time_range = [float(s) for s in time_range.split(",")]
         logger.info("Time range: %s" % ','.join(map(str,params.time_range)))
+
+    if kwargs.get(Args.UNITS):
+        params.units = kwargs.get(Args.UNITS)
+    logger.info("Units: %s" % params.units)
 
     if kwargs.get(Args.CENTERLINES_FILE):
         params.centerlines_file = kwargs.get(Args.CENTERLINES_FILE)

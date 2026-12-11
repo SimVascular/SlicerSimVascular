@@ -92,10 +92,11 @@ Sets up, runs and reads back a 1D reduced-order blood flow simulation of an SVMo
 @parameterNodeWrapper
 class SV1DSolverParameterNode:
     """The panel's state: the selected job and its simulation settings, which are copied to and from the
-    job (see SV1DSolverLogic.get_job_parameters). Lengths are in the model's mm."""
+    job (see SV1DSolverLogic.get_job_parameters). Lengths are in the model's units, mm or cm."""
 
     job: vtkMRMLScriptedModuleNode
-    elementSize: float = 1.0
+    units: Annotated[str, Choice(["mm", "cm"])] = "mm"
+    elementSize: float = 0.01
     numberOfSegments: float = 1
     adaptiveMeshing: bool = False
     density: float = 1.06
@@ -1174,6 +1175,7 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
 
             solverResults.convert(
                 resultsFolder, SOLVER_INPUT_NAME, outputFolder, jobName, fields, startTime, stopTime, outletSegments,
+                self.get_job_settings(jobNode)["units"],
                 centerlinesFile if projectToCenterlines or projectToMesh else None, volumeFile, wallsFile,
             )
 
@@ -1296,7 +1298,7 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
                 boundary_surfaces_directory=str(facesDirectory),
                 inlet_face_id=int(inletFaceID),
                 centerlines_input_file=os.path.join(folder, case.CENTERLINES_NAME),
-                units="mm",
+                units=values["units"],
                 element_size=str(values["elementSize"]),
                 seg_min_num=str(int(values["numberOfSegments"])),
                 seg_size_adaptive="1" if values["adaptiveMeshing"] else "0",
@@ -1763,7 +1765,7 @@ class SV1DSolverTest(ScriptedLoadableModuleTest):
         # points averages to its flow over its section area; points that are all on the wall have no velocity.
         mapIDs = vtk_to_numpy(pointData.GetArray("MapIds"))
         speed = np.linalg.norm(vtk_to_numpy(pointData.GetArray(f"velocity_{times[-1]}")), axis=1)
-        # The flow in cm³/s over the area converted from mm² to cm².
+        # The flow in cm³/s over the area converted from the mm model's mm² to cm².
         meanSpeed = vtk_to_numpy(pointData.GetArray(f"flow_{times[-1]}")) / (vtk_to_numpy(pointData.GetArray("CenterlineSectionArea")) * 0.01)
         checked = 0
         for mapID in np.unique(mapIDs):
