@@ -312,6 +312,10 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onSceneStartClose(self, caller, event) -> None:
         """Called just before the scene is closed."""
+        # A mesh finishing after the close would be stored in the new scene.
+        if self._meshing:
+            self.logic.cancel_meshing()
+            slicer.util.warningDisplay(_("Meshing was cancelled because the scene was closed."), windowTitle=_("Meshing cancelled"))
         self.setParameterNode(None)
 
     def onSceneEndClose(self, caller, event) -> None:
@@ -377,8 +381,12 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 self._loadMeshSettings(meshNode)
         meshType = self._meshType()
 
+        meshTypeIndex = MESH_TYPES.index(meshType) if meshType in MESH_TYPES else 0
+        if self.ui.meshTypeComboBox.currentIndex != meshTypeIndex:
+            # Expanded for SegmentMesher, whose input it is
+            self.ui.segmentationCollapsibleGroupBox.collapsed = meshType == MESH_TYPE_SV_TETGEN
         wasBlocked = self.ui.meshTypeComboBox.blockSignals(True)
-        self.ui.meshTypeComboBox.currentIndex = MESH_TYPES.index(meshType) if meshType in MESH_TYPES else 0
+        self.ui.meshTypeComboBox.currentIndex = meshTypeIndex
         self.ui.meshTypeComboBox.blockSignals(wasBlocked)
 
         wasBlocked = self.ui.boundaryLayerGroupBox.blockSignals(True)
@@ -388,13 +396,26 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         modelNode = p.inputModel if p else None
         if modelNode is not self._observedModelNode:
             self._onInputModelChanged(modelNode)
+            if modelNode is None and meshType == MESH_TYPE_SV_TETGEN:
+                self._askToCancelMeshing()
         segmentationNode = p.inputSegmentation if p else None
         if segmentationNode is not self._observedSegmentationNode:
             self._observedSegmentationNode = segmentationNode
             self.ui.segmentsTableView.setSegmentationNode(segmentationNode)
+            if segmentationNode is None and meshType != MESH_TYPE_SV_TETGEN:
+                self._askToCancelMeshing()
 
         self._updateMeshTypeSections()
         self._updateButtons()
+
+    def _askToCancelMeshing(self) -> None:
+        """Asks to cancel meshing whose input was deleted."""
+        # The input selectors are disabled while meshing, so an input cleared then was deleted.
+        # Without a parameter node, the scene is closing, which cancels meshing itself.
+        if self._meshing and self._parameterNode and slicer.util.confirmYesNoDisplay(
+            _("The input being meshed was deleted. Cancel meshing?"), windowTitle=_("Input deleted")
+        ):
+            self.logic.cancel_meshing()
 
     def _updateMeshTypeSections(self) -> None:
         """Shows the inputs and options of the selected mesh type."""
@@ -453,7 +474,8 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 reason = _("Select a segmentation and the segments to mesh")
             elif not p.globalEdgeSize > 0:
                 reason = _("Set the global max edge size")
-        self.ui.createMeshPushButton.enabled = reason is None
+        # While meshing, the button cancels it.
+        self.ui.createMeshPushButton.enabled = self._meshing or reason is None
         self.ui.createMeshPushButton.toolTip = reason or _("Create the mesh")
         self.ui.meshNameLineEdit.enabled = bool(p and p.mesh is None)
 
@@ -726,26 +748,35 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.meshLogTextEdit.clear()
         slicer.app.processEvents()
         succeeded = False
+        cancelled = False
         with slicer.util.tryWithErrorDisplay(_("Failed to create the mesh.")):
             startTime = time.time()
-            if meshType == MESH_TYPE_SV_TETGEN:
-                meshName = p.meshName or p.inputModel.GetName()
-                surfaceNode, volumeNode = self.logic.create_mesh(p.inputModel, self.meshing_options(), meshName, showLog)
+            try:
+                if meshType == MESH_TYPE_SV_TETGEN:
+                    meshName = p.meshName or p.inputModel.GetName()
+                    surfaceNode, volumeNode = self.logic.create_mesh(p.inputModel, self.meshing_options(), meshName, showLog)
+                else:
+                    segmentIDs = self._selectedSegmentIDs()
+                    meshName = p.meshName or p.inputSegmentation.GetName()
+                    surfaceNode, volumeNode = self.logic.create_mesh_with_segment_mesher(
+                        p.inputSegmentation, segmentIDs, self.segment_mesher_options(), meshName, showLog
+                    )
+            except Exception:
+                # A cancelled mesher stops with an error, which is not one to show.
+                if not self.logic.meshingCancelled:
+                    raise
+                cancelled = True
             else:
-                segmentIDs = self._selectedSegmentIDs()
-                meshName = p.meshName or p.inputSegmentation.GetName()
-                surfaceNode, volumeNode = self.logic.create_mesh_with_segment_mesher(
-                    p.inputSegmentation, segmentIDs, self.segment_mesher_options(), meshName, showLog
-                )
-            p.mesh = surfaceNode
-            self.ui.meshInfoLabel.text = self.logic.mesh_summary(surfaceNode, volumeNode, time.time() - startTime)
-            succeeded = True
+                p.mesh = surfaceNode
+                self.ui.meshInfoLabel.text = self.logic.mesh_summary(surfaceNode, volumeNode, time.time() - startTime)
+                succeeded = True
         self._meshing = False
         self.ui.createMeshPushButton.text = _("Create mesh")
         for section in sections:
             section.enabled = True
+        self._updateButtons()
         if not succeeded:
-            self.ui.meshInfoLabel.text = ""
+            self.ui.meshInfoLabel.text = _("Meshing cancelled.") if cancelled else ""
         slicer.util.showStatusMessage(self.ui.meshInfoLabel.text, 3000)
 
 
@@ -765,6 +796,8 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
         ScriptedLoadableModuleLogic.__init__(self)
         # The TetGen process generate_mesh is running, for cancel_meshing to stop.
         self._meshingProcess = None
+        # Whether cancel_meshing stopped the current or last meshing.
+        self.meshingCancelled = False
 
     def getParameterNode(self):
         return SVMeshingParameterNode(super().getParameterNode())
@@ -934,6 +967,7 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
         TetGen runs in a PythonSlicer process (SVMeshingLib/tetgen_mesh.py), so that Slicer stays
         responsive and cancel_meshing can stop it. Each line it prints is passed to logCallback.
         """
+        self.meshingCancelled = False
         if surface is None or surface.GetNumberOfCells() == 0:
             raise ValueError(_("The model has no surface."))
         if surface.GetCellData().GetArray("ModelFaceID") is None:
@@ -1015,6 +1049,7 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
 
     def cancel_meshing(self) -> None:
         """Stops the mesh being created by generate_mesh or create_mesh_with_segment_mesher."""
+        self.meshingCancelled = True
         if self._meshingProcess is not None:
             self._meshingProcess.kill()
         if segment_mesher_available():
@@ -1023,12 +1058,16 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
 
     def create_mesh(self, modelNode, options: TetGenMeshingOptions, meshName: str, logCallback=None) -> tuple:
         """Meshes modelNode with SimVascular: TetGen and stores the result as the mesh meshName
-        (see _store_mesh), its surface colored by the model's faces. logCallback is passed to
-        generate_mesh. Returns (surface node, volume node or None)."""
+        (see _store_mesh) in the project active when meshing started, its surface colored by the
+        model's faces. logCallback is passed to generate_mesh. Returns (surface node, volume node
+        or None)."""
+        projectItemID = slicer.util.getModuleLogic("SVHome").get_active_project_item_id()
         faces = getModelFaceSettings(modelNode)
         wallFaceIDs = [faceID for faceID, face in faces.items() if face["type"] == "wall"]
         result = self.generate_mesh(modelNode.GetPolyData(), wallFaceIDs, options, logCallback)
-        surfaceNode, volumeNode = self._store_mesh(meshName, result, json.dumps(asdict(options)), modelNode, MESH_TYPE_SV_TETGEN)
+        surfaceNode, volumeNode = self._store_mesh(
+            meshName, projectItemID, result, json.dumps(asdict(options)), modelNode, MESH_TYPE_SV_TETGEN
+        )
         if faces:
             updateFaceColorTable(surfaceNode, faces)
         return surfaceNode, volumeNode
@@ -1041,9 +1080,11 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
         self, segmentationNode, segmentIDs: list[str], options: SegmentMesherOptions, meshName: str, logCallback=None
     ) -> tuple:
         """Meshes segments of segmentationNode with the SegmentMesher extension's TetGen, and
-        stores the result as the mesh meshName (see _store_mesh), with the volume mesh's outer
-        surface as its surface. Each line SegmentMesher logs is passed to logCallback. Returns
-        (surface node, volume node)."""
+        stores the result as the mesh meshName (see _store_mesh) in the project active when
+        meshing started, with the volume mesh's outer surface as its surface. Each line
+        SegmentMesher logs is passed to logCallback. Returns (surface node, volume node)."""
+        self.meshingCancelled = False
+        projectItemID = slicer.util.getModuleLogic("SVHome").get_active_project_item_id()
         if not segment_mesher_available():
             raise RuntimeError(_("The SegmentMesher extension is not installed."))
         if not segmentIDs:
@@ -1099,20 +1140,23 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
         surface = vtk.vtkPolyData()
         surface.DeepCopy(surfacer.GetOutput())
         return self._store_mesh(
-            meshName, MeshResult(surface, volume), json.dumps(asdict(options)), segmentationNode, MESH_TYPE_SEGMENTMESHER_TETGEN
+            meshName, projectItemID, MeshResult(surface, volume), json.dumps(asdict(options)), segmentationNode,
+            MESH_TYPE_SEGMENTMESHER_TETGEN,
         )
 
     #
     # Mesh nodes
     #
 
-    def _store_mesh(self, meshName: str, result: MeshResult, optionsJSON: str, sourceNode, meshType: str) -> tuple:
-        """Stores a mesh as the mesh meshName: a folder of that name under the project's Meshes
-        folder (or the scene, outside a project) holding a surface model node and, if there is a
+    def _store_mesh(
+        self, meshName: str, projectItemID: int, result: MeshResult, optionsJSON: str, sourceNode, meshType: str
+    ) -> tuple:
+        """Stores a mesh as the mesh meshName: a folder of that name under the Meshes folder of
+        projectItemID (or the scene, if it is 0) holding a surface model node and, if there is a
         volume, a volume model node. An existing mesh of that name is replaced. The nodes record
         the options and reference the node meshed, and the surface node the mesh type and project.
         Returns (surface node, volume node or None)."""
-        folderItemID = self._mesh_folder(meshName)
+        folderItemID = self._mesh_folder(meshName, projectItemID)
         surfaceNode = self._mesh_node(folderItemID, "surface", f"{meshName} surface")
         surfaceNode.SetAndObservePolyData(result.surface)
         surfaceNode.CreateDefaultDisplayNodes()
@@ -1147,12 +1191,11 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
         return text + " " + _("({seconds:.1f} s)").format(seconds=seconds)
 
     @staticmethod
-    def _mesh_folder(meshName: str) -> int:
-        """The subject hierarchy folder for the mesh meshName: under the Meshes folder of the
-        active project, or of the scene if no project is active. Created if absent."""
+    def _mesh_folder(meshName: str, projectItemID: int) -> int:
+        """The subject hierarchy folder for the mesh meshName: under the Meshes folder of
+        projectItemID, or of the scene if it is 0. Created if absent."""
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         parentItemID = shNode.GetSceneItemID()
-        projectItemID = slicer.util.getModuleLogic("SVHome").get_active_project_item_id()
         if projectItemID:
             parentItemID = shNode.GetItemChildWithName(projectItemID, "Meshes") or shNode.CreateFolderItem(projectItemID, "Meshes")
         return shNode.GetItemChildWithName(parentItemID, meshName) or shNode.CreateFolderItem(parentItemID, meshName)
