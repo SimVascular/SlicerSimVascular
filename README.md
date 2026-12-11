@@ -83,7 +83,7 @@ Changes made to the copies:
   flow, in cm³/s, is divided by it for the velocity on the 3D mesh.
 - [`dc31db4`](https://github.com/SimVascular/SlicerSimVascular-Kitware/commit/dc31db4):
   `sv_rom_extract_results/extract_results.py`. The warning that no segment options are set is logged only when
-  neither outlet nor all segments is set, rather than on every conversion.
+  neither outlet nor all segments is set. The original tests `and`, so it is logged on every conversion.
 
 ## Contributing
 

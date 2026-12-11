@@ -1617,7 +1617,7 @@ class SV1DSolverTest(ScriptedLoadableModuleTest):
 
     def test_write_case(self):
         """svromutils writes the solver input with each outlet's condition on its own cap, with pwlf placing
-        adaptive segments."""
+        adaptive segments, and in cm for an mm or a cm model."""
         self.delayDisplay("Writing the solver input")
         logic = SV1DSolverLogic()
         jobNode, _caps = self._tJob()
@@ -1627,6 +1627,7 @@ class SV1DSolverTest(ScriptedLoadableModuleTest):
         solverInput = self._readSolverInput(os.path.join(folder, SOLVER_INPUT_NAME))
         self.assertEqual(solverInput["model"], "T_job")
         self.assertEqual(solverInput["options"], (0.001, 10, 100))
+        mmExtent = np.abs(np.array(list(solverInput["nodes"].values()))).max()
 
         # The RCR ends at the branch's cap, far along R, and the coronary at the main vessel's, far along A.
         outlets = {tokens[15]: tokens for tokens in solverInput["segments"].values() if tokens[15] != "NOBOUND"}
@@ -1650,6 +1651,13 @@ class SV1DSolverTest(ScriptedLoadableModuleTest):
         # Each branch is split into at least the three segments asked for.
         for branch in range(3):
             self.assertGreaterEqual(len([name for name in segments if re.findall(r"\d+", name)[-2] == str(branch)]), 3)
+
+        self.delayDisplay("Writing the solver input of a cm model")
+        logic.set_job_parameters(jobNode, {**logic.get_job_parameters(jobNode), "units": "cm"})
+        logic.write_case(jobNode)
+        nodes = self._readSolverInput(os.path.join(folder, SOLVER_INPUT_NAME))["nodes"]
+        # The solver input is in cm: an mm model's coordinates are scaled by 0.1, a cm model's are not.
+        self.assertAlmostEqual(np.abs(np.array(list(nodes.values()))).max() / mmExtent, 10.0, places=6)
         self.delayDisplay("Test passed")
 
     def test_legacy_job(self):
@@ -1749,7 +1757,8 @@ class SV1DSolverTest(ScriptedLoadableModuleTest):
 
     def test_convert_to_mesh(self):
         """sv_rom_extract_results projects the results onto a TetGen volume mesh of the model, with a velocity whose
-        mean over each centerline point's volume points is its flow over its section area."""
+        mean over each centerline point's volume points is its flow over its section area, in cm² for an mm or a cm
+        model."""
         from SVMeshing import SVMeshingLogic, TetGenMeshingOptions
 
         self.delayDisplay("Projecting fake svOneDSolver output onto a volume mesh")
@@ -1774,8 +1783,9 @@ class SV1DSolverTest(ScriptedLoadableModuleTest):
         # points averages to its flow over its section area; points that are all on the wall have no velocity.
         mapIDs = vtk_to_numpy(pointData.GetArray("MapIds"))
         speed = np.linalg.norm(vtk_to_numpy(pointData.GetArray(f"velocity_{times[-1]}")), axis=1)
-        # The flow in cm³/s over the area converted from the mm model's mm² to cm².
-        meanSpeed = vtk_to_numpy(pointData.GetArray(f"flow_{times[-1]}")) / (vtk_to_numpy(pointData.GetArray("CenterlineSectionArea")) * 0.01)
+        # The flow in cm³/s over the area converted from the job's units to cm².
+        areaToCm2 = 0.01 if logic.get_job_settings(jobNode)["units"] == "mm" else 1.0
+        meanSpeed = vtk_to_numpy(pointData.GetArray(f"flow_{times[-1]}")) / (vtk_to_numpy(pointData.GetArray("CenterlineSectionArea")) * areaToCm2)
         checked = 0
         for mapID in np.unique(mapIDs):
             points = mapIDs == mapID
@@ -1783,4 +1793,15 @@ class SV1DSolverTest(ScriptedLoadableModuleTest):
                 self.assertAlmostEqual(speed[points].mean() / meanSpeed[points][0], 1.0, places=6)
                 checked += 1
         self.assertGreater(checked, 0)
+
+        self.delayDisplay("Projecting onto the mesh of a cm model")
+        logic.set_job_parameters(jobNode, {**logic.get_job_parameters(jobNode), "units": "cm"})
+        outputFolder = logic.convert_results(jobNode, folder, self._tempDir(), ["flow"], 0.0, 0.1,
+                                             projectToMesh=True, meshNode=surfaceNode)
+        reader.SetFileName(os.path.join(outputFolder, "T job.vtu"))
+        reader.Update()
+        cmSpeed = np.linalg.norm(vtk_to_numpy(reader.GetOutput().GetPointData().GetArray(f"velocity_{times[-1]}")), axis=1)
+        # The same flow over the area read as cm² rather than mm².
+        moving = np.isfinite(speed) & (speed > 0)
+        np.testing.assert_allclose(cmSpeed[moving], speed[moving] * 0.01, rtol=1e-6)
         self.delayDisplay("Test passed")
