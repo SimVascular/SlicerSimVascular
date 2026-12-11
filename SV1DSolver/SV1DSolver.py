@@ -788,16 +788,20 @@ class SV1DSolverWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             jobName = self.logic.get_job_name(jobNode)
             self.ui.runLogTextEdit.clear()
 
-            def onOutput():
-                text = process.readAllStandardOutput().data()
+            def appendOutput(data):
+                text = data.data()
                 text = text.decode(errors="replace") if isinstance(text, bytes) else str(text)
-                # Output comes in chunks that can end mid-line, so it is inserted as is at the end.
-                log = self.ui.runLogTextEdit
-                log.moveCursor(qt.QTextCursor.End)
-                log.insertPlainText(text)
-                log.ensureCursorVisible()
+                if text:
+                    self.ui.runLogTextEdit.appendPlainText(text.rstrip("\r\n"))
+
+            def onOutput():
+                # Whole lines only: a partial line waits in the process's buffer.
+                while process.canReadLine():
+                    appendOutput(process.readLine())
 
             def onFinished(exitCode, exitStatus):
+                # The last line, if it has no line break
+                appendOutput(process.readAll())
                 self._process = None
                 self.ui.runSimPushButton.text = _("Run Simulation")
                 self._updateSolverStatus()
