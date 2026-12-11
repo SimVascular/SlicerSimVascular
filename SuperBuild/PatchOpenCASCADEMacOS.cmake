@@ -1,5 +1,5 @@
-# Vendored verbatim from SimVascularWIP's own SuperBuild/PatchOpenCASCADEMacOS.cmake
-# (SimVascular/SimVascularWIP) -- despite the name this patches a FreeType API
+# Vendored verbatim from svCore's own SuperBuild/PatchOpenCASCADEMacOS.cmake
+# (SimVascular/svCore) -- despite the name this patches a FreeType API
 # compatibility issue unconditionally, not just on macOS.
 set(brep_font_cxx "${OpenCASCADE_SOURCE_DIR}/src/StdPrs/StdPrs_BRepFont.cxx")
 

@@ -1,5 +1,5 @@
-# Adapted from SimVascularWIP's own SuperBuild/External_OpenCASCADE.cmake
-# (SimVascular/SimVascularWIP). ExternalProject_Add fetches SimVascular itself
+# Adapted from svCore's own SuperBuild/External_OpenCASCADE.cmake
+# (SimVascular/svCore). ExternalProject_Add fetches SimVascular itself
 # as a build-time step, so its own External_*.cmake files can't be include()'d
 # at our outer configure time -- keep this file in sync with upstream by hand.
 #

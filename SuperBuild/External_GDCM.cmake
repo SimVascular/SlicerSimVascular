@@ -1,5 +1,5 @@
-# Vendored verbatim from SimVascularWIP's own SuperBuild/External_GDCM.cmake
-# (SimVascular/SimVascularWIP). ExternalProject_Add fetches SimVascular itself
+# Vendored verbatim from svCore's own SuperBuild/External_GDCM.cmake
+# (SimVascular/svCore). ExternalProject_Add fetches SimVascular itself
 # as a build-time step, so its own External_*.cmake files can't be include()'d
 # at our outer configure time -- keep this file in sync with upstream by hand.
 set(proj GDCM)

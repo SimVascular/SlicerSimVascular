@@ -26,7 +26,7 @@ mark_as_superbuild(Slicer_DIR)
 #-----------------------------------------------------------------------------
 # Superbuild
 #
-# ON by default: builds SimVascular (SimVascular/SimVascularWIP) and the
+# ON by default: builds SimVascular (SimVascular/svCore) and the
 # external libraries it needs that Slicer doesn't already provide (VTK/ITK
 # are reused from Slicer's own build), then re-configures/builds this
 # extension itself as an inner, non-superbuild step. See SuperBuild.cmake and

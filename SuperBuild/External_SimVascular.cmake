@@ -1,4 +1,4 @@
-# Builds SimVascular (SimVascular/SimVascularWIP) as a superbuild dependency
+# Builds SimVascular (SimVascular/svCore) as a superbuild dependency
 # of this Slicer extension, with its own SimVascular_SUPERBUILD turned off so
 # it configures against the dependencies built above instead of fetching its
 # own (in particular, VTK and ITK are Slicer's own builds -- see
@@ -26,7 +26,7 @@ ExternalProject_Include_Dependencies(${proj} PROJECT_VAR proj DEPENDS_VAR ${proj
 # For active co-development against a local SimVascular checkout, point
 # -DSimVascular_LOCAL_SOURCE_DIR=/path/to/checkout at configure time instead of
 # letting this clone its own copy.
-set(SimVascular_GIT_REPOSITORY "https://github.com/SimVascular/SimVascularWIP.git" CACHE STRING
+set(SimVascular_GIT_REPOSITORY "https://github.com/SimVascular/svCore.git" CACHE STRING
   "SimVascular git repository to clone when SimVascular_LOCAL_SOURCE_DIR is not set.")
 set(SimVascular_GIT_TAG "18631ad1c0b31c68b15ba80c2fd76167f0284f56" CACHE STRING
   "SimVascular commit/tag/branch to clone when SimVascular_LOCAL_SOURCE_DIR is not set.")
