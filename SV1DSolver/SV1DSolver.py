@@ -168,9 +168,9 @@ class CreateJobDialog(qt.QDialog):
 
 
 class CapBoundaryConditionDialog(qt.QDialog):
-    """Dialog for setting one cap's boundary condition: an inflow waveform loaded from a file, an RCR
-    or resistance typed one value to a box, or a coronary typed so with its intramyocardial pressure
-    loaded from a file. Values are cgs."""
+    """Dialog for setting one cap's boundary condition: an inflow typed as a steady Q or as a time/flow
+    table, which a file can fill; an RCR or resistance typed one value to a box; or a coronary typed so
+    with its intramyocardial pressure loaded from a file. Values are cgs."""
 
     def __init__(self, capName: str, condition, defaultKind: str, parent="mainWindow"):
         super().__init__(slicer.util.mainWindow() if parent == "mainWindow" else parent)
@@ -198,22 +198,69 @@ class CapBoundaryConditionDialog(qt.QDialog):
         self.stackedWidget = qt.QStackedWidget()
 
         inflowPage = qt.QWidget()
-        inflowLayout = qt.QFormLayout(inflowPage)
+        inflowLayout = qt.QVBoxLayout(inflowPage)
+        inflowLayout.setContentsMargins(0, 0, 0, 0)
+        self.steadyRadioButton = qt.QRadioButton("Steady")
+        self.waveformRadioButton = qt.QRadioButton("Waveform")
+        radioLayout = qt.QHBoxLayout()
+        radioLayout.addWidget(self.steadyRadioButton)
+        radioLayout.addWidget(self.waveformRadioButton)
+        radioLayout.addStretch(1)
+        inflowLayout.addLayout(radioLayout)
+
+        steadyWidget = qt.QWidget()
+        steadyLayout = qt.QFormLayout(steadyWidget)
+        qLineEdit = qt.QLineEdit(bcs.fields_of(condition)[0] if isinstance(condition, bcs.Inflow) else "")
+        qLineEdit.toolTip = "Constant flow, mL/s."
+        steadyLayout.addRow("Q:", qLineEdit)
+        self.valueLineEdits = {bcs.INFLOW: [qLineEdit]}
+        inflowLayout.addWidget(steadyWidget)
+
+        waveformWidget = qt.QWidget()
+        waveformLayout = qt.QVBoxLayout(waveformWidget)
         fileLayout = qt.QHBoxLayout()
         self.flowFileLabel = qt.QLabel(self._waveform.source if self._waveform else "")
         browseButton = qt.QToolButton()
         browseButton.text = "..."
+        browseButton.toolTip = "Load the waveform from a .flow file."
         browseButton.clicked.connect(self.onLoadFlowFile)
+        fileLayout.addWidget(qt.QLabel("From file:"))
         fileLayout.addWidget(self.flowFileLabel, 1)
         fileLayout.addWidget(browseButton)
-        inflowLayout.addRow("Flow rate (from file):", fileLayout)
+        waveformLayout.addLayout(fileLayout)
+        self.flowTable = qt.QTableWidget(0, 2)
+        self.flowTable.setHorizontalHeaderLabels(["Time (s)", "Flow (mL/s)"])
+        self.flowTable.horizontalHeader().setSectionResizeMode(qt.QHeaderView.Stretch)
+        self.flowTable.verticalHeader().hide()
+        waveformLayout.addWidget(self.flowTable)
+        rowButtonLayout = qt.QHBoxLayout()
+        addRowButton = qt.QPushButton("Add row")
+        addRowButton.clicked.connect(lambda: self.flowTable.insertRow(self.flowTable.rowCount))
+        removeRowButton = qt.QPushButton("Remove row")
+        removeRowButton.clicked.connect(self.onRemoveFlowRow)
+        rowButtonLayout.addWidget(addRowButton)
+        rowButtonLayout.addWidget(removeRowButton)
+        rowButtonLayout.addStretch(1)
+        waveformLayout.addLayout(rowButtonLayout)
+        
         self.flipCheckBox = qt.QCheckBox("Flip sign")
-        self.flipCheckBox.toolTip = "Use the file's flows multiplied by -1, for a file written with inflow negative."
+        self.flipCheckBox.toolTip = "Use the flows multiplied by -1, for a waveform written with inflow negative."
         self.flipCheckBox.checked = isinstance(condition, bcs.Inflow) and condition.negated
-        inflowLayout.addRow(self.flipCheckBox)
+        waveformLayout.addWidget(self.flipCheckBox)
+        inflowLayout.addWidget(waveformWidget)
         self.stackedWidget.addWidget(inflowPage)
 
-        self.valueLineEdits = {}
+        self.steadyRadioButton.toggled.connect(steadyWidget.setVisible)
+        self.waveformRadioButton.toggled.connect(waveformWidget.setVisible)
+        # A steady flow typed as Q opens on Steady; a loaded or typed waveform on Waveform.
+        isWaveform = isinstance(condition, bcs.Inflow) and not (condition.is_steady and not condition.source)
+        self.waveformRadioButton.checked = isWaveform
+        self.steadyRadioButton.checked = not isWaveform
+        steadyWidget.visible = not isWaveform
+        waveformWidget.visible = isWaveform
+        if self._waveform:
+            self._fillFlowTable(self._waveform)
+
         for outletKind in (bcs.RCR_KIND, bcs.RESISTANCE_KIND, bcs.CORONARY_KIND):
             page = qt.QWidget()
             pageLayout = qt.QFormLayout(page)
@@ -263,6 +310,18 @@ class CapBoundaryConditionDialog(qt.QDialog):
             slicer.util.warningDisplay(str(error), windowTitle="Flow File Error")
             return
         self.flowFileLabel.text = self._waveform.source
+        self._fillFlowTable(self._waveform)
+
+    def onRemoveFlowRow(self) -> None:
+        """Removes the current row of the waveform table, or its last row."""
+        row = self.flowTable.currentRow()
+        self.flowTable.removeRow(row if row >= 0 else self.flowTable.rowCount - 1)
+
+    def _fillFlowTable(self, waveform) -> None:
+        self.flowTable.rowCount = len(waveform.time)
+        for row, values in enumerate(zip(waveform.time, waveform.flow)):
+            for column, value in enumerate(values):
+                self.flowTable.setItem(row, column, qt.QTableWidgetItem(str(value)))
 
     def onLoadPressureFile(self) -> None:
         """Reads a coronary's intramyocardial pressure from a file of time / pressure pairs."""
@@ -280,11 +339,26 @@ class CapBoundaryConditionDialog(qt.QDialog):
 
     def validateInputs(self) -> None:
         kind = self.kindComboBox.currentText
-        if kind == bcs.INFLOW:
-            if self._waveform is None:
-                slicer.util.warningDisplay("Please load a flow file.", windowTitle="No Flow File")
+        if kind == bcs.INFLOW and self.waveformRadioButton.checked:
+            times, flows = [], []
+            for row in range(self.flowTable.rowCount):
+                cells = [self.flowTable.item(row, column) for column in range(2)]
+                try:
+                    time, flow = (float(cell.text() if cell else "") for cell in cells)
+                except ValueError:
+                    slicer.util.warningDisplay(f"Row {row + 1}: please enter a time and a flow.", windowTitle="Invalid Value")
+                    return
+                times.append(time)
+                flows.append(flow)
+            # The file name is kept only while the table still holds the file's numbers.
+            waveform = self._waveform
+            source = waveform.source if waveform and (tuple(times), tuple(flows)) == (waveform.time, waveform.flow) else ""
+            try:
+                inflow = bcs.Inflow(tuple(times), tuple(flows), source)
+            except bcs.BoundaryConditionError as error:
+                slicer.util.warningDisplay(str(error), windowTitle="Invalid Value")
                 return
-            self.condition = self._waveform.flipped() if self.flipCheckBox.checked else self._waveform
+            self.condition = inflow.flipped() if self.flipCheckBox.checked else inflow
         else:
             if kind == bcs.CORONARY_KIND and self._pressure is None:
                 slicer.util.warningDisplay("Please load an intramyocardial pressure file.", windowTitle="No Pressure File")
