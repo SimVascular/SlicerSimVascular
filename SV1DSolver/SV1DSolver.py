@@ -248,6 +248,11 @@ class CapBoundaryConditionDialog(qt.QDialog):
         self.flipCheckBox.toolTip = "Use the flows multiplied by -1, for a waveform written with inflow negative."
         self.flipCheckBox.checked = isinstance(condition, bcs.Inflow) and condition.negated
         waveformLayout.addWidget(self.flipCheckBox)
+        self.flipWarningLabel = qt.QLabel("Flip sign set: the waveform's mean flow is negative.")
+        self.flipWarningLabel.setStyleSheet("color: red")
+        self.flipWarningLabel.visible = False
+        self.flipCheckBox.toggled.connect(lambda: self.flipWarningLabel.setVisible(False))
+        waveformLayout.addWidget(self.flipWarningLabel)
         inflowLayout.addWidget(waveformWidget)
         self.stackedWidget.addWidget(inflowPage)
 
@@ -312,6 +317,10 @@ class CapBoundaryConditionDialog(qt.QDialog):
             return
         self.flowFileLabel.text = self._waveform.source
         self._fillFlowTable(self._waveform)
+        # A negative mean is a waveform written with inflow negative, as for the 3D solver.
+        _inflow, negative = bcs.as_inflow(self._waveform)
+        self.flipCheckBox.checked = negative
+        self.flipWarningLabel.visible = negative
 
     def onRemoveFlowRow(self) -> None:
         """Removes the current row of the waveform table, or its last row."""
