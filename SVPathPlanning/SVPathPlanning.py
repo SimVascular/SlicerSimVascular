@@ -497,6 +497,10 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onSVHomeParameterNodeModified(self, caller=None, event=None) -> None:
         """Called when the active SimVascular project is changed."""
+        # Closing the scene changes the active project while its nodes are being removed. The
+        # selector is updated after the close instead (see onSceneEndClose and enter).
+        if slicer.mrmlScene.IsClosing():
+            return
         self._updatePathsSelectorRoot()
         # Keep the current path only if it still belongs to the active project; otherwise clear it.
         # Clearing triggers onParameterNodeModified, which resets the path browser and labels.
@@ -510,13 +514,17 @@ class SVPathPlanningWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self._updateResliceGradientVolume()
 
     def _updatePathsSelectorRoot(self) -> None:
-        """Roots pathSelectorSHTreeView at the active project.
+        """Roots pathSelectorSHTreeView at the active project, with its Paths folder expanded.
         Falls back to the whole scene if no project
         is active."""
         svHomeLogic = slicer.util.getModuleLogic("SVHome")
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        rootItemID = svHomeLogic.get_active_project_item_id() or shNode.GetSceneItemID()
-        self.ui.pathSelectorSHTreeView.setRootItem(rootItemID)
+        projectItemID = svHomeLogic.get_active_project_item_id()
+        self.ui.pathSelectorSHTreeView.setRootItem(projectItemID or shNode.GetSceneItemID())
+        # SVSegmentation collapses the Paths folder, and the expanded state is kept on the folder's item.
+        pathsFolderItemID = shNode.GetItemChildWithName(projectItemID, "Paths") if projectItemID else 0
+        if pathsFolderItemID:
+            self.ui.pathSelectorSHTreeView.expandItem(pathsFolderItemID)
 
     def initializeParameterNode(self) -> None:
         """Ensure parameter node exists and observed."""
