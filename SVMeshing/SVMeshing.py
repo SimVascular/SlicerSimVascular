@@ -45,7 +45,7 @@ class SVMeshing(ScriptedLoadableModule):
     def __init__(self, parent):
         ScriptedLoadableModule.__init__(self, parent)
         self.parent.title = _("SVMeshing")
-        self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular-Kitware")]
+        self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular")]
         # SegmentMesher is optional: its mesh types are disabled when it is not installed.
         self.parent.dependencies = ["SVHome", "SVModeling"]
         self.parent.contributors = ["Kitware Inc."]

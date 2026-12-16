@@ -63,7 +63,7 @@ class SV1DSolver(ScriptedLoadableModule):
     def __init__(self, parent):
         ScriptedLoadableModule.__init__(self, parent)
         self.parent.title = _("SV1DSolver")
-        self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular-Kitware")]
+        self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular")]
         self.parent.dependencies = ["SVHome", "SVModeling", "SVMeshing"]
         self.parent.contributors = ["Kitware Inc."]
         self.parent.helpText = _("""

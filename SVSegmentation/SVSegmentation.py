@@ -155,7 +155,7 @@ class SVSegmentation(ScriptedLoadableModule):
     def __init__(self, parent):
         ScriptedLoadableModule.__init__(self, parent)
         self.parent.title = _("SVSegmentation")
-        self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular-Kitware")]
+        self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular")]
         self.parent.dependencies = ["SVPathPlanning", "SVHome"]
         self.parent.contributors = ["Kitware Inc."]
         self.parent.helpText = _("""

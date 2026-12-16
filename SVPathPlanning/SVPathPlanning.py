@@ -252,7 +252,7 @@ class SVPathPlanning(ScriptedLoadableModule):
     def __init__(self, parent):
         ScriptedLoadableModule.__init__(self, parent)
         self.parent.title = _("SVPathPlanning")
-        self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular-Kitware")]
+        self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular")]
         self.parent.dependencies = ["SVHome"]
         self.parent.contributors = ["Kitware Inc."]
         self.parent.helpText = _("""

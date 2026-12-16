@@ -170,7 +170,7 @@ class SVHome(ScriptedLoadableModule):
     def __init__(self, parent):
         ScriptedLoadableModule.__init__(self, parent)
         self.parent.title = _("SVHome")
-        self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular-Kitware")]
+        self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular")]
         self.parent.dependencies = []
         self.parent.contributors = ["Kitware Inc."]
         self.parent.helpText = _("""

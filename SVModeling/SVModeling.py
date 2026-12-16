@@ -48,7 +48,7 @@ class SVModeling(ScriptedLoadableModule):
     def __init__(self, parent):
         ScriptedLoadableModule.__init__(self, parent)
         self.parent.title = _("SVModeling")
-        self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular-Kitware")]
+        self.parent.categories = [translate("qSlicerAbstractCoreModule", "SimVascular")]
         self.parent.dependencies = ["SVHome", "SVPathPlanning", "SVSegmentation", "DynamicModeler"]
         self.parent.contributors = ["Kitware Inc."]
         self.parent.helpText = _("""
