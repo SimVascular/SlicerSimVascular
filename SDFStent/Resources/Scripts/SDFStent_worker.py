@@ -224,6 +224,10 @@ def main(workdir):
         target_radius_cm = float(params["targetRadius"]) * MM_TO_CM
         start_radius_cm = float(params["startRadius"]) * MM_TO_CM
         stent_length_cm = float(params["stentLength"]) * MM_TO_CM
+        # [flare radius, flare length] in mm at each end of the centerline, None where there is none
+        flare_at_centerline_start = params.get("flareAtCenterlineStart")
+        flare_at_centerline_end = params.get("flareAtCenterlineEnd")
+        flattened_cap_height_fraction = float(params.get("flattenedCapHeightFraction", 0.35))
         backend_name = str(params.get("backend", "auto"))
         force_cpu = bool(params.get("forceCpu", False))
         start_point_id = int(params["startPointId"])
@@ -289,6 +293,29 @@ def main(workdir):
             sampling_direction=-1,
         )
 
+        # Optional flared (funnel/trumpet) ends: per-axis-vertex radius profile as fractions of
+        # the nominal target radius, deployed through svmorph's variable-radius stent SDF
+        # (with the two stent end caps flattened into half ellipsoids, as high as
+        # cap_height_fraction says). The stent axis is resampled walking backward along the
+        # centerline, so its last vertex is on the centerline start side and its first on the
+        # centerline end side.
+        #
+        # Each end has a flare of its own, so the profile is svmorph's for one end and then for
+        # the other, added up as departures from the target radius: svmorph's "both" takes one
+        # radius and one length for the two. The Slicer module computes the same profile without
+        # svmorph (SDFStentLogic._radiusProfileFractions), and the two must agree.
+        import numpy as np
+        profile_fractions = None
+        flares_by_axis_end = {"end": flare_at_centerline_start, "start": flare_at_centerline_end}
+        if any(flares_by_axis_end.values()):
+            target_radii = np.full(len(axis_pts), target_radius_cm)
+            for axis_end, flare in flares_by_axis_end.items():
+                if flare:
+                    target_radii += geometry.flared_stent_radius_profile(
+                        np.asarray(axis_pts), target_radius_cm, float(flare[0]) * MM_TO_CM, float(flare[1]) * MM_TO_CM,
+                        flare_end=axis_end) - target_radius_cm
+            profile_fractions = target_radii / target_radius_cm
+
         mesh_data.compute_material_constants(1.0, 0.2)
         smoothing_k = 0.01 * L()
         cur_R = start_radius_cm - smoothing_k
@@ -309,12 +336,21 @@ def main(workdir):
         iteration = 0
         displayed_R = start_radius_cm
         while True:
+            if profile_fractions is None:
+                current_stent_radius = cur_R
+                bounding_box_radius_cm = target_radius_cm
+            else:
+                # Scale the whole radius profile proportionally with the nominal radius, keeping
+                # the smooth-min smoothing offset constant along the stent
+                current_stent_radius = profile_fractions * (cur_R + smoothing_k) - smoothing_k
+                bounding_box_radius_cm = float(profile_fractions.max()) * target_radius_cm
             surf_disp, cl_disp, dR = deformation.compute_sdf_contact_displacements(
                 ctx.data,
                 axis_pts,
                 s=-1.0,
-                target_stent_radius=target_radius_cm,
-                current_stent_radius=cur_R,
+                target_stent_radius=bounding_box_radius_cm,
+                current_stent_radius=current_stent_radius,
+                cap_height_fraction=flattened_cap_height_fraction,
             )
             if cur_R + dR > target_radius_cm:
                 print(f"Step {iteration:3d}: next increment would overshoot target -- done.", flush=True)
