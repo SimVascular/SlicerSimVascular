@@ -1,9 +1,23 @@
 # Notes for coding agents
 
-3D Slicer extension holding the SimVascular modules the Marsden lab develops. Six scripted
-modules, registered in `CMakeLists.txt`: `SDFStent`, `PaintModel`, `FaceAwareRemesh`,
-`SimVascularMeshPrep`, `SimVascularROM`, `SimVascularMultiPhysics`. Each has a page under
-`Docs/`, linked from `README.md`.
+3D Slicer extension holding the SimVascular modules the Marsden lab and Kitware develop, all
+registered in `CMakeLists.txt`:
+
+- `SDFStent`, `PaintModel`, `FaceAwareRemesh`, `SimVascularMeshPrep`, `SeqSeg`, `SimVascularROM`,
+  `SimVascularMultiPhysics`. Each has a page under `Docs/`, linked from `README.md`.
+- The SimVascular workflow modules, merged from SlicerSimVascular-Kitware with their history:
+  `SVHome`, `SVPathPlanning`, `SVSegmentation`, `SVModeling`, `SVMeshing`, `SV1DSolver`, and the
+  loadable `Circle` and `Ellipse` markups `SVSegmentation` draws contours with. These call
+  SimVascular's own `sv` Python package.
+
+The build is a superbuild (`SuperBuild.cmake`, `SuperBuild/`): it builds `sv` from SimVascular's
+core repository at the commit `SuperBuild/External_SimVascular.cmake` pins, with the libraries it
+needs that Slicer does not provide, then builds the modules in `inner-build`. The scripted-only
+modules need none of it, and their headless suites below need no build at all.
+
+**Every scripted module installs into one `qt-scripted-modules` folder**, so a package beside one
+module is importable from all of them, and two modules may not ship packages of the same name.
+`SV1DSolver` uses `svromsetup` and `svmeshcomplete` from beside ROM and Mesh Prep, never copies.
 
 Paths below are relative to the repository root. The last section covers optional local
 tooling, and says where it is assumed to live.
