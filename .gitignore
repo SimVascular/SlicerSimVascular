@@ -71,3 +71,6 @@ target/
 # the moment either changes. The file says so at the top. Listed here because `git add -A`
 # swept it into a commit once already.
 AUTO_FACE_NAMING_PLAN.md
+
+# Local Claude Code notes
+CLAUDE.md

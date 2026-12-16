@@ -1,0 +1,468 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>SVPathPlanning</class>
+ <widget class="qMRMLWidget" name="SVPathPlanning">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>525</width>
+    <height>1154</height>
+   </rect>
+  </property>
+  <layout class="QVBoxLayout" name="verticalLayout">
+   <item>
+    <widget class="qMRMLSubjectHierarchyTreeView" name="pathSelectorSHTreeView">
+     <property name="minimumSize">
+      <size>
+       <width>0</width>
+       <height>200</height>
+      </size>
+     </property>
+     <property name="levelFilter">
+      <stringlist notr="true"/>
+     </property>
+     <property name="nodeTypes">
+      <stringlist notr="true"/>
+     </property>
+     <property name="hideChildNodeTypes">
+      <stringlist notr="true"/>
+     </property>
+     <property name="idColumnVisible">
+      <bool>false</bool>
+     </property>
+     <property name="transformColumnVisible">
+      <bool>false</bool>
+     </property>
+     <property name="pluginAllowList">
+      <stringlist notr="true"/>
+     </property>
+     <property name="pluginBlockList">
+      <stringlist notr="true"/>
+     </property>
+     <property name="includeItemAttributeNamesFilter">
+      <stringlist notr="true"/>
+     </property>
+     <property name="includeNodeAttributeNamesFilter">
+      <stringlist notr="true"/>
+     </property>
+     <property name="excludeItemAttributeNamesFilter">
+      <stringlist notr="true"/>
+     </property>
+     <property name="excludeNodeAttributeNamesFilter">
+      <stringlist notr="true"/>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QGridLayout" name="gridLayout">
+     <item row="1" column="1">
+      <widget class="QLabel" name="pathPointNumberLabel">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
+         <horstretch>1</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="toolTip">
+        <string>Number of points on the interpolated path curve (not the number of control points).</string>
+       </property>
+       <property name="text">
+        <string/>
+       </property>
+      </widget>
+     </item>
+     <item row="0" column="0">
+      <widget class="QLabel" name="currentPathLabelName">
+       <property name="text">
+        <string>Current Path:</string>
+       </property>
+      </widget>
+     </item>
+     <item row="0" column="1">
+      <widget class="QLabel" name="currentPathLabel">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
+         <horstretch>1</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="text">
+        <string/>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="0">
+      <widget class="QLabel" name="pathPointNumberLabelName">
+       <property name="text">
+        <string>Path Point Number:</string>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="2">
+      <widget class="ctkPushButton" name="changeTypePushButton">
+       <property name="toolTip">
+        <string>Change the path's curve type and point spacing.</string>
+       </property>
+       <property name="text">
+        <string>Change Type</string>
+       </property>
+      </widget>
+     </item>
+     <item row="0" column="2">
+      <widget class="ctkPushButton" name="newPathPushButton">
+       <property name="toolTip">
+        <string>Create a new, empty path.</string>
+       </property>
+       <property name="text">
+        <string>New Path</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QCheckBox" name="reslicingCheckBox">
+     <property name="toolTip">
+      <string>Reformat the slice views perpendicular to the path's tangent.</string>
+     </property>
+     <property name="text">
+      <string>Turn on Reslicing</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QWidget" name="resliceOptionsWidget" native="true">
+     <layout class="QHBoxLayout" name="horizontalLayout_3">
+      <item>
+       <widget class="QLabel" name="resliceLabel">
+        <property name="text">
+         <string>Reslice:</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="qMRMLSliderWidget" name="reslicePointSlider">
+        <property name="quantity">
+         <string notr="true"/>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="sliceSizeLabel">
+        <property name="text">
+         <string>Size:</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QDoubleSpinBox" name="sliceSizeDoubleSpinBox">
+        <property name="minimum">
+         <double>1.000000000000000</double>
+        </property>
+        <property name="maximum">
+         <double>100.000000000000000</double>
+        </property>
+        <property name="value">
+         <double>5.000000000000000</double>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="ctkCollapsibleButton" name="controlPointListButton">
+     <property name="text">
+      <string>Edit Path Control Points</string>
+     </property>
+     <property name="contentsFrameShape">
+      <enum>QFrame::StyledPanel</enum>
+     </property>
+     <layout class="QHBoxLayout" name="horizontalLayout">
+      <item>
+       <widget class="qSlicerSimpleMarkupsWidget" name="pathBrowserSimpleMarkupsWidget">
+        <property name="enterPlaceModeOnNodeChange">
+         <bool>false</bool>
+        </property>
+        <property name="nodeSelectorVisible">
+         <bool>false</bool>
+        </property>
+        <property name="optionsVisible">
+         <bool>false</bool>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <layout class="QGridLayout" name="gridLayout_2">
+        <item row="3" column="0" colspan="2">
+         <widget class="ctkPushButton" name="addManuallyPushButton">
+          <property name="toolTip">
+           <string>Add a control point by manually specifying its coordinates.</string>
+          </property>
+          <property name="text">
+           <string>Add Manually</string>
+          </property>
+         </widget>
+        </item>
+        <item row="6" column="0">
+         <widget class="ctkPushButton" name="smoothPushButton">
+          <property name="toolTip">
+           <string>Smooth the path's control points.</string>
+          </property>
+          <property name="text">
+           <string>Smooth control points</string>
+          </property>
+         </widget>
+        </item>
+        <item row="1" column="1">
+         <widget class="ctkComboBox" name="addModeComboBox">
+          <item>
+           <property name="text">
+            <string>Smart</string>
+           </property>
+          </item>
+          <item>
+           <property name="text">
+            <string>Beginning</string>
+           </property>
+          </item>
+          <item>
+           <property name="text">
+            <string>End</string>
+           </property>
+          </item>
+          <item>
+           <property name="text">
+            <string>Before</string>
+           </property>
+          </item>
+          <item>
+           <property name="text">
+            <string>After</string>
+           </property>
+          </item>
+         </widget>
+        </item>
+        <item row="5" column="0" colspan="2">
+         <widget class="QFrame" name="editTransformSeparator">
+          <property name="frameShape">
+           <enum>QFrame::HLine</enum>
+          </property>
+          <property name="frameShadow">
+           <enum>QFrame::Sunken</enum>
+          </property>
+         </widget>
+        </item>
+        <item row="0" column="0">
+         <widget class="QLabel" name="interactiveSliceIntersectionsLabel">
+          <property name="text">
+           <string>Interactive Slice Intersections:</string>
+          </property>
+         </widget>
+        </item>
+        <item row="6" column="1">
+         <widget class="QSpinBox" name="numModesSpinBox">
+          <property name="toolTip">
+           <string>Number of Fourier modes to keep (lower = more smoothing)</string>
+          </property>
+          <property name="suffix">
+           <string> modes</string>
+          </property>
+          <property name="minimum">
+           <number>1</number>
+          </property>
+          <property name="maximum">
+           <number>20</number>
+          </property>
+          <property name="value">
+           <number>4</number>
+          </property>
+         </widget>
+        </item>
+        <item row="7" column="1">
+         <widget class="QDoubleSpinBox" name="resampleFactorSpinBox">
+          <property name="toolTip">
+           <string>Resample factor. Result has round(N x factor) control points. Values &lt; 1 downsample.</string>
+          </property>
+          <property name="suffix">
+           <string>x</string>
+          </property>
+          <property name="decimals">
+           <number>1</number>
+          </property>
+          <property name="minimum">
+           <double>0.100000000000000</double>
+          </property>
+          <property name="maximum">
+           <double>20.000000000000000</double>
+          </property>
+          <property name="singleStep">
+           <double>0.100000000000000</double>
+          </property>
+          <property name="value">
+           <double>2.000000000000000</double>
+          </property>
+         </widget>
+        </item>
+        <item row="1" column="0">
+         <widget class="QLabel" name="addModeLabel">
+          <property name="text">
+           <string>Adding Mode:</string>
+          </property>
+         </widget>
+        </item>
+        <item row="4" column="0" colspan="2">
+         <widget class="ctkPushButton" name="deletePushButton">
+          <property name="toolTip">
+           <string>Delete the selected control point(s).</string>
+          </property>
+          <property name="text">
+           <string>Delete</string>
+          </property>
+         </widget>
+        </item>
+        <item row="7" column="0">
+         <widget class="ctkPushButton" name="resamplePushButton">
+          <property name="toolTip">
+           <string>Resample the path's control points.</string>
+          </property>
+          <property name="text">
+           <string>Resample control points</string>
+          </property>
+         </widget>
+        </item>
+        <item row="0" column="1">
+         <widget class="QCheckBox" name="enableSlicerIntersectionsCheckBox">
+          <property name="toolTip">
+           <string>Toggle slice intersection visibility. When enabled, click and drag an intersection line or its center point to translate the intersecting slices.</string>
+          </property>
+          <property name="text">
+           <string/>
+          </property>
+          <property name="checked">
+           <bool>true</bool>
+          </property>
+         </widget>
+        </item>
+        <item row="2" column="0" colspan="2">
+         <widget class="ctkPushButton" name="addPushButton">
+          <property name="toolTip">
+           <string>Add a control point at the current slice intersection.</string>
+          </property>
+          <property name="text">
+           <string>Add</string>
+          </property>
+         </widget>
+        </item>
+        <item row="8" column="0">
+         <layout class="QHBoxLayout" name="horizontalLayout_2">
+          <item>
+           <widget class="QToolButton" name="undoToolButton">
+            <property name="toolTip">
+             <string>Undo the last control point edit for this path.</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QToolButton" name="redoToolButton">
+            <property name="toolTip">
+             <string>Redo the last undone control point edit for this path.</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+       </layout>
+      </item>
+     </layout>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>qMRMLSliderWidget</class>
+   <extends>ctkSliderWidget</extends>
+   <header>qMRMLSliderWidget.h</header>
+  </customwidget>
+  <customwidget>
+   <class>qMRMLWidget</class>
+   <extends>QWidget</extends>
+   <header>qMRMLWidget.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>qSlicerWidget</class>
+   <extends>QWidget</extends>
+   <header>qSlicerWidget.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>qSlicerSimpleMarkupsWidget</class>
+   <extends>qSlicerWidget</extends>
+   <header>qSlicerSimpleMarkupsWidget.h</header>
+  </customwidget>
+  <customwidget>
+   <class>qMRMLSubjectHierarchyTreeView</class>
+   <extends>QTreeView</extends>
+   <header>qMRMLSubjectHierarchyTreeView.h</header>
+  </customwidget>
+  <customwidget>
+   <class>ctkCollapsibleButton</class>
+   <extends>QWidget</extends>
+   <header>ctkCollapsibleButton.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>ctkComboBox</class>
+   <extends>QComboBox</extends>
+   <header>ctkComboBox.h</header>
+  </customwidget>
+  <customwidget>
+   <class>ctkPushButton</class>
+   <extends>QPushButton</extends>
+   <header>ctkPushButton.h</header>
+  </customwidget>
+  <customwidget>
+   <class>ctkSliderWidget</class>
+   <extends>QWidget</extends>
+   <header>ctkSliderWidget.h</header>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections>
+  <connection>
+   <sender>SVPathPlanning</sender>
+   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
+   <receiver>pathBrowserSimpleMarkupsWidget</receiver>
+   <slot>setMRMLScene(vtkMRMLScene*)</slot>
+   <hints>
+    <hint type="sourcelabel">
+     <x>225</x>
+     <y>234</y>
+    </hint>
+    <hint type="destinationlabel">
+     <x>175</x>
+     <y>282</y>
+    </hint>
+   </hints>
+  </connection>
+  <connection>
+   <sender>SVPathPlanning</sender>
+   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
+   <receiver>pathSelectorSHTreeView</receiver>
+   <slot>setMRMLScene(vtkMRMLScene*)</slot>
+   <hints>
+    <hint type="sourcelabel">
+     <x>262</x>
+     <y>576</y>
+    </hint>
+    <hint type="destinationlabel">
+     <x>262</x>
+     <y>136</y>
+    </hint>
+   </hints>
+  </connection>
+ </connections>
+</ui>

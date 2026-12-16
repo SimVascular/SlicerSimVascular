@@ -1,0 +1,922 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>SVMeshing</class>
+ <widget class="qMRMLWidget" name="SVMeshing">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>420</width>
+    <height>900</height>
+   </rect>
+  </property>
+  <layout class="QVBoxLayout" name="verticalLayout">
+   <item>
+    <widget class="ctkCollapsibleButton" name="inputsCollapsibleButton">
+     <property name="text">
+      <string>Inputs</string>
+     </property>
+     <layout class="QFormLayout" name="inputsFormLayout">
+      <item row="0" column="0">
+       <widget class="QLabel" name="meshLabel">
+        <property name="text">
+         <string>Mesh:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="1">
+       <widget class="qMRMLNodeComboBox" name="meshSelector">
+        <property name="toolTip">
+         <string>The mesh to remesh, or New mesh.</string>
+        </property>
+        <property name="nodeTypes">
+         <stringlist notr="true">
+          <string>vtkMRMLModelNode</string>
+         </stringlist>
+        </property>
+        <property name="showChildNodeTypes">
+         <bool>false</bool>
+        </property>
+        <property name="addEnabled">
+         <bool>false</bool>
+        </property>
+        <property name="removeEnabled">
+         <bool>false</bool>
+        </property>
+        <property name="noneEnabled">
+         <bool>true</bool>
+        </property>
+        <property name="noneDisplay">
+         <string>Create new mesh</string>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>mesh</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="0">
+       <widget class="QLabel" name="inputModelLabel">
+        <property name="text">
+         <string>Input model:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="1">
+       <widget class="qMRMLNodeComboBox" name="inputModelSelector">
+        <property name="toolTip">
+         <string>Select an existing SVModeling model, or one created from a 3D segmentation below.</string>
+        </property>
+        <property name="nodeTypes">
+         <stringlist notr="true">
+          <string>vtkMRMLModelNode</string>
+         </stringlist>
+        </property>
+        <property name="showChildNodeTypes">
+         <bool>false</bool>
+        </property>
+        <property name="addEnabled">
+         <bool>false</bool>
+        </property>
+        <property name="removeEnabled">
+         <bool>false</bool>
+        </property>
+        <property name="noneEnabled">
+         <bool>true</bool>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>inputModel</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="meshTypeLabel">
+        <property name="text">
+         <string>Mesh type:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="QComboBox" name="meshTypeComboBox">
+        <property name="toolTip">
+         <string>SimVascular: TetGen meshes an SVModeling model, with boundary layers, radius-based meshing and local refinement. SegmentMesher: TetGen meshes segments of a 3D segmentation MRML node directly with SegmentMesher's TetGen.</string>
+        </property>
+        <item>
+         <property name="text">
+          <string>SimVascular: TetGen</string>
+         </property>
+        </item>
+        <item>
+         <property name="text">
+          <string>SegmentMesher: TetGen</string>
+         </property>
+        </item>
+       </widget>
+      </item>
+      <item row="4" column="0">
+       <widget class="QLabel" name="globalEdgeSizeLabel">
+        <property name="text">
+         <string>Global max edge size:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="4" column="1">
+       <layout class="QHBoxLayout" name="globalEdgeSizeLayout">
+        <item>
+         <widget class="ctkDoubleSpinBox" name="globalEdgeSizeSpinBox">
+          <property name="toolTip">
+           <string>The largest edge length of the mesh, in the model's units (mm).</string>
+          </property>
+          <property name="decimals">
+           <number>4</number>
+          </property>
+          <property name="maximum">
+           <double>100000.000000000000000</double>
+          </property>
+          <property name="singleStep">
+           <double>0.010000000000000</double>
+          </property>
+          <property name="SlicerParameterName" stdset="0">
+           <string>globalEdgeSize</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="estimateEdgeSizePushButton">
+          <property name="toolTip">
+           <string>Set the global max edge size from the model: a fifth of the radius of its smallest cap, or 2% of its bounding box diagonal if it has no caps.</string>
+          </property>
+          <property name="text">
+           <string>Estimate</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item row="5" column="0">
+       <widget class="QLabel" name="meshNameLabel">
+        <property name="text">
+         <string>Mesh name:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="5" column="1">
+       <widget class="QLineEdit" name="meshNameLineEdit">
+        <property name="toolTip">
+         <string>The name of the new mesh.</string>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>meshName</string>
+        </property>
+       </widget>
+      </item>
+      <item row="3" column="0" colspan="2">
+       <widget class="ctkCollapsibleGroupBox" name="segmentationCollapsibleGroupBox">
+        <property name="title">
+         <string>Create new input model from 3D segmentation</string>
+        </property>
+        <property name="collapsed">
+         <bool>true</bool>
+        </property>
+        <layout class="QFormLayout" name="segmentationFormLayout">
+         <item row="0" column="0">
+          <widget class="QLabel" name="segmentationLabel">
+           <property name="text">
+            <string>Segmentation:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="0" column="1">
+          <widget class="qMRMLNodeComboBox" name="segmentationSelector">
+           <property name="toolTip">
+            <string>A 3D segmentation MRML node. SVSegmentation contour groups are not listed.</string>
+           </property>
+           <property name="nodeTypes">
+            <stringlist notr="true">
+             <string>vtkMRMLSegmentationNode</string>
+            </stringlist>
+           </property>
+           <property name="addEnabled">
+            <bool>false</bool>
+           </property>
+           <property name="removeEnabled">
+            <bool>false</bool>
+           </property>
+           <property name="noneEnabled">
+            <bool>true</bool>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>inputSegmentation</string>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="0" colspan="2">
+          <widget class="qMRMLSegmentsTableView" name="segmentsTableView">
+           <property name="toolTip">
+            <string>Select one segment to create a model, or one or more to mesh with SegmentMesher.</string>
+           </property>
+          </widget>
+         </item>
+         <item row="2" column="0">
+          <widget class="QLabel" name="faceAngleLabel">
+           <property name="text">
+            <string>Face feature angle:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="2" column="1">
+          <widget class="ctkDoubleSpinBox" name="faceAngleSpinBox">
+           <property name="toolTip">
+            <string>Surface regions meeting at a sharper angle than this become separate faces, such as the flat ends of a cropped vessel. The largest face is typed wall and the others cap; change the types in SVModeling.</string>
+           </property>
+           <property name="suffix">
+            <string>°</string>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>faceFeatureAngle</string>
+           </property>
+          </widget>
+         </item>
+         <item row="3" column="0" colspan="2">
+          <widget class="QPushButton" name="createModelPushButton">
+           <property name="toolTip">
+            <string>Create an SVModeling model in the project's Models folder from the selected segment, and select it as the input model.</string>
+           </property>
+           <property name="text">
+            <string>Create model from segment</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QPushButton" name="createMeshPushButton">
+     <property name="enabled">
+      <bool>false</bool>
+     </property>
+     <property name="text">
+      <string>Create mesh</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="meshInfoLabel">
+     <property name="text">
+      <string/>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QPlainTextEdit" name="meshLogTextEdit">
+     <property name="toolTip">
+      <string>Mesher's output log</string>
+     </property>
+     <property name="maximumSize">
+      <size>
+       <width>16777215</width>
+       <height>150</height>
+      </size>
+     </property>
+     <property name="readOnly">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="ctkCollapsibleButton" name="segmentMesherCollapsibleButton">
+     <property name="text">
+      <string>SegmentMesher Options</string>
+     </property>
+     <layout class="QVBoxLayout" name="segmentMesherLayout">
+      <item>
+       <widget class="QLabel" name="segmentMesherUnavailableLabel">
+        <property name="text">
+         <string>The SegmentMesher extension is not installed. Install it with the Extensions Manager to use this mesh type.</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QGroupBox" name="segmentMesherTetGenGroupBox">
+        <property name="title">
+         <string>TetGen</string>
+        </property>
+        <layout class="QFormLayout" name="segmentMesherTetGenFormLayout">
+         <item row="0" column="0">
+          <widget class="QLabel" name="smTetGenRatioLabel">
+           <property name="text">
+            <string>Max radius-edge ratio (-q):</string>
+           </property>
+          </widget>
+         </item>
+         <item row="0" column="1">
+          <widget class="ctkDoubleSpinBox" name="smTetGenRatioSpinBox">
+           <property name="SlicerParameterName" stdset="0">
+            <string>smTetGenRatio</string>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="0">
+          <widget class="QLabel" name="smTetGenAngleLabel">
+           <property name="text">
+            <string>Min dihedral angle (-q/):</string>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="1">
+          <widget class="ctkDoubleSpinBox" name="smTetGenAngleSpinBox">
+           <property name="suffix">
+            <string>°</string>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>smTetGenAngle</string>
+           </property>
+          </widget>
+         </item>
+         <item row="2" column="0" colspan="2">
+          <widget class="QLabel" name="smTetGenVolumeLabel">
+           <property name="toolTip">
+            <string>TetGen's max tetrahedron volume (-a) is that of a regular tetrahedron with the global max edge size.</string>
+           </property>
+           <property name="text">
+            <string/>
+           </property>
+          </widget>
+         </item>
+         <item row="3" column="0">
+          <widget class="QLabel" name="smTetGenAdditionalLabel">
+           <property name="text">
+            <string>Additional flags:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="3" column="1">
+          <widget class="QLineEdit" name="smTetGenAdditionalLineEdit">
+           <property name="toolTip">
+            <string>Extra TetGen switches appended after -k and the quality and volume switches, such as Y or O5.</string>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>smTetGenAdditional</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="ctkCollapsibleButton" name="meshingOptionsCollapsibleButton">
+     <property name="text">
+      <string>Meshing Options</string>
+     </property>
+     <layout class="QVBoxLayout" name="meshingOptionsLayout">
+      <item>
+       <layout class="QHBoxLayout" name="meshingTypeLayout">
+        <item>
+         <widget class="QCheckBox" name="surfaceMeshingCheckBox">
+          <property name="toolTip">
+           <string>Remesh the model's surface to the requested edge sizes before volume meshing.</string>
+          </property>
+          <property name="text">
+           <string>Surface meshing</string>
+          </property>
+          <property name="SlicerParameterName" stdset="0">
+           <string>surfaceMeshing</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QCheckBox" name="volumeMeshingCheckBox">
+          <property name="toolTip">
+           <string>Fill the surface with tetrahedra.</string>
+          </property>
+          <property name="text">
+           <string>Volume meshing</string>
+          </property>
+          <property name="SlicerParameterName" stdset="0">
+           <string>volumeMeshing</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="fastMeshingCheckBox">
+        <property name="toolTip">
+         <string>Remesh the surface with TetGen rather than MMG. Faster, but the cap meshes may be poorer.</string>
+        </property>
+        <property name="text">
+         <string>Fast meshing (cap mesh may not be desirable)</string>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>fastMeshing</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="multipleRegionsCheckBox">
+        <property name="toolTip">
+         <string>Mesh each closed region of the model as its own domain.</string>
+        </property>
+        <property name="text">
+         <string>Allow multiple regions</string>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>allowMultipleRegions</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="radiusMeshingLayout">
+        <item>
+         <widget class="QCheckBox" name="radiusMeshingCheckBox">
+          <property name="toolTip">
+           <string>Scale the edge size with the vessel radius, computed from the model's centerlines.</string>
+          </property>
+          <property name="text">
+           <string>Radius-based meshing, scale:</string>
+          </property>
+          <property name="SlicerParameterName" stdset="0">
+           <string>radiusMeshing</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="ctkDoubleSpinBox" name="radiusMeshingScaleSpinBox">
+          <property name="toolTip">
+           <string>The edge size as a fraction of the local vessel radius.</string>
+          </property>
+          <property name="decimals">
+           <number>3</number>
+          </property>
+          <property name="minimum">
+           <double>0.001000000000000</double>
+          </property>
+          <property name="maximum">
+           <double>10.000000000000000</double>
+          </property>
+          <property name="singleStep">
+           <double>0.050000000000000</double>
+          </property>
+          <property name="SlicerParameterName" stdset="0">
+           <string>radiusMeshingScale</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item>
+       <widget class="QGroupBox" name="boundaryLayerGroupBox">
+        <property name="toolTip">
+         <string>Add prismatic-like layers of elements along the walls. Needs at least one face of type wall.</string>
+        </property>
+        <property name="title">
+         <string>Boundary layer meshing</string>
+        </property>
+        <property name="checkable">
+         <bool>true</bool>
+        </property>
+        <layout class="QFormLayout" name="boundaryLayerFormLayout">
+         <item row="0" column="0">
+          <widget class="QLabel" name="boundaryLayerFractionLabel">
+           <property name="text">
+            <string>Portion of edge size:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="0" column="1">
+          <widget class="ctkDoubleSpinBox" name="portionEdgeSizeDoubleSpinBox">
+           <property name="toolTip">
+            <string>The thickness of the first layer as a fraction of the edge size.</string>
+           </property>
+           <property name="decimals">
+            <number>3</number>
+           </property>
+           <property name="minimum">
+            <double>0.001000000000000</double>
+           </property>
+           <property name="maximum">
+            <double>1.000000000000000</double>
+           </property>
+           <property name="singleStep">
+            <double>0.050000000000000</double>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>boundaryLayerEdgeSizeFraction</string>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="0">
+          <widget class="QLabel" name="boundaryLayerCountLabel">
+           <property name="text">
+            <string>Number of layers:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="1">
+          <widget class="QSpinBox" name="numberOfLayersSpinBox">
+           <property name="minimum">
+            <number>1</number>
+           </property>
+           <property name="maximum">
+            <number>20</number>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>boundaryLayerCount</string>
+           </property>
+          </widget>
+         </item>
+         <item row="2" column="0">
+          <widget class="QLabel" name="layerDecreasingRatioLabel">
+           <property name="text">
+            <string>Layer decreasing ratio:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="2" column="1">
+          <widget class="ctkDoubleSpinBox" name="layerDecreasingRatioDoubleSpinBox">
+           <property name="toolTip">
+            <string>The thickness of each layer relative to the one before it.</string>
+           </property>
+           <property name="decimals">
+            <number>3</number>
+           </property>
+           <property name="minimum">
+            <double>0.010000000000000</double>
+           </property>
+           <property name="maximum">
+            <double>1.000000000000000</double>
+           </property>
+           <property name="singleStep">
+            <double>0.050000000000000</double>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>boundaryLayerDecreasingRatio</string>
+           </property>
+          </widget>
+         </item>
+         <item row="3" column="0" colspan="2">
+          <widget class="QCheckBox" name="extrudeBoundaryLayerCheckBox">
+           <property name="text">
+            <string>Extrude boundary layer inward from wall</string>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>boundaryLayerInside</string>
+           </property>
+          </widget>
+         </item>
+         <item row="4" column="0" colspan="2">
+          <widget class="QCheckBox" name="constantBoundaryCheckBox">
+           <property name="text">
+            <string>Use constant boundary layer thickness</string>
+           </property>
+           <property name="SlicerParameterName" stdset="0">
+            <string>boundaryLayerConstantThickness</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="ctkCollapsibleButton" name="localSizeCollapsibleButton">
+     <property name="text">
+      <string>Local Size</string>
+     </property>
+     <property name="collapsed">
+      <bool>true</bool>
+     </property>
+     <layout class="QVBoxLayout" name="localSizeLayout">
+      <item>
+       <widget class="QLabel" name="localSizeHelpLabel">
+        <property name="text">
+         <string>Max edge size on individual faces. 0 uses the global max edge size.</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QTableWidget" name="faceSizeTableWidget">
+        <property name="editTriggers">
+         <set>QAbstractItemView::NoEditTriggers</set>
+        </property>
+        <property name="selectionMode">
+         <enum>QAbstractItemView::NoSelection</enum>
+        </property>
+        <property name="columnCount">
+         <number>3</number>
+        </property>
+        <attribute name="horizontalHeaderStretchLastSection">
+         <bool>true</bool>
+        </attribute>
+        <attribute name="verticalHeaderVisible">
+         <bool>false</bool>
+        </attribute>
+        <column>
+         <property name="text">
+          <string>Face</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>Type</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>Max edge size</string>
+         </property>
+        </column>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="ctkCollapsibleButton" name="regionalRefinementCollapsibleButton">
+     <property name="text">
+      <string>Regional Refinement</string>
+     </property>
+     <property name="collapsed">
+      <bool>true</bool>
+     </property>
+     <layout class="QVBoxLayout" name="regionalRefinementLayout">
+      <item>
+       <widget class="QCheckBox" name="sphereRefinementCheckBox">
+        <property name="toolTip">
+         <string>Use a smaller max edge size inside each sphere listed below.</string>
+        </property>
+        <property name="text">
+         <string>Sphere refinement</string>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>sphereRefinement</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QTableWidget" name="sphereTableWidget">
+        <property name="selectionBehavior">
+         <enum>QAbstractItemView::SelectRows</enum>
+        </property>
+        <property name="columnCount">
+         <number>5</number>
+        </property>
+        <attribute name="horizontalHeaderStretchLastSection">
+         <bool>true</bool>
+        </attribute>
+        <attribute name="verticalHeaderVisible">
+         <bool>false</bool>
+        </attribute>
+        <column>
+         <property name="text">
+          <string>R</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>A</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>S</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>Radius</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>Max edge size</string>
+         </property>
+        </column>
+       </widget>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="sphereButtonsLayout">
+        <item>
+         <widget class="QPushButton" name="addSpherePushButton">
+          <property name="toolTip">
+           <string>Add a sphere at the center of the model.</string>
+          </property>
+          <property name="text">
+           <string>Add</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="removeSpherePushButton">
+          <property name="text">
+           <string>Remove</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="ctkCollapsibleButton" name="advancedFlagsCollapsibleButton">
+     <property name="text">
+      <string>TetGen Flags</string>
+     </property>
+     <property name="collapsed">
+      <bool>true</bool>
+     </property>
+     <layout class="QFormLayout" name="advancedFlagsFormLayout">
+      <item row="0" column="0">
+       <widget class="QLabel" name="optimizationLevelLabel">
+        <property name="text">
+         <string>Optimization level (-O):</string>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="1">
+       <widget class="QSpinBox" name="optimizationLevelSpinBox">
+        <property name="maximum">
+         <number>10</number>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>optimizationLevel</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="qualityRatioLabel">
+        <property name="text">
+         <string>Max radius-edge ratio (-q):</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="ctkDoubleSpinBox" name="qualityRatioSpinBox">
+        <property name="decimals">
+         <number>3</number>
+        </property>
+        <property name="minimum">
+         <double>1.000000000000000</double>
+        </property>
+        <property name="maximum">
+         <double>10.000000000000000</double>
+        </property>
+        <property name="singleStep">
+         <double>0.100000000000000</double>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>qualityRatio</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="0">
+       <widget class="QLabel" name="minDihedralAngleLabel">
+        <property name="text">
+         <string>Min dihedral angle (-q/):</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="1">
+       <widget class="ctkDoubleSpinBox" name="minDihedralAngleDoubleSpinBox">
+        <property name="toolTip">
+         <string>0 leaves the dihedral angle unconstrained.</string>
+        </property>
+        <property name="maximum">
+         <double>70.000000000000000</double>
+        </property>
+        <property name="suffix">
+         <string>°</string>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>minDihedralAngle</string>
+        </property>
+       </widget>
+      </item>
+      <item row="3" column="0" colspan="2">
+       <widget class="QCheckBox" name="noBisectCheckBox">
+        <property name="text">
+         <string>Keep the surface mesh: no Steiner points on the boundary (-Y)</string>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>noBisect</string>
+        </property>
+       </widget>
+      </item>
+      <item row="4" column="0" colspan="2">
+       <widget class="QCheckBox" name="noMergeCheckBox">
+        <property name="text">
+         <string>Do not merge coplanar facets (-M)</string>
+        </property>
+        <property name="SlicerParameterName" stdset="0">
+         <string>noMerge</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <spacer name="verticalSpacer">
+     <property name="orientation">
+      <enum>Qt::Vertical</enum>
+     </property>
+     <property name="sizeHint" stdset="0">
+      <size>
+       <width>20</width>
+       <height>40</height>
+      </size>
+     </property>
+    </spacer>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>ctkCollapsibleButton</class>
+   <extends>QWidget</extends>
+   <header>ctkCollapsibleButton.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>ctkCollapsibleGroupBox</class>
+   <extends>QGroupBox</extends>
+   <header>ctkCollapsibleGroupBox.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>ctkDoubleSpinBox</class>
+   <extends>QWidget</extends>
+   <header>ctkDoubleSpinBox.h</header>
+  </customwidget>
+  <customwidget>
+   <class>qMRMLNodeComboBox</class>
+   <extends>QWidget</extends>
+   <header>qMRMLNodeComboBox.h</header>
+  </customwidget>
+  <customwidget>
+   <class>qMRMLSegmentsTableView</class>
+   <extends>qMRMLWidget</extends>
+   <header>qMRMLSegmentsTableView.h</header>
+  </customwidget>
+  <customwidget>
+   <class>qMRMLWidget</class>
+   <extends>QWidget</extends>
+   <header>qMRMLWidget.h</header>
+   <container>1</container>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections>
+  <connection>
+   <sender>SVMeshing</sender>
+   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
+   <receiver>inputModelSelector</receiver>
+   <slot>setMRMLScene(vtkMRMLScene*)</slot>
+   <hints>
+    <hint type="sourcelabel">
+     <x>122</x>
+     <y>132</y>
+    </hint>
+    <hint type="destinationlabel">
+     <x>248</x>
+     <y>61</y>
+    </hint>
+   </hints>
+  </connection>
+  <connection>
+   <sender>SVMeshing</sender>
+   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
+   <receiver>meshSelector</receiver>
+   <slot>setMRMLScene(vtkMRMLScene*)</slot>
+  </connection>
+  <connection>
+   <sender>SVMeshing</sender>
+   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
+   <receiver>segmentationSelector</receiver>
+   <slot>setMRMLScene(vtkMRMLScene*)</slot>
+  </connection>
+  <connection>
+   <sender>SVMeshing</sender>
+   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
+   <receiver>segmentsTableView</receiver>
+   <slot>setMRMLScene(vtkMRMLScene*)</slot>
+  </connection>
+ </connections>
+</ui>

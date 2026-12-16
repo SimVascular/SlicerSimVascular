@@ -1,0 +1,1052 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>SVSegmentation</class>
+ <widget class="qMRMLWidget" name="SVSegmentation">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>416</width>
+    <height>623</height>
+   </rect>
+  </property>
+  <layout class="QVBoxLayout" name="verticalLayout">
+   <item>
+    <widget class="qMRMLSubjectHierarchyTreeView" name="segmentationSHTreeViewSelector">
+     <property name="minimumSize">
+      <size>
+       <width>0</width>
+       <height>200</height>
+      </size>
+     </property>
+     <property name="levelFilter">
+      <stringlist notr="true"/>
+     </property>
+     <property name="nodeTypes">
+      <stringlist notr="true"/>
+     </property>
+     <property name="hideChildNodeTypes">
+      <stringlist notr="true"/>
+     </property>
+     <property name="idColumnVisible">
+      <bool>false</bool>
+     </property>
+     <property name="colorColumnVisible">
+      <bool>false</bool>
+     </property>
+     <property name="transformColumnVisible">
+      <bool>false</bool>
+     </property>
+     <property name="descriptionColumnVisible">
+      <bool>false</bool>
+     </property>
+     <property name="pluginAllowList">
+      <stringlist notr="true"/>
+     </property>
+     <property name="pluginBlockList">
+      <stringlist notr="true"/>
+     </property>
+     <property name="includeItemAttributeNamesFilter">
+      <stringlist notr="true"/>
+     </property>
+     <property name="includeNodeAttributeNamesFilter">
+      <stringlist notr="true"/>
+     </property>
+     <property name="excludeItemAttributeNamesFilter">
+      <stringlist notr="true"/>
+     </property>
+     <property name="excludeNodeAttributeNamesFilter">
+      <stringlist notr="true"/>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QGridLayout" name="gridLayout_6">
+     <item row="2" column="2">
+      <widget class="ctkPushButton" name="newGroupPushButton">
+       <property name="text">
+        <string>New Group</string>
+       </property>
+      </widget>
+     </item>
+     <item row="3" column="1">
+      <widget class="QLabel" name="pathNameLabel">
+       <property name="toolTip">
+        <string>Path associated with the selected contour group.</string>
+       </property>
+       <property name="text">
+        <string/>
+       </property>
+      </widget>
+     </item>
+     <item row="3" column="0">
+      <widget class="QLabel" name="inputPathLabel">
+       <property name="text">
+        <string>Path:</string>
+       </property>
+      </widget>
+     </item>
+     <item row="2" column="0">
+      <widget class="QLabel" name="contourGroupLabel">
+       <property name="toolTip">
+        <string>Select a contour group folder under Segmentations in the tree above to edit it, or create one with New Group.</string>
+       </property>
+       <property name="text">
+        <string>Contour group:</string>
+       </property>
+      </widget>
+     </item>
+     <item row="3" column="2">
+      <widget class="QCheckBox" name="visibilityPathCheckBox">
+       <property name="layoutDirection">
+        <enum>Qt::LeftToRight</enum>
+       </property>
+       <property name="text">
+        <string>Show Path</string>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="1">
+      <widget class="QComboBox" name="inputVolumeSelector">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
+         <horstretch>0</horstretch>
+         <verstretch>1</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="toolTip">
+        <string>Pick the volume to reslice.</string>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="0">
+      <widget class="QLabel" name="inputVolumeLabel">
+       <property name="text">
+        <string>Background volume:</string>
+       </property>
+      </widget>
+     </item>
+     <item row="4" column="0">
+      <widget class="QCheckBox" name="loftingPreviewCheckBox">
+       <property name="layoutDirection">
+        <enum>Qt::LeftToRight</enum>
+       </property>
+       <property name="text">
+        <string>Lofting preview</string>
+       </property>
+      </widget>
+     </item>
+     <item row="4" column="1">
+      <widget class="QLabel" name="loftModelStatusLabel">
+       <property name="font">
+        <font>
+         <italic>true</italic>
+        </font>
+       </property>
+       <property name="toolTip">
+        <string>Whether the selected contour group has a lofted model.</string>
+       </property>
+       <property name="text">
+        <string/>
+       </property>
+      </widget>
+     </item>
+     <item row="4" column="2">
+      <widget class="ctkPushButton" name="loftingParametersPushButton">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Minimum" vsizetype="Fixed">
+         <horstretch>0</horstretch>
+         <verstretch>1</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="text">
+        <string>Lofting Parameters</string>
+       </property>
+      </widget>
+     </item>
+     <item row="2" column="1">
+      <widget class="QLabel" name="selectedContourGroupNameLabel">
+       <property name="text">
+        <string/>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="ctkCollapsibleButton" name="contoursCollapsibleButton">
+     <property name="text">
+      <string>Edit Contour Group</string>
+     </property>
+     <property name="contentsFrameShape">
+      <enum>QFrame::StyledPanel</enum>
+     </property>
+     <layout class="QVBoxLayout" name="verticalLayout_3">
+      <item>
+       <layout class="QHBoxLayout" name="resliceOptions">
+        <item>
+         <widget class="QLabel" name="resliceLabel">
+          <property name="text">
+           <string>Reslice:</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="qMRMLSliderWidget" name="resliceDoubleSlider">
+          <property name="decimals">
+           <number>0</number>
+          </property>
+          <property name="quantity">
+           <string notr="true"/>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QLabel" name="sliceSizeLabel">
+          <property name="text">
+           <string>Slice size:</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="ctkDoubleSpinBox" name="sliceSizeDoubleSpinBox">
+          <property name="value">
+           <double>5.000000000000000</double>
+          </property>
+          <property name="SlicerParameterName" stdset="0">
+           <string>resliceSize</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="horizontalLayout">
+        <item>
+         <widget class="qMRMLSubjectHierarchyTreeView" name="contourGroupSHTreeView">
+          <property name="dragDropMode">
+           <enum>QAbstractItemView::NoDragDrop</enum>
+          </property>
+          <property name="levelFilter">
+           <stringlist notr="true"/>
+          </property>
+          <property name="nodeTypes">
+           <stringlist notr="true"/>
+          </property>
+          <property name="hideChildNodeTypes">
+           <stringlist notr="true"/>
+          </property>
+          <property name="visibilityColumnVisible">
+           <bool>false</bool>
+          </property>
+          <property name="idColumnVisible">
+           <bool>false</bool>
+          </property>
+          <property name="colorColumnVisible">
+           <bool>false</bool>
+          </property>
+          <property name="transformColumnVisible">
+           <bool>false</bool>
+          </property>
+          <property name="descriptionColumnVisible">
+           <bool>false</bool>
+          </property>
+          <property name="pluginAllowList">
+           <stringlist notr="true"/>
+          </property>
+          <property name="pluginBlockList">
+           <stringlist notr="true"/>
+          </property>
+          <property name="includeItemAttributeNamesFilter">
+           <stringlist notr="true"/>
+          </property>
+          <property name="includeNodeAttributeNamesFilter">
+           <stringlist notr="true"/>
+          </property>
+          <property name="excludeItemAttributeNamesFilter">
+           <stringlist notr="true"/>
+          </property>
+          <property name="excludeNodeAttributeNamesFilter">
+           <stringlist notr="true">
+            <string>SVLoftPreview</string>
+           </stringlist>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QFrame" name="frame">
+          <property name="frameShape">
+           <enum>QFrame::StyledPanel</enum>
+          </property>
+          <property name="frameShadow">
+           <enum>QFrame::Raised</enum>
+          </property>
+          <layout class="QVBoxLayout" name="verticalLayout_4">
+           <item>
+            <widget class="ctkPushButton" name="smoothPushButton">
+             <property name="toolTip">
+              <string>Smooth the selected contour using a default Fourier number: 4</string>
+             </property>
+             <property name="text">
+              <string>Smooth</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="ctkPushButton" name="pastePushButton">
+             <property name="toolTip">
+              <string>Paste the copied contour at the current path point.</string>
+             </property>
+             <property name="text">
+              <string>Paste</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="ctkPushButton" name="copyPushButton">
+             <property name="toolTip">
+              <string>Copy the selected contour&apos;s shape to paste at another path point.</string>
+             </property>
+             <property name="text">
+              <string>Copy</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="ctkPushButton" name="deletePushButton">
+             <property name="toolTip">
+              <string>Delete the selected contour.</string>
+             </property>
+             <property name="text">
+              <string>Delete</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <layout class="QHBoxLayout" name="undoRedoLayout">
+             <item>
+              <widget class="QToolButton" name="undoToolButton">
+               <property name="toolTip">
+                <string>Undo the last contour edit for this group.</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QToolButton" name="redoToolButton">
+               <property name="toolTip">
+                <string>Redo the last undone contour edit for this group.</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </item>
+          </layout>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item>
+       <widget class="ctkCollapsibleGroupBox" name="ManualContourOptions">
+        <property name="title">
+         <string>Manual Options</string>
+        </property>
+        <layout class="QVBoxLayout" name="verticalLayout_7">
+         <item>
+          <layout class="QHBoxLayout" name="manualContourOptions">
+           <item>
+            <widget class="QRadioButton" name="polygonRadioButton">
+             <property name="toolTip">
+              <string>Click points to draw straight edges between them.</string>
+             </property>
+             <property name="text">
+              <string>Polygon</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QRadioButton" name="splinePolyRadioButton">
+             <property name="toolTip">
+              <string>Click points to draw a smooth closed curve through them.</string>
+             </property>
+             <property name="text">
+              <string>SpinePoly</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QRadioButton" name="circleRadioButton">
+             <property name="toolTip">
+              <string>Click the center, then a point on the edge.</string>
+             </property>
+             <property name="text">
+              <string>Circle</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QRadioButton" name="ellipseRadioButton">
+             <property name="toolTip">
+              <string>Click the center, then two points on the edge.</string>
+             </property>
+             <property name="text">
+              <string>Ellipse</string>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </item>
+         <item>
+          <widget class="ctkPushButton" name="placeContourPushButton">
+           <property name="toolTip">
+            <string>Draw a new contour of the selected type at the current path point. Double-click to finish a Polygon or SplinePoly.</string>
+           </property>
+           <property name="text">
+            <string>Place Contour</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item>
+       <widget class="ctkCollapsibleGroupBox" name="AutomatedContourOptions">
+        <property name="title">
+         <string>Automatic Options</string>
+        </property>
+        <property name="collapsed">
+         <bool>true</bool>
+        </property>
+        <layout class="QVBoxLayout" name="verticalLayout_6">
+         <item>
+          <layout class="QHBoxLayout" name="automaticMethodLayout">
+           <item>
+            <widget class="QRadioButton" name="thresholdRadioButton">
+             <property name="toolTip">
+              <string>Contour the isoline of the image at a threshold value.</string>
+             </property>
+             <property name="text">
+              <string>Threshold</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QRadioButton" name="levelSetRadioButton">
+             <property name="toolTip">
+              <string>Contour the vessel with a two stage level set.</string>
+             </property>
+             <property name="text">
+              <string>Level Set</string>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </item>
+         <item>
+          <widget class="QGroupBox" name="thresholdGroupBox">
+           <property name="title">
+            <string>Threshold</string>
+           </property>
+           <layout class="QHBoxLayout" name="horizontalLayout_2">
+            <item>
+             <widget class="QLabel" name="presetLabel">
+              <property name="text">
+               <string>Value</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="ctkSliderWidget" name="presetSliderWidget">
+              <property name="toolTip">
+               <string>Image intensity of the contour.</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QCheckBox" name="interactiveCheckBox">
+              <property name="toolTip">
+               <string>Drag in a slice view to set the threshold.</string>
+              </property>
+              <property name="text">
+               <string>Interactive</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+         </item>
+         <item>
+          <widget class="QGroupBox" name="levelSetGroupBox">
+           <property name="title">
+            <string>Level Set</string>
+           </property>
+           <layout class="QVBoxLayout" name="levelSetLayout">
+             <item>
+              <widget class="QGroupBox" name="stageOneGroupBox">
+               <property name="title">
+                <string>Stage 1</string>
+               </property>
+               <layout class="QFormLayout" name="formLayout_6">
+                <item row="0" column="1">
+                 <widget class="QGroupBox" name="stOneBasicGroupBox">
+                  <property name="title">
+                   <string/>
+                  </property>
+                  <layout class="QGridLayout" name="gridLayout">
+                   <item row="0" column="1">
+                    <widget class="ctkDoubleSpinBox" name="seedRadiusDoubleSpinBox">
+                     <property name="maximum">
+                      <double>100.000000000000000</double>
+                     </property>
+                     <property name="value">
+                      <double>0.300000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetSeedRadius</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="0">
+                    <widget class="QLabel" name="seedRadiusLabel">
+                     <property name="text">
+                      <string>Seed radius:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="2">
+                    <widget class="QLabel" name="kthrLabel">
+                     <property name="text">
+                      <string>Kthr:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="3">
+                    <widget class="ctkDoubleSpinBox" name="kthrDoubleSpinBox">
+                     <property name="maximum">
+                      <double>10.000000000000000</double>
+                     </property>
+                     <property name="value">
+                      <double>0.600000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetKthr</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="1">
+                    <widget class="ctkDoubleSpinBox" name="stOneBlurFeatDoubleSpinBox">
+                     <property name="maximum">
+                      <double>20.000000000000000</double>
+                     </property>
+                     <property name="value">
+                      <double>2.500000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetStageOneBlurFeature</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="3">
+                    <widget class="ctkDoubleSpinBox" name="stOneBlurAdvDoubleSpinBox">
+                     <property name="maximum">
+                      <double>20.000000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetStageOneBlurAdvection</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="2">
+                    <widget class="QLabel" name="stOneBlurAdvLabel">
+                     <property name="text">
+                      <string>Blur Adv.:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="0">
+                    <widget class="QLabel" name="stOneBlurFeatLabel">
+                     <property name="text">
+                      <string>Blur Feat.:</string>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                 </widget>
+                </item>
+                <item row="1" column="1">
+                 <widget class="ctkCollapsibleGroupBox" name="stOneAdvancedParameters">
+                  <property name="title">
+                   <string>Advanced Parameters</string>
+                  </property>
+                  <property name="collapsed">
+                   <bool>true</bool>
+                  </property>
+                  <layout class="QGridLayout" name="gridLayout_2">
+                   <item row="0" column="0">
+                    <widget class="QLabel" name="label_4">
+                     <property name="text">
+                      <string>Exp. Rise:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="1">
+                    <widget class="ctkDoubleSpinBox" name="stOneExpRiseDoubleSpinBox">
+                     <property name="maximum">
+                      <double>10.000000000000000</double>
+                     </property>
+                     <property name="value">
+                      <double>0.250000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetExpRise</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="2">
+                    <widget class="QLabel" name="label_10">
+                     <property name="text">
+                      <string>Exp. Fall:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="3">
+                    <widget class="ctkDoubleSpinBox" name="stOneExpFallDoubleSpinBox">
+                     <property name="maximum">
+                      <double>10.000000000000000</double>
+                     </property>
+                     <property name="value">
+                      <double>0.500000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetExpFall</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="0">
+                    <widget class="QLabel" name="label_9">
+                     <property name="text">
+                      <string>Max. Iters:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="1">
+                    <widget class="QSpinBox" name="stOneMaxItersSpinBox">
+                     <property name="minimum">
+                      <number>1</number>
+                     </property>
+                     <property name="maximum">
+                      <number>100000</number>
+                     </property>
+                     <property name="value">
+                      <number>2000</number>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetStageOneMaxIterations</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="2">
+                    <widget class="QLabel" name="label_8">
+                     <property name="text">
+                      <string>Max. Error:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="3">
+                    <widget class="ctkDoubleSpinBox" name="stOneMaxErrorDoubleSpinBox">
+                     <property name="decimals">
+                      <number>5</number>
+                     </property>
+                     <property name="maximum">
+                      <double>1.000000000000000</double>
+                     </property>
+                     <property name="value">
+                      <double>0.001000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetStageOneMaxError</string>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                 </widget>
+                </item>
+               </layout>
+              </widget>
+             </item>
+             <item>
+              <widget class="QGroupBox" name="stageTwoGroupBox">
+               <property name="title">
+                <string>Stage 2</string>
+               </property>
+               <layout class="QVBoxLayout" name="verticalLayout_2">
+                <item>
+                 <widget class="QGroupBox" name="st2BasicParameters">
+                  <property name="title">
+                   <string/>
+                  </property>
+                  <layout class="QGridLayout" name="gridLayout_3">
+                   <item row="0" column="0">
+                    <widget class="QLabel" name="kUppLabel">
+                     <property name="text">
+                      <string>Kupp:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="1">
+                    <widget class="ctkDoubleSpinBox" name="kUppDoubleSpinBox">
+                     <property name="maximum">
+                      <double>10.000000000000000</double>
+                     </property>
+                     <property name="value">
+                      <double>0.800000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetKupp</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="2">
+                    <widget class="QLabel" name="kLowLabel">
+                     <property name="text">
+                      <string>Klow:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="3">
+                    <widget class="ctkDoubleSpinBox" name="kLowDoubleSpinBox">
+                     <property name="maximum">
+                      <double>10.000000000000000</double>
+                     </property>
+                     <property name="value">
+                      <double>0.090000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetKlow</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="0">
+                    <widget class="QLabel" name="stTwoBlurGeatLabel">
+                     <property name="text">
+                      <string>Blur Feat.:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="1">
+                    <widget class="ctkDoubleSpinBox" name="stTwoBlurFeatDoubleSpinBox">
+                     <property name="maximum">
+                      <double>20.000000000000000</double>
+                     </property>
+                     <property name="value">
+                      <double>1.500000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetStageTwoBlurFeature</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="2">
+                    <widget class="QLabel" name="stTwoblurAdvLabel">
+                     <property name="text">
+                      <string>Blur Adv.:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="3">
+                    <widget class="ctkDoubleSpinBox" name="stTwoBlurAdvDoubleSpinBox">
+                     <property name="maximum">
+                      <double>20.000000000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetStageTwoBlurAdvection</string>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="ctkCollapsibleGroupBox" name="st2AdvancedParameters">
+                  <property name="title">
+                   <string>Advanced Parameters</string>
+                  </property>
+                  <property name="collapsed">
+                   <bool>true</bool>
+                  </property>
+                  <layout class="QGridLayout" name="gridLayout_4">
+                   <item row="0" column="0">
+                    <widget class="QLabel" name="maxItersLabel">
+                     <property name="text">
+                      <string>Max. Iters:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="1">
+                    <widget class="QSpinBox" name="stTwoMaxItersSpinBox">
+                     <property name="minimum">
+                      <number>1</number>
+                     </property>
+                     <property name="maximum">
+                      <number>100000</number>
+                     </property>
+                     <property name="value">
+                      <number>1000</number>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetStageTwoMaxIterations</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="2">
+                    <widget class="QLabel" name="maxErrorLabel">
+                     <property name="text">
+                      <string>Max. Error:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="3">
+                    <widget class="ctkDoubleSpinBox" name="stTwoMaxErrorDoubleSpinBox">
+                     <property name="decimals">
+                      <number>5</number>
+                     </property>
+                     <property name="maximum">
+                      <double>1.000000000000000</double>
+                     </property>
+                     <property name="value">
+                      <double>0.000500000000000</double>
+                     </property>
+                     <property name="SlicerParameterName" stdset="0">
+                      <string>levelSetStageTwoMaxError</string>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                 </widget>
+                </item>
+               </layout>
+              </widget>
+             </item>
+           </layout>
+          </widget>
+         </item>
+         <item>
+          <layout class="QGridLayout" name="automaticOptionsLayout">
+           <item row="0" column="0">
+            <widget class="QCheckBox" name="smoothCheckBox">
+             <property name="toolTip">
+              <string>Smooth the contour with a Fourier series.</string>
+             </property>
+             <property name="text">
+              <string>Smooth</string>
+             </property>
+             <property name="SlicerParameterName" stdset="0">
+              <string>smoothContour</string>
+             </property>
+            </widget>
+           </item>
+           <item row="0" column="1">
+            <widget class="QLabel" name="fourierNumberLabel">
+             <property name="text">
+              <string>Fourier modes</string>
+             </property>
+            </widget>
+           </item>
+           <item row="0" column="2">
+            <widget class="QSpinBox" name="fourierNumberSpinBox">
+             <property name="toolTip">
+              <string>Number of Fourier modes kept.</string>
+             </property>
+             <property name="minimum">
+              <number>1</number>
+             </property>
+             <property name="maximum">
+              <number>12</number>
+             </property>
+             <property name="value">
+              <number>4</number>
+             </property>
+             <property name="SlicerParameterName" stdset="0">
+              <string>fourierNumber</string>
+             </property>
+            </widget>
+           </item>
+           <item row="1" column="0">
+            <widget class="QCheckBox" name="convertSplineCheckBox">
+             <property name="toolTip">
+              <string>Convert the contour to a SplinePolygon.</string>
+             </property>
+             <property name="text">
+              <string>Convert to Spline</string>
+             </property>
+             <property name="SlicerParameterName" stdset="0">
+              <string>convertToSpline</string>
+             </property>
+            </widget>
+           </item>
+           <item row="1" column="1">
+            <widget class="QLabel" name="ctrlNumberLabel">
+             <property name="text">
+              <string>Ctrl. number</string>
+             </property>
+            </widget>
+           </item>
+           <item row="1" column="2">
+            <widget class="QSpinBox" name="ctrlNumberSpinBox">
+             <property name="toolTip">
+              <string>Number of spline control points.</string>
+             </property>
+             <property name="minimum">
+              <number>5</number>
+             </property>
+             <property name="maximum">
+              <number>40</number>
+             </property>
+             <property name="value">
+              <number>10</number>
+             </property>
+             <property name="SlicerParameterName" stdset="0">
+              <string>controlPointNumber</string>
+             </property>
+            </widget>
+           </item>
+           <item row="2" column="0">
+            <widget class="QCheckBox" name="batchModeCheckBox">
+             <property name="toolTip">
+              <string>Create a contour at each listed path point.</string>
+             </property>
+             <property name="text">
+              <string>Batch</string>
+             </property>
+             <property name="SlicerParameterName" stdset="0">
+              <string>batchMode</string>
+             </property>
+            </widget>
+           </item>
+           <item row="2" column="1">
+            <widget class="QLabel" name="listLabel">
+             <property name="text">
+              <string>Path points</string>
+             </property>
+            </widget>
+           </item>
+           <item row="2" column="2">
+            <widget class="QLineEdit" name="batchListLineEdit">
+             <property name="toolTip">
+              <string>Path point indices, e.g. 0:10:end or 2 5 8.</string>
+             </property>
+             <property name="placeholderText">
+              <string>0:10:end</string>
+             </property>
+             <property name="SlicerParameterName" stdset="0">
+              <string>batchList</string>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </item>
+         <item>
+          <widget class="ctkPushButton" name="createContourPushButton">
+           <property name="toolTip">
+            <string>Create a contour at the current path point.
+
+With Interactive on:
+1. Click this button to start. It stays pressed.
+2. In a 2D view window, click and hold the left mouse button inside the vessel.
+3. Move the mouse up or down to change the threshold.
+4. Release to create the contour.
+Click this button again to stop.</string>
+           </property>
+           <property name="text">
+            <string>Create Contour</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>qMRMLSliderWidget</class>
+   <extends>ctkSliderWidget</extends>
+   <header>qMRMLSliderWidget.h</header>
+  </customwidget>
+  <customwidget>
+   <class>qMRMLWidget</class>
+   <extends>QWidget</extends>
+   <header>qMRMLWidget.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>qMRMLSubjectHierarchyTreeView</class>
+   <extends>QTreeView</extends>
+   <header>qMRMLSubjectHierarchyTreeView.h</header>
+  </customwidget>
+  <customwidget>
+   <class>ctkCollapsibleButton</class>
+   <extends>QWidget</extends>
+   <header>ctkCollapsibleButton.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>ctkCollapsibleGroupBox</class>
+   <extends>QGroupBox</extends>
+   <header>ctkCollapsibleGroupBox.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>ctkDoubleSpinBox</class>
+   <extends>QWidget</extends>
+   <header>ctkDoubleSpinBox.h</header>
+  </customwidget>
+  <customwidget>
+   <class>ctkPushButton</class>
+   <extends>QPushButton</extends>
+   <header>ctkPushButton.h</header>
+  </customwidget>
+  <customwidget>
+   <class>ctkSliderWidget</class>
+   <extends>QWidget</extends>
+   <header>ctkSliderWidget.h</header>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections>
+  <connection>
+   <sender>SVSegmentation</sender>
+   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
+   <receiver>contourGroupSHTreeView</receiver>
+   <slot>setMRMLScene(vtkMRMLScene*)</slot>
+   <hints>
+    <hint type="sourcelabel">
+     <x>207</x>
+     <y>615</y>
+    </hint>
+    <hint type="destinationlabel">
+     <x>146</x>
+     <y>378</y>
+    </hint>
+   </hints>
+  </connection>
+  <connection>
+   <sender>SVSegmentation</sender>
+   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
+   <receiver>segmentationSHTreeViewSelector</receiver>
+   <slot>setMRMLScene(vtkMRMLScene*)</slot>
+   <hints>
+    <hint type="sourcelabel">
+     <x>207</x>
+     <y>615</y>
+    </hint>
+    <hint type="destinationlabel">
+     <x>146</x>
+     <y>80</y>
+    </hint>
+   </hints>
+  </connection>
+ </connections>
+</ui>
