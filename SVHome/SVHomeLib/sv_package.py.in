@@ -3,7 +3,7 @@
 Location of the SimVascular `sv` Python package, if this extension was built
 with SimVascular as a superbuild dependency (see the top-level
 SuperBuild.cmake and SuperBuild/External_SimVascular.cmake). Empty if the
-extension was configured with SlicerSimVascular_SUPERBUILD=OFF and no
+extension was configured with SimVascular_SUPERBUILD=OFF and no
 SimVascular_PYTHON_PACKAGE_DIR was supplied by hand.
 """
 

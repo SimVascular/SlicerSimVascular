@@ -24,19 +24,19 @@ set(${proj}_DEPENDS
 ExternalProject_Include_Dependencies(${proj} PROJECT_VAR proj DEPENDS_VAR ${proj}_DEPENDS)
 
 # For active co-development against a local SimVascular checkout, point
-# -DSimVascular_SOURCE_DIR=/path/to/checkout at configure time instead of
+# -DSimVascular_LOCAL_SOURCE_DIR=/path/to/checkout at configure time instead of
 # letting this clone its own copy.
 set(SimVascular_GIT_REPOSITORY "https://github.com/SimVascular/SimVascularWIP.git" CACHE STRING
-  "SimVascular git repository to clone when SimVascular_SOURCE_DIR is not set.")
+  "SimVascular git repository to clone when SimVascular_LOCAL_SOURCE_DIR is not set.")
 set(SimVascular_GIT_TAG "18631ad1c0b31c68b15ba80c2fd76167f0284f56" CACHE STRING
-  "SimVascular commit/tag/branch to clone when SimVascular_SOURCE_DIR is not set.")
-set(SimVascular_SOURCE_DIR "" CACHE PATH
+  "SimVascular commit/tag/branch to clone when SimVascular_LOCAL_SOURCE_DIR is not set.")
+set(SimVascular_LOCAL_SOURCE_DIR "" CACHE PATH
   "Path to an existing SimVascular checkout to build from (skips the git clone) -- for local co-development.")
-mark_as_advanced(SimVascular_GIT_REPOSITORY SimVascular_GIT_TAG SimVascular_SOURCE_DIR)
+mark_as_advanced(SimVascular_GIT_REPOSITORY SimVascular_GIT_TAG SimVascular_LOCAL_SOURCE_DIR)
 
-if(SimVascular_SOURCE_DIR)
+if(SimVascular_LOCAL_SOURCE_DIR)
   set(SimVascular_ep_source_args
-    SOURCE_DIR     ${SimVascular_SOURCE_DIR}
+    SOURCE_DIR     ${SimVascular_LOCAL_SOURCE_DIR}
     DOWNLOAD_COMMAND ""
   )
 else()

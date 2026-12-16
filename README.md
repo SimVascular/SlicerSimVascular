@@ -36,6 +36,8 @@ cmake -S SlicerSimVascular -B build -DSlicer_DIR=/path/to/Slicer-build
 cmake --build build --config Release --parallel
 ```
 
+To build against a local SimVascular checkout instead of the pinned commit, add `-DSimVascular_LOCAL_SOURCE_DIR=/path/to/checkout`.
+
 ## Copied code
 
 SV1DSolver reuses two packages of [SlicerSimVascular](https://github.com/SimVascular/SlicerSimVascular), copied
