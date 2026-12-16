@@ -17,10 +17,40 @@ from slicer.ScriptedLoadableModule import *
 from slicer.util import VTKObservationMixin
 from slicer.parameterNodeWrapper import (
     parameterNodeWrapper,
+    Choice,
     WithinRange,
 )
 
 from slicer import vtkMRMLMarkupsCurveNode, vtkMRMLMarkupsFiducialNode, vtkMRMLMarkupsNode, vtkMRMLModelNode, vtkMRMLNode, vtkMRMLSegmentationNode, vtkMRMLTransformNode
+
+# svmorph that can be told what to compute with (svmorph.core.backend), and has NVIDIA Warp among
+# the answers, which it has since version 0.2.0. The version is all that needs asking: the branch
+# this was proposed from is 0.1.2 by its metadata.
+SVMORPH_PIP_SPEC = "svmorph>=0.2.0"
+
+# What the panel calls each library svmorph can compute with, and what svmorph calls it.
+# "Automatic" leaves the choice to svmorph: Warp where it is installed and finds a CUDA GPU, and
+# JAX everywhere else.
+#
+# NumPy is here although svmorph.core.backend.BACKENDS of 0.2.0 is jax and warp alone: it is the
+# only one of the three that a browser (SlicerWeb) can load, and the one to compare the others
+# against. The panel lists it only where the installed svmorph has it (see
+# SDFStentWidget._updateBackendChoices), so it appears with the first svmorph that does. Selected
+# all the same - by a script, or by a scene saved where it could be - it is not an error: the
+# deployment is computed with svmorph's own choice, and the log says so (see choose_backend in
+# the worker script).
+SVMORPH_BACKENDS = {"Automatic": "auto", "JAX": "jax", "Warp": "warp", "NumPy": "numpy"}
+
+# The backends of the svmorph that SVMORPH_PIP_SPEC installs. The panel lists these whatever is
+# installed, and before anything is: the first deployment installs an svmorph that has them.
+SVMORPH_PIP_SPEC_BACKENDS = ("jax", "warp")
+
+# What is installed when Warp is selected and missing: the floor is that of svmorph's "warp"
+# extra. Warp is asked for by its own name and not as svmorph[warp], so that installing it
+# leaves the svmorph that is there alone - one put there by hand, from a branch, stays that one.
+# Warp needs nothing but NumPy, so installing it cannot replace anything Slicer came with. JAX is
+# never missing, since svmorph depends on it.
+SVMORPH_WARP_PIP_SPEC = "warp-lang>=1.5"
 
 
 class SDFStent(ScriptedLoadableModule):
@@ -130,6 +160,12 @@ class SDFStentParameterNode:
     targetRadius: Annotated[float, WithinRange(0.0001, 30.0)] = 10.0
     startRadius: Annotated[float, WithinRange(0.0001, 30.0)] = 5.0
     stentLength: Annotated[float, WithinRange(0.0001, 100.0)] = 30.0
+    # The library svmorph computes with, one of SVMORPH_BACKENDS. The deployed shape is the same
+    # with all of them to about single precision; what differs is how long it takes.
+    computeBackend: Annotated[str, Choice(list(SVMORPH_BACKENDS))] = "Automatic"
+    # Keep the computation off the GPU, whichever backend is selected: to see what a computer
+    # without one would do, or to leave the GPU to something else that is using it
+    forceCpu: bool = False
     enableSnapshots: bool = False
     verboseLogging: bool = False
     computeOutputModelArrays: bool = False
@@ -324,6 +360,8 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._parameterNode = inputParameterNode
         if self._parameterNode:
             self._parameterNodeGuiTag = self._parameterNode.connectGui(self.ui)
+            # After every connection, which fills the list anew
+            self._updateBackendChoices()
             self.addObserver(self._parameterNode, vtk.vtkCommand.ModifiedEvent, self._onParameterNodeModified)
             if self.ui.inputCenterlineSelector.currentNode() != self._parameterNode.inputCenterlineCurve:
                 self.ui.inputCenterlineSelector.setCurrentNode(self._parameterNode.inputCenterlineCurve)
@@ -331,6 +369,32 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self._checkCanApply()
         else:
             self._setCenterPointMarkupNode(None)
+
+    def _updateBackendChoices(self) -> None:
+        """Leave out of the backend list what the installed svmorph cannot compute with.
+
+        A backend that svmorph does not have would be accepted and then not used (see
+        choose_backend in the worker script), and a list that offers it promises otherwise. That
+        is NumPy, with every svmorph released so far.
+
+        The entry is hidden and disabled, not removed: the binding to the parameter node goes by
+        the position in the list, so the list must stay as long as SVMORPH_BACKENDS. Hidden takes
+        it out of the popup and disabled out of reach of the arrow keys, while a parameter node
+        that holds it already - from a scene saved where the backend was there - still shows it
+        as the selection, which is what the deployment will report it ignored.
+
+        In a browser (SlicerWeb) the combo box is a web element behind Qt's names, with neither a
+        view nor a model to ask this of, and the whole list stays as it is. Nothing is lost by
+        that: a backend selected there and not to be had is computed with what there is."""
+        comboBox = self.ui.computeBackendComboBox
+        if not (hasattr(comboBox, "view") and hasattr(comboBox, "model")):
+            return
+        offeredBackends = self.logic.svmorphBackendNames() if self.logic else ()
+        for row, svmorphBackend in enumerate(SVMORPH_BACKENDS.values()):
+            offered = (svmorphBackend == "auto" or svmorphBackend in SVMORPH_PIP_SPEC_BACKENDS
+                       or svmorphBackend in offeredBackends)
+            comboBox.view().setRowHidden(row, not offered)
+            comboBox.model().item(row).setEnabled(offered)
 
     def onSnapshotToggleChanged(self, enabled: bool) -> None:
         self.ui.saveStepSpinBox.enabled = enabled
@@ -386,6 +450,16 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.updateButton.enabled = canApply
         self.ui.updateButton.toolTip = disabledReason if disabledReason else _("Run stent deployment and load output models.")
 
+    def _currentRestartParameters(self) -> tuple | None:
+        """What a deployment is compared against, besides the radii, the length and the center
+        point, to tell whether it was overtaken by a change made while it ran: the backend and its
+        device - a run that finishes on the library that was chosen before is not the run that was
+        asked for, even though its shape is the same."""
+        if not self._parameterNode:
+            return None
+        return (self._parameterNode.computeBackend,
+                bool(self._parameterNode.forceCpu))
+
     def _setStatus(self, text: str) -> None:
         self.ui.statusLabel.text = text
         slicer.app.processEvents()
@@ -401,36 +475,32 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _handleProcessMessage(self, text: str, isError: bool = False) -> None:
         lines = [line for line in text.replace("\r", "\n").split("\n") if line.strip()]
+        if not lines:
+            return
+        # Appended in one go: _appendLog lets the application process its events, and a deployment
+        # that reports several steps at once (see the display interval in SDFStentLogic.process)
+        # would otherwise pay for that once per step, which is what it reports them together to avoid.
+        self._appendLog("\n".join(f"[stderr] {line}" if isError else line for line in lines))
         for line in lines:
-            logLine = f"[stderr] {line}" if isError else line
-            self._appendLog(logLine)
             if "->  R =" in line:
                 self._setStatus(_("Running: {line}").format(line=line[:120]))
 
     def _ensureSvmorphInstalled(self) -> None:
         if self.logic._useExternalPythonEnv():
-            # Using external Python environment, no need to install svmorph in it
+            # Using external Python environment; svmorph is installed there on demand
             return
 
         if self._svmorphEnsured:
             return
 
-        if importlib.util.find_spec("svmorph"):
-            self._svmorphEnsured = True
-            return
+        def logAndShowStatus(message):
+            self._appendLog(message)
+            self._setStatus(message)
 
-        self._appendLog(_("svmorph is not installed. Installing svmorph..."))
-        self._setStatus(_("Installing svmorph..."))
-        try:
-            slicer.util.pip_install("svmorph")
-        except Exception as exc:
-            raise RuntimeError(_("Failed to install required dependency 'svmorph'.")) from exc
-
-        if not importlib.util.find_spec("svmorph"):
-            raise RuntimeError(_("Failed to verify 'svmorph' installation."))
-
-        self._appendLog(_("svmorph installation completed."))
+        self.logic.ensureSvmorph(logCallback=logAndShowStatus)
         self._svmorphEnsured = True
+        # Another svmorph may be there now, with other backends
+        self._updateBackendChoices()
 
     def onApplyButton(self) -> None:
         if self._isProcessing:
@@ -448,6 +518,7 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             targetRadiusAtStart = float(self.ui.targetRadiusSpinBox.value)
             startRadiusAtStart = float(self.ui.startRadiusSpinBox.value)
             stentLengthAtStart = float(self.ui.stentLengthSpinBox.value)
+            restartParametersAtStart = self._currentRestartParameters()
             cancelledByUser = False
             try:
                 self._ensureSvmorphInstalled()
@@ -474,7 +545,7 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                         processMessageCallback=self._handleProcessMessage,
                         onFinished=lambda error: self._onDeploymentFinished(
                             error, targetRadiusAtStart, startRadiusAtStart, stentLengthAtStart,
-                            centerPointPositionAtStart))
+                            restartParametersAtStart, centerPointPositionAtStart))
                     return
 
                 self.logic.process(processMessageCallback=self._handleProcessMessage)
@@ -496,10 +567,11 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 self._checkCanApply()
                 if not cancelledByUser:
                     self._restartIfInputsChanged(targetRadiusAtStart, startRadiusAtStart, stentLengthAtStart,
-                                                 centerPointPositionAtStart)
+                                                 restartParametersAtStart, centerPointPositionAtStart)
+
 
     def _onDeploymentFinished(self, error, targetRadiusAtStart, startRadiusAtStart, stentLengthAtStart,
-                              centerPointPositionAtStart) -> None:
+                              restartParametersAtStart, centerPointPositionAtStart) -> None:
         """End of a deployment that ran in a worker of the page: what the blocking path does in its
         except and finally blocks (see onApplyButton)."""
         cancelledByUser = isinstance(error, SDFStentCancelledError)
@@ -522,10 +594,10 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if cancelledByUser:
             return
         self._restartIfInputsChanged(targetRadiusAtStart, startRadiusAtStart, stentLengthAtStart,
-                                     centerPointPositionAtStart)
+                                     restartParametersAtStart, centerPointPositionAtStart)
 
     def _restartIfInputsChanged(self, targetRadiusAtStart, startRadiusAtStart, stentLengthAtStart,
-                                centerPointPositionAtStart) -> None:
+                                restartParametersAtStart, centerPointPositionAtStart) -> None:
         """Deploy again if something was changed while the last deployment was running."""
         currentCenterPointPosition = [0.0, 0.0, 0.0]
         currentCenterPointNode = self.ui.startPointPlaceWidget.currentNode()
@@ -535,6 +607,7 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             float(self.ui.targetRadiusSpinBox.value) != targetRadiusAtStart
             or float(self.ui.startRadiusSpinBox.value) != startRadiusAtStart
             or float(self.ui.stentLengthSpinBox.value) != stentLengthAtStart
+            or self._currentRestartParameters() != restartParametersAtStart
             or currentCenterPointPosition != centerPointPositionAtStart
         )
         if not inputsChanged:
@@ -575,6 +648,160 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
 
     def getParameterNode(self):
         return SDFStentParameterNode(super().getParameterNode())
+
+    def ensureSvmorph(self, logCallback=None) -> None:
+        """Install or upgrade svmorph so that it provides what this module asks of it, a choice of
+        what it computes with: SVMORPH_PIP_SPEC.
+        Must not be called when computations run in an external Python environment
+        (svmorph/jax may not be importable in Slicer's Python there).
+
+        The installed version is read from the package's metadata, so svmorph is not imported to
+        find out - which would load JAX, for a few seconds, only to answer that nothing is to be
+        done."""
+        import slicer.packaging
+
+        def log(message):
+            logging.info(message)
+            if logCallback:
+                logCallback(message)
+
+        import sys
+        if sys.platform == "emscripten" and importlib.util.find_spec("svmorph"):
+            # In a browser (SlicerWeb) the svmorph that is there came inside the extension's
+            # wheel, which carries the package and not what pip records of it. Its version cannot
+            # be read, so the check below would call it missing, and the install that follows
+            # cannot replace it: there, pip_install only asks the page for a package that is not
+            # there at all. The svmorph the extension was built with is the one to use.
+            return
+        if slicer.packaging.pip_check(SVMORPH_PIP_SPEC):
+            return
+        if importlib.util.find_spec("svmorph"):
+            log(_("Installed svmorph is older than this module needs. Upgrading svmorph..."))
+        else:
+            log(_("svmorph is not installed. Installing svmorph..."))
+
+        try:
+            # show_progress=False: plain blocking install without the modal progress dialog,
+            # which can stall when this runs outside an interactive session (e.g. in tests or
+            # scripts started with --python-script).
+            slicer.util.pip_install(SVMORPH_PIP_SPEC, show_progress=False)
+        except Exception as exc:
+            raise RuntimeError(_("Failed to install required dependency 'svmorph'.")) from exc
+
+        # Drop any previously imported (old) svmorph modules so that the upgraded package is used,
+        # and what the import system remembers of the packages that were there before
+        for moduleName in [name for name in sys.modules if name == "svmorph" or name.startswith("svmorph.")]:
+            del sys.modules[moduleName]
+        importlib.invalidate_caches()
+
+        if not slicer.packaging.pip_check(SVMORPH_PIP_SPEC):
+            raise RuntimeError(_("Failed to verify 'svmorph' installation."))
+        log(_("svmorph installation completed."))
+
+    # The worker script, loaded as a module (see _workerScript)
+    _workerScriptModule = None
+
+    @staticmethod
+    def _workerScript():
+        """The deployment script that runs outside this process, as a module of this one.
+
+        It is where the backend is chosen (choose_backend), and a deployment computed here must
+        choose it by the same rules as one computed in a process or a worker - what a selection
+        means when the installed svmorph cannot honour it is decided there, once. The script is
+        not on the Python path, so it is loaded by its file name."""
+        if SDFStentLogic._workerScriptModule is None:
+            spec = importlib.util.spec_from_file_location("SDFStent_worker", SDFStentLogic.workerScriptPath())
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            SDFStentLogic._workerScriptModule = module
+        return SDFStentLogic._workerScriptModule
+
+    @staticmethod
+    def svmorphBackendNames() -> tuple:
+        """svmorph's names for the backends that the svmorph in this Python has - BACKENDS of
+        svmorph.core.backend - or nothing where there is no such svmorph.
+
+        This is for the panel, which asks as it opens, so svmorph is not imported to find out:
+        that loads JAX, for a few seconds, to decide what a list shows. Where a deployment has
+        imported svmorph already the module answers; otherwise the source file does."""
+        import sys
+        backendModule = sys.modules.get("svmorph.core.backend")
+        if backendModule is not None:
+            return tuple(getattr(backendModule, "BACKENDS", ()))
+        return SDFStentLogic._svmorphBackendNamesFromSource()
+
+    @staticmethod
+    def _svmorphBackendNamesFromSource() -> tuple:
+        """BACKENDS as svmorph/core/backend.py assigns it, read and not run.
+
+        A BACKENDS that is not written out as a literal reads as nothing, which errs on the side
+        of not offering: the panel then lists a backend only after a deployment has imported
+        svmorph. The self test compares this with what the imported module says, so that a
+        change in how svmorph writes it does not pass unnoticed."""
+        import ast
+        try:
+            spec = importlib.util.find_spec("svmorph")
+            for location in (spec.submodule_search_locations or ()) if spec else ():
+                sourcePath = os.path.join(location, "core", "backend.py")
+                if not os.path.isfile(sourcePath):
+                    continue
+                with open(sourcePath, encoding="utf-8") as sourceFile:
+                    tree = ast.parse(sourceFile.read())
+                for statement in tree.body:
+                    if isinstance(statement, ast.Assign):
+                        targets = statement.targets
+                    elif isinstance(statement, ast.AnnAssign) and statement.value is not None:
+                        targets = [statement.target]
+                    else:
+                        continue
+                    if any(isinstance(target, ast.Name) and target.id == "BACKENDS" for target in targets):
+                        return tuple(str(name) for name in ast.literal_eval(statement.value))
+        except (ImportError, OSError, SyntaxError, ValueError, TypeError):
+            pass
+        return ()
+
+    def ensureSvmorphBackend(self, backendName: str, forceCpu: bool = False, logCallback=None) -> tuple:
+        """Have svmorph compute with *backendName* (a key of SVMORPH_BACKENDS) in this process, off
+        the GPU if *forceCpu*, installing the library that takes, and return what svmorph now
+        computes with: (svmorph's name for the backend, the device it was put on). choose_backend
+        in the worker script says what each of those is, and what happens to a backend the
+        installed svmorph does not have - in short, the deployment is computed with svmorph's own
+        choice and the log says so.
+
+        What is added here is the installing. Warp is not something svmorph depends on, so nobody
+        has it until they ask: it is installed when it is selected and the library is missing.
+        "Automatic" never installs it, and uses it once it is there.
+
+        Must not be called when computations run in an external Python environment, like
+        ensureSvmorph.
+
+        :raises RuntimeError: if svmorph has the backend, and the library cannot be installed or
+          loaded, or has no such device.
+        """
+        requested = SVMORPH_BACKENDS[backendName]
+
+        def log(message):
+            logging.info(message)
+            if logCallback:
+                logCallback(message)
+
+        if requested == "warp" and not importlib.util.find_spec("warp"):
+            log(_("{backend} is not installed. Installing {package}...").format(
+                backend=backendName, package=SVMORPH_WARP_PIP_SPEC))
+            try:
+                slicer.util.pip_install([SVMORPH_WARP_PIP_SPEC], show_progress=False)
+            except Exception as exc:
+                raise RuntimeError(
+                    _("Failed to install '{package}', which the {backend} backend needs.").format(
+                        package=SVMORPH_WARP_PIP_SPEC, backend=backendName)) from exc
+            importlib.invalidate_caches()
+
+        try:
+            return self._workerScript().choose_backend(requested, forceCpu, log)
+        except (ImportError, ValueError) as exc:
+            # Installed, and still not usable: a Warp older than svmorph takes, or one whose
+            # native library does not load on this computer
+            raise RuntimeError(str(exc)) from exc
 
     def _scaledPolyData(self, polyData: vtk.vtkPolyData, scaleFactor: float) -> vtk.vtkPolyData:
         transform = vtk.vtkTransform()
@@ -1078,6 +1305,8 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
         computeArrays = bool(parameterNode.computeOutputModelArrays)
         saveStep = float(parameterNode.saveStep)
         preserveTemporaryFiles = bool(parameterNode.preserveTemporaryFiles)
+        computeBackend = str(parameterNode.computeBackend)
+        forceCpu = bool(parameterNode.forceCpu)
 
         if not inputVesselSegmentation or not inputVesselSegmentId or not inputCenterlineCurve:
             raise ValueError("Input surface segmentation/segment and centerline node are required")
@@ -1125,6 +1354,7 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
                 inputCenterlineCurveNode=inputCenterlineCurve,
                 params=self._workerParameters(
                     targetRadius=targetRadius, startRadius=startRadius, stentLength=stentLength,
+                    computeBackend=computeBackend, forceCpu=forceCpu,
                     startPointId=startPointId, verboseLogging=verboseLogging,
                     enableSnapshots=enableSnapshots, computeOutputModelArrays=computeArrays,
                     saveStep=saveStep),
@@ -1146,6 +1376,8 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
                 targetRadius=targetRadius,
                 startRadius=startRadius,
                 stentLength=stentLength,
+                computeBackend=computeBackend,
+                forceCpu=forceCpu,
                 enableSnapshots=enableSnapshots,
                 verboseLogging=verboseLogging,
                 computeOutputModelArrays=computeArrays,
@@ -1162,6 +1394,11 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
         if moduleDir not in sys.path:
             sys.path.insert(0, moduleDir)
 
+        # Says in the log what the deployment is computed with, or that the selection was not used
+        svmorphBackend = self.ensureSvmorphBackend(
+            computeBackend, forceCpu,
+            logCallback=(lambda message: processMessageCallback(message, False)) if processMessageCallback else None)
+
         from svmorph.core import deformation, geometry, mesh_data
         from svmorph.core.defaults import FORESHORTENING_PERCENTAGE
         from svmorph.core.units import L, set_unit_scale
@@ -1174,6 +1411,12 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
 
         # --- Determine whether we can reuse the cached deployment state ---
 
+        # The backend and its device are part of the state key although the cached steps are the
+        # same shape whichever library computed them, and wherever: somebody who switches either
+        # and presses Update is asking how the other one does, and serving the cache would answer
+        # "instantly". It is what svmorph settled on that is compared, not what was selected:
+        # "Automatic" and the backend it chose are one answer, and so are NumPy with and without
+        # the CPU forced.
         stateKey = (
             inputVesselSegmentation.GetID(),
             inputVesselSegmentId,
@@ -1182,6 +1425,7 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
             startPointId,
             round(startRadiusCm, 6),
             round(stentLengthCm, 6),
+            svmorphBackend,
         )
 
         state = self._deploymentState
@@ -1298,6 +1542,30 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
             startTime = qt.QDateTime.currentDateTimeUtc()
             iteration = 0
             t0 = time.time()
+
+            # The scene is brought up to date at this interval, not after every step. Updating the
+            # output models and the stent transform and redrawing the views takes tens of
+            # milliseconds, which next to a NumPy step is little and next to a step on a GPU - a few
+            # milliseconds - is nearly everything: redrawn at every step, a deployment takes about
+            # as long with the fastest backend as with the slowest. The interval is counted from the
+            # end of one update to the start of the next, so that it is all time spent deploying; a
+            # step that takes longer than it is still shown as it completes, as every step was
+            # before. Cancel and the changes that restart a deployment are noticed when the events
+            # are processed, so within the interval as well.
+            #
+            # The interval is a tenth of a second, or four times what the last update took if that
+            # is longer: an update that is itself slow - a large mesh - then takes a fifth of the
+            # deployment at most, instead of most of it.
+            minimumDisplayIntervalSec = 0.1
+            displayIntervalSec = minimumDisplayIntervalSec
+            lastDisplayTime = t0
+            pendingStepMessages = []
+
+            def reportPendingSteps():
+                if pendingStepMessages and processMessageCallback:
+                    processMessageCallback("\n".join(pendingStepMessages), False)
+                del pendingStepMessages[:]
+
             while True:
                 if self._cancelRequested:
                     raise SDFStentCancelledError("Deployment cancelled by user")
@@ -1309,6 +1577,8 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
                     float(parameterNode.startRadius) != startRadiusAtStart
                     or float(parameterNode.stentLength) != stentLength
                     or currentCenterPos != centerPointPositionWorld
+                    or str(parameterNode.computeBackend) != computeBackend
+                    or bool(parameterNode.forceCpu) != forceCpu
                 ):
                     raise SDFStentRestartError("Parameters changed during deployment")
 
@@ -1337,13 +1607,17 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
 
                 msg = f"Step {iteration:3d}: dR={dR:.5f}  R={displayed_R:.5f}"
                 logging.info(msg)
-                if processMessageCallback:
-                    processMessageCallback(msg, False)
+                pendingStepMessages.append(msg)
 
                 if snapshotMgr:
                     snapshotMgr.check_and_save(displayed_R)
 
+                displayStartTime = time.time()
+                if displayStartTime - lastDisplayTime < displayIntervalSec:
+                    continue
+
                 # Real-time update of output models
+                reportPendingSteps()
                 vtk_io.sync_polydata(ctx.surface_pd, ctx.data, "surface")
                 vtk_io.sync_polydata(ctx.centerline_pd, ctx.data, "centerline")
                 with slicer.util.RenderBlocker():
@@ -1357,7 +1631,10 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
                                              existingPolyDataMm=outputCenterlineNode.GetPolyData()))
                     self._updateOptionalStentOutputs(parameterNode, axis_pts, inputCenterlineCurve, displayed_R, startRadius, stentLength)
                 slicer.app.processEvents()
+                lastDisplayTime = time.time()
+                displayIntervalSec = max(minimumDisplayIntervalSec, 4.0 * (lastDisplayTime - displayStartTime))
 
+            reportPendingSteps()
             elapsed = time.time() - t0
             logging.info(f"Deployment complete: {iteration} steps in {elapsed:.2f} s")
 
@@ -1397,11 +1674,20 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
         start a worker with a Python of its own and the same packages, so the same worker script
         runs there and the page keeps drawing while it does.
         """
+        if SDFStentLogic._slicerwebMissing:
+            return False
         try:
             from slicerweb import jobs
         except ImportError:
+            # Remembered, because Python does not remember it: an import that fails searches
+            # every folder on the path again the next time, about 5 ms on a desktop. That is asked
+            # twice per deployment, and a deployment on a GPU takes about a hundred.
+            SDFStentLogic._slicerwebMissing = True
             return False
         return jobs.available()
+
+    # Whether "import slicerweb" has failed in this session, which it does everywhere but in a browser
+    _slicerwebMissing = False
 
     def _processAsJob(self, *, inputSurfacePolyDataMm, inputCenterlinePolyDataMm, inputCenterlineCurveNode,
                       params, startRadius, stentLength, outputSurfaceModel, outputCenterlineModel,
@@ -1494,13 +1780,18 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
         return os.path.join(os.path.dirname(__file__), "Resources", "Scripts", "SDFStent_worker.py")
 
     @staticmethod
-    def _workerParameters(*, targetRadius, startRadius, stentLength, startPointId,
+    def _workerParameters(*, targetRadius, startRadius, stentLength, computeBackend, forceCpu, startPointId,
                           verboseLogging, enableSnapshots, computeOutputModelArrays, saveStep) -> dict:
-        """What the worker is asked to do, as it is written to params.json."""
+        """What the worker is asked to do, as it is written to params.json.
+
+        The backend goes in under svmorph's name for it, not the panel's: the worker knows nothing
+        of this module."""
         return {
             "targetRadius": targetRadius,
             "startRadius": startRadius,
             "stentLength": stentLength,
+            "backend": SVMORPH_BACKENDS[computeBackend],
+            "forceCpu": forceCpu,
             "startPointId": startPointId,
             "verboseLogging": verboseLogging,
             "enableSnapshots": enableSnapshots,
@@ -1607,22 +1898,31 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
             logging.info(f"ARM Python environment created at {envDir}")
         return str(pythonExe)
 
-    def _ensureExternalDependencies(self, pythonCmd: list, env: dict, processMessageCallback) -> None:
+    def _ensureExternalDependencies(self, pythonCmd: list, env: dict, processMessageCallback,
+                                    svmorphBackend: str = "auto") -> None:
         import subprocess
-        required = [("svmorph", "svmorph")]
-        for importName, pipName in required:
+        # (feature check statement, pip requirement). Slicer's packaging helpers are not to be
+        # had in that environment, so what svmorph 0.2.0 brought is looked for by name; pip then
+        # replaces an older svmorph on its own.
+        required = [
+            ("from svmorph.core.backend import set_backend", SVMORPH_PIP_SPEC),
+        ]
+        if svmorphBackend == "warp":
+            # svmorph brings JAX along but not Warp, which is there only for those who ask for it
+            required.append(("import warp", SVMORPH_WARP_PIP_SPEC))
+        for checkStatement, pipRequirement in required:
             check = subprocess.run(
-                pythonCmd + ["-c", f"import {importName}"],
+                pythonCmd + ["-c", checkStatement],
                 capture_output=True, text=True, env=env,
             )
             if check.returncode == 0:
                 continue
-            msg = f"Installing {pipName} in external Python environment..."
+            msg = f"Installing {pipRequirement} in external Python environment..."
             logging.info(msg)
             if processMessageCallback:
                 processMessageCallback(msg, False)
             proc = subprocess.Popen(
-                pythonCmd + ["-m", "pip", "install", pipName],
+                pythonCmd + ["-m", "pip", "install", pipRequirement],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -1636,10 +1936,16 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
                 slicer.app.processEvents()
             proc.wait()
             if proc.returncode != 0:
-                raise RuntimeError(f"Failed to install '{pipName}' in the external Python environment.")
-            logging.info(f"Successfully installed {pipName}.")
+                raise RuntimeError(f"Failed to install '{pipRequirement}' in the external Python environment.")
+            verify = subprocess.run(
+                pythonCmd + ["-c", checkStatement],
+                capture_output=True, text=True, env=env,
+            )
+            if verify.returncode != 0:
+                raise RuntimeError(f"Failed to verify '{pipRequirement}' in the external Python environment.")
+            logging.info(f"Successfully installed {pipRequirement}.")
             if processMessageCallback:
-                processMessageCallback(f"Successfully installed {pipName}.", False)
+                processMessageCallback(f"Successfully installed {pipRequirement}.", False)
 
     def _processWithExternalPython(
         self,
@@ -1651,6 +1957,8 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
         targetRadius: float,
         startRadius: float,
         stentLength: float,
+        computeBackend: str,
+        forceCpu: bool,
         enableSnapshots: bool,
         verboseLogging: bool,
         computeOutputModelArrays: bool,
@@ -1670,12 +1978,13 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
             workDirPath = pathlib.Path(workDir)
             params = self._workerParameters(
                 targetRadius=targetRadius, startRadius=startRadius, stentLength=stentLength,
+                computeBackend=computeBackend, forceCpu=forceCpu,
                 startPointId=startPointId, verboseLogging=verboseLogging, enableSnapshots=enableSnapshots,
                 computeOutputModelArrays=computeOutputModelArrays, saveStep=saveStep)
             self._writeWorkerInputs(workDirPath, inputSurfacePolyDataMm, inputCenterlinePolyDataMm, params)
 
             env = slicer.util.startupEnvironment()
-            self._ensureExternalDependencies(pythonCmd, env, processMessageCallback)
+            self._ensureExternalDependencies(pythonCmd, env, processMessageCallback, params["backend"])
 
             if processMessageCallback:
                 processMessageCallback("Launching ARM Python worker...", False)
@@ -1729,14 +2038,14 @@ class SDFStentTest(ScriptedLoadableModuleTest):
         self.test_SDFStent_deployVessel01()
         self.setUp()
         self.test_SDFStent_centerlineModelWithReversedPointIds()
+        self.setUp()
+        self.test_SDFStent_backends()
 
     def test_SDFStent_deployVessel01(self):
         import numpy as np
         from vtk.util.numpy_support import vtk_to_numpy
 
-        if not importlib.util.find_spec("svmorph"):
-            self.delayDisplay("Installing svmorph...")
-            slicer.util.pip_install("svmorph")
+        SDFStentLogic().ensureSvmorph(logCallback=self.delayDisplay)
 
         self.delayDisplay("Loading Vessel01 sample data")
         import SampleData
@@ -1883,6 +2192,8 @@ class SDFStentTest(ScriptedLoadableModuleTest):
         import numpy as np
         from vtk.util.numpy_support import vtk_to_numpy
 
+        SDFStentLogic().ensureSvmorph(logCallback=self.delayDisplay)
+
         import SampleData
         loadedNodes = SampleData.SampleDataLogic().downloadSamples("Vessel01")
         segmentationNode = next(node for node in loadedNodes if node.IsA("vtkMRMLSegmentationNode"))
@@ -1928,3 +2239,111 @@ class SDFStentTest(ScriptedLoadableModuleTest):
         self.assertLess(np.linalg.norm(movedCentroid - centerPosition), 0.25 * parameterNode.stentLength)
 
         self.delayDisplay("SDFStent reversed centerline model test passed")
+
+    def test_SDFStent_backends(self):
+        """The vessel must deploy to the same shape whichever library svmorph computes it with and
+        on whichever device, and what was selected must be what ran. All of them compute in single
+        precision except NumPy, so the shapes agree closely rather than exactly.
+
+        Selecting a backend installs what it needs, so on a desktop every backend the installed
+        svmorph has is required to work. In a browser neither JAX nor Warp can be loaded, and they
+        are required to say so.
+
+        A backend the installed svmorph does not list, which NumPy is in svmorph 0.2.0, must
+        deploy all the same, with svmorph's own choice, and say that the selection was not used.
+
+        With the CPU forced, a backend that could have used a GPU must report that it was kept
+        off it. That is all a computer with no GPU can be asked: there the forced and the unforced
+        runs are the same computation."""
+        import sys
+        import numpy as np
+        from vtk.util.numpy_support import vtk_to_numpy
+
+        SDFStentLogic().ensureSvmorph(logCallback=self.delayDisplay)
+
+        self.delayDisplay("Loading Vessel01 sample data")
+        import SampleData
+        loadedNodes = SampleData.SampleDataLogic().downloadSamples("Vessel01")
+        segmentationNode = next(node for node in loadedNodes if node.IsA("vtkMRMLSegmentationNode"))
+        centerlineNode = next(node for node in loadedNodes if node.IsA("vtkMRMLMarkupsCurveNode"))
+
+        logic = SDFStentLogic()
+        parameterNode = logic.getParameterNode()
+        parameterNode.inputVesselSegmentation = segmentationNode
+        parameterNode.inputVesselSegmentId = segmentationNode.GetSegmentation().GetNthSegmentID(0)
+        parameterNode.inputCenterlineCurve = centerlineNode
+        centerPointNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsFiducialNode", "CenterPoint")
+        centerPointNode.AddControlPointWorld(-32.3214, -54.5704, 113.5213)
+        parameterNode.centerPointMarkup = centerPointNode
+        # The target radius must exceed the local vessel radius by enough that the wall is pushed
+        # out through many steps: agreement after one step would say little about the last
+        parameterNode.startRadius = 3.0
+        parameterNode.targetRadius = 9.0
+        parameterNode.stentLength = 30.0
+
+        inBrowser = sys.platform == "emscripten"
+        from svmorph.core import backend as backendModule
+        offeredBackends = backendModule.BACKENDS
+        # What the panel lists is read out of svmorph's source, so that opening it need not import
+        # svmorph: that reading must agree with svmorph itself
+        self.assertEqual(SDFStentLogic._svmorphBackendNamesFromSource(), tuple(offeredBackends))
+        self.assertEqual(SDFStentLogic.svmorphBackendNames(), tuple(offeredBackends))
+        deployedPoints = {}
+        messages = []
+        previousBackend = "none yet"
+        # Forced first, so that the process is not left with JAX held to the CPU: the unforced
+        # runs that follow are what releases it
+        for forceCpu in (True, False):
+            for backendName, svmorphBackend in SVMORPH_BACKENDS.items():
+                caseName = backendName + (", CPU forced" if forceCpu else "")
+                self.delayDisplay(f"Deploying stent with backend: {caseName}")
+                parameterNode.computeBackend = backendName
+                parameterNode.forceCpu = forceCpu
+                del messages[:]
+                isOffered = svmorphBackend == "auto" or svmorphBackend in offeredBackends
+                mustWork = not (inBrowser and isOffered and svmorphBackend in ("jax", "warp"))
+                try:
+                    outputSurfaceNode, unusedCenterlineNode = logic.process(
+                        processMessageCallback=lambda text, isError=False: messages.append(text), background=False)
+                except RuntimeError:
+                    if mustWork:
+                        raise
+                    # Named, not to be had here, and said so rather than computed with another
+                    continue
+                self.assertTrue(mustWork, f"{backendName} cannot be loaded in a browser, yet a deployment ran")
+
+                usedBackend = logic._deploymentState["key"][-1]
+                usedName, usedDevice = usedBackend
+                if not isOffered:
+                    # Computed with svmorph's own choice, and told that this is not what was selected
+                    self.assertTrue(any(f"no {backendName} backend" in message for message in messages), messages)
+                    self.assertIn(usedName, offeredBackends)
+                elif svmorphBackend == "auto":
+                    self.assertIn(usedName, offeredBackends)
+                else:
+                    # The run was computed with the library that was asked for
+                    self.assertEqual(usedName, svmorphBackend)
+                if usedName == "warp":
+                    self.assertTrue(usedDevice, "Warp did not say which device it computes on")
+                if forceCpu and usedName in ("jax", "warp"):
+                    self.assertEqual(usedDevice, "cpu")
+                self.assertTrue(any(message.startswith("Computing with ") for message in messages), messages)
+                # ... and not served from the steps another library or device left behind. Selecting
+                # by name what "Automatic" had settled on is no change, and the cache answers that one.
+                if usedBackend != previousBackend:
+                    self.assertTrue(any(message.startswith("Step ") for message in messages), messages)
+                previousBackend = usedBackend
+
+                self.assertAlmostEqual(parameterNode.actualRadius, parameterNode.targetRadius, delta=0.5)
+                deployedPoints[caseName] = vtk_to_numpy(outputSurfaceNode.GetPolyData().GetPoints().GetData()).copy()
+
+        referenceName, referencePoints = next(iter(deployedPoints.items()))
+        inputPoints = vtk_to_numpy(
+            logic._getSegmentClosedSurfacePolyData(segmentationNode, parameterNode.inputVesselSegmentId).GetPoints().GetData())
+        self.assertGreater(np.max(np.linalg.norm(referencePoints - inputPoints, axis=1)), 1.0)
+        for caseName, points in deployedPoints.items():
+            maxDifferenceMm = float(np.max(np.linalg.norm(points - referencePoints, axis=1)))
+            logging.info(f"SDFStent backend {caseName}: largest difference from {referenceName} {maxDifferenceMm:.5f} mm")
+            self.assertLess(maxDifferenceMm, 0.05)
+
+        self.delayDisplay("SDFStent backends test passed")
