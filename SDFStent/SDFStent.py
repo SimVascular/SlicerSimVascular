@@ -24,8 +24,10 @@ from slicer.parameterNodeWrapper import (
 from slicer import vtkMRMLMarkupsCurveNode, vtkMRMLMarkupsFiducialNode, vtkMRMLMarkupsNode, vtkMRMLModelNode, vtkMRMLNode, vtkMRMLSegmentationNode, vtkMRMLTransformNode
 
 # svmorph that can be told what to compute with (svmorph.core.backend), and has NVIDIA Warp among
-# the answers, which it has since version 0.2.0. The version is all that needs asking: the branch
-# this was proposed from is 0.1.2 by its metadata.
+# the answers, which it has since version 0.2.0. It also has what this module needed of 0.1.3: a
+# radius profile along the stent axis, and the two stent end caps flattened into half ellipsoids.
+# The version is all that needs asking: the branches these were proposed from, which earlier
+# versions of this module installed, are 0.1.2 by their metadata.
 SVMORPH_PIP_SPEC = "svmorph>=0.2.0"
 
 # What the panel calls each library svmorph can compute with, and what svmorph calls it.
@@ -51,6 +53,10 @@ SVMORPH_PIP_SPEC_BACKENDS = ("jax", "warp")
 # Warp needs nothing but NumPy, so installing it cannot replace anything Slicer came with. JAX is
 # never missing, since svmorph depends on it.
 SVMORPH_WARP_PIP_SPEC = "warp-lang>=1.5"
+
+# Which ends of the stent are flared, as the panel lists them. An end is named by the end of the
+# input centerline it is closer to.
+FLARED_END_CHOICES = ["None", "Symmetric", "Centerline start", "Centerline end", "Centerline start and end"]
 
 
 class SDFStent(ScriptedLoadableModule):
@@ -160,6 +166,19 @@ class SDFStentParameterNode:
     targetRadius: Annotated[float, WithinRange(0.0001, 30.0)] = 10.0
     startRadius: Annotated[float, WithinRange(0.0001, 30.0)] = 5.0
     stentLength: Annotated[float, WithinRange(0.0001, 100.0)] = 30.0
+    # Optional flared (funnel/trumpet) ends: the stent radius transitions from targetRadius to a
+    # flare radius over a flare length at the stent ends that flaredEnd names (relative to the
+    # direction of the input centerline). flareRadius and flareLength are the flare of the one
+    # flared end, or of both ends alike ("Symmetric"). With "Centerline start and end" each end
+    # has its own: these two at the centerline start, endFlareRadius and endFlareLength at its end.
+    flaredEnd: Annotated[str, Choice(FLARED_END_CHOICES)] = "None"
+    flareRadius: Annotated[float, WithinRange(0.0001, 60.0)] = 15.0
+    flareLength: Annotated[float, WithinRange(0.0001, 100.0)] = 10.0
+    endFlareRadius: Annotated[float, WithinRange(0.0001, 60.0)] = 15.0
+    endFlareLength: Annotated[float, WithinRange(0.0001, 100.0)] = 10.0
+    # Axial semi-axis of the flattened half-ellipsoid capsule end caps, as a fraction of the
+    # local stent radius (1.0 = spherical caps, svMorph's original pill shape)
+    flattenedCapHeightFraction: Annotated[float, WithinRange(0.05, 1.0)] = 0.35
     # The library svmorph computes with, one of SVMORPH_BACKENDS. The deployed shape is the same
     # with all of them to about single precision; what differs is how long it takes.
     computeBackend: Annotated[str, Choice(list(SVMORPH_BACKENDS))] = "Automatic"
@@ -401,7 +420,28 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.labelSaveStep.enabled = enabled
         self._checkCanApply()
 
+    def _updateFlareInputs(self) -> None:
+        """Show the flare inputs that the selected flared end uses, and no other.
+
+        One radius and one length serve a single flared end and two ends that are flared alike.
+        Only "Centerline start and end" has a second pair, and there the first is labelled as
+        the one at the centerline start, which is what it then is."""
+        flaredEnd = self._parameterNode.flaredEnd
+        twoFlares = flaredEnd == "Centerline start and end"
+        for widget in (self.ui.labelFlareRadius, self.ui.flareRadiusSpinBox,
+                       self.ui.labelFlareLength, self.ui.flareLengthSpinBox):
+            widget.visible = flaredEnd != "None"
+        for widget in (self.ui.labelEndFlareRadius, self.ui.endFlareRadiusSpinBox,
+                       self.ui.labelEndFlareLength, self.ui.endFlareLengthSpinBox):
+            widget.visible = twoFlares
+        self.ui.labelFlareRadius.text = _("Start flare radius:") if twoFlares else _("Flare radius:")
+        self.ui.labelFlareLength.text = _("Start flare length:") if twoFlares else _("Flare length:")
+
     def _checkCanApply(self, caller=None, event=None) -> None:
+        if self._parameterNode:
+            # Before anything else: the flared end can be changed while a deployment runs
+            self._updateFlareInputs()
+
         if self._isProcessing:
             self.ui.updateButton.enabled = True
             self.ui.updateButton.text = _("Cancel")
@@ -452,12 +492,14 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _currentRestartParameters(self) -> tuple | None:
         """What a deployment is compared against, besides the radii, the length and the center
-        point, to tell whether it was overtaken by a change made while it ran: the backend and its
-        device - a run that finishes on the library that was chosen before is not the run that was
-        asked for, even though its shape is the same."""
+        point, to tell whether it was overtaken by a change made while it ran: the flare, the cap
+        height, and the backend and its device - a run that finishes on the library that was chosen
+        before is not the run that was asked for, even though its shape is the same."""
         if not self._parameterNode:
             return None
-        return (self._parameterNode.computeBackend,
+        return (self.logic._flareParametersFromNode(self._parameterNode),
+                float(self._parameterNode.flattenedCapHeightFraction),
+                self._parameterNode.computeBackend,
                 bool(self._parameterNode.forceCpu))
 
     def _setStatus(self, text: str) -> None:
@@ -656,8 +698,9 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
         return SDFStentParameterNode(super().getParameterNode())
 
     def ensureSvmorph(self, logCallback=None) -> None:
-        """Install or upgrade svmorph so that it provides what this module asks of it, a choice of
-        what it computes with: SVMORPH_PIP_SPEC.
+        """Install or upgrade svmorph so that it provides what this module asks of it: a choice of
+        what it computes with, and variable-radius stent support (a radius profile along the stent
+        axis, and flattened stent end caps). That is SVMORPH_PIP_SPEC.
         Must not be called when computations run in an external Python environment
         (svmorph/jax may not be importable in Slicer's Python there).
 
@@ -808,6 +851,65 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
             # Installed, and still not usable: a Warp older than svmorph takes, or one whose
             # native library does not load on this computer
             raise RuntimeError(str(exc)) from exc
+
+    @staticmethod
+    def _normalizedArcPositions(points):
+        """Arc-length position of each stent axis vertex, normalized to [0, 1] from the first vertex."""
+        import numpy as np
+        points = np.asarray(points, dtype=float)
+        if len(points) < 2:
+            return np.zeros(len(points))
+        arcPositions = np.concatenate(([0.0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))))
+        totalLength = arcPositions[-1]
+        return arcPositions / totalLength if totalLength > 0.0 else arcPositions
+
+    def _flareParametersFromNode(self, parameterNode: SDFStentParameterNode) -> dict | None:
+        """The flare at each stent end as the parameter node has it, or None when no end is
+        flared: {"start": flare, "end": flare}, by the end of the centerline that the stent end is
+        closer to, where a flare is (flare radius, flare length) in mm, or None for an end that is
+        left as it is.
+
+        Inputs that the selected flared end does not use are not in it, and "Symmetric" reads the
+        same as two flares that are alike - so neither changing a hidden input nor going from one
+        of those to the other restarts a deployment or computes it again."""
+        flare = (float(parameterNode.flareRadius), float(parameterNode.flareLength))
+        endFlare = (float(parameterNode.endFlareRadius), float(parameterNode.endFlareLength))
+        return {
+            "Symmetric": {"start": flare, "end": flare},
+            "Centerline start": {"start": flare, "end": None},
+            "Centerline end": {"start": None, "end": flare},
+            "Centerline start and end": {"start": flare, "end": endFlare},
+        }.get(parameterNode.flaredEnd)
+
+    def _radiusProfileFractions(self, axisPointsCm, flareParameters: dict | None, targetRadiusMm: float):
+        """Per-axis-vertex stent radius profile as dimensionless fractions of the nominal target
+        radius, or None for a uniform-radius (pill shaped) stent. The stent axis is resampled
+        walking backward along the centerline (toward its first point), so the first axis vertex
+        is on the centerline end side and the last axis vertex on the centerline start side.
+        Pure numpy re-implementation of svmorph.core.geometry.flared_stent_radius_profile (as
+        fractions): svmorph itself is not imported here because this also runs for display
+        outputs on systems where the deployment uses an external Python environment and
+        svmorph/jax are not importable in Slicer's Python.
+
+        Each end has a flare of its own, and the two are added up as departures from the target
+        radius, which is how the worker script puts them together out of svmorph's profiles. Two
+        flares that do not reach each other - which is every stent with a body between them -
+        are then simply both there, and two that are alike are svmorph's own "both"."""
+        if not flareParameters:
+            return None
+        import numpy as np
+        points = np.asarray(axisPointsCm, dtype=float)
+        arcPositions = np.concatenate(([0.0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))))
+        fractions = np.ones(len(points))
+        for flare, distanceFromFlaredEnd in ((flareParameters["end"], arcPositions),
+                                             (flareParameters["start"], arcPositions[-1] - arcPositions)):
+            if flare is None:
+                continue
+            flareRadiusMm, flareLengthMm = flare
+            t = np.clip(1.0 - distanceFromFlaredEnd / (flareLengthMm * self._mmToCm), 0.0, 1.0)
+            t = t * t * (3.0 - 2.0 * t)  # smoothstep
+            fractions += (flareRadiusMm / float(targetRadiusMm) - 1.0) * t
+        return fractions
 
     def _scaledPolyData(self, polyData: vtk.vtkPolyData, scaleFactor: float) -> vtk.vtkPolyData:
         transform = vtk.vtkTransform()
@@ -1036,7 +1138,8 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
         return curveNode
 
     def _updateStentTransformNode(self, transformNode: vtkMRMLTransformNode, centerlineCurveNode: vtkMRMLMarkupsCurveNode,
-                                  stentAxisStartMm, stentAxisEndMm, capsuleRadiusMm: float, startRadiusMm: float, stentLengthMm: float) -> None:
+                                  stentAxisStartMm, stentAxisEndMm, capsuleRadiusMm: float, startRadiusMm: float, stentLengthMm: float,
+                                  radiusProfile: tuple | None = None, capHeightFraction: float = 0.35) -> None:
         """Set transformNode to a rigid+bspline combination that moves and warps the straight stent model
         (cylinder of start radius/stent length, centered at the origin, long axis along Z) to the deployed
         stent. The rigid transform maps the model center to the stent center with the model Z axis along
@@ -1044,8 +1147,13 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
         coordinate system) bends the tube along the centerline and expands it to the deployed radius
         (with axial foreshortening). Beyond the stent length the warp follows the centerline continuation
         without radial expansion or foreshortening, with a smooth transition near the stent ends that
-        follows the spherical end cap profile of the deployed stent. Positions and parallel transport
-        frames along the centerline are provided by the curve node."""
+        follows the flattened half-ellipsoid end cap profile of the deployed stent (matching the
+        cap_height_fraction convention of svmorph's variable-radius stent SDF). Positions and
+        parallel transport frames along the centerline are provided by the curve node.
+        radiusProfile optionally describes a variable stent radius (e.g. a flared end) as a tuple of
+        (normalized arc positions from the stent axis start, radius fractions of capsuleRadiusMm).
+        capHeightFraction is the axial semi-axis of the flattened half-ellipsoid end caps as a
+        fraction of the local radius, matching the value used by the deployment SDF."""
         import numpy as np
         from vtk.util.numpy_support import numpy_to_vtk
 
@@ -1088,10 +1196,21 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
 
         # BSpline transform, defined in the model coordinate system: displacement at model point p is
         # chosen so that rigid(bspline(p)) lands on the corresponding point along the deployed stent
+        maxCapsuleRadiusMm = capsuleRadiusMm * (float(np.max(radiusProfile[1])) if radiusProfile is not None else 1.0)
         radialExtent = 2.0 * max(startRadiusMm, 1.0)
-        axialMargin = capsuleRadiusMm + 0.2 * stentLengthMm
+        axialMargin = maxCapsuleRadiusMm + 0.2 * stentLengthMm
         axialExtent = 0.5 * stentLengthMm + axialMargin
-        axialSpacing = stentLengthMm / 25.0
+        # The radial expansion falls off over the flattened end cap height, which can be much
+        # shorter than the default grid spacing when the cap height fraction is low. B-spline
+        # coefficients are set by direct sampling and the spline does not interpolate steep
+        # coefficient changes exactly, so a falloff that the grid cannot resolve makes the
+        # spline sag below full expansion just inside the stent tip. Refine the axial spacing
+        # to resolve the cap height (with a floor to bound the grid size), and extend the
+        # full-expansion plateau by a guard band beyond the stent ends so the spline smoothing
+        # cannot pull the expansion below the deployed radius within the stent.
+        minCapHeightMm = capHeightFraction * capsuleRadiusMm * (float(np.min(radiusProfile[1])) if radiusProfile is not None else 1.0)
+        axialSpacing = min(stentLengthMm / 25.0, max(minCapHeightMm / 2.0, stentLengthMm / 200.0, 0.2))
+        transitionGuardMm = 2.0 * axialSpacing
         axialNodeCount = int(np.ceil(2.0 * axialExtent / axialSpacing)) + 1
         gridX = np.linspace(-radialExtent, radialExtent, 13)
         gridY = np.linspace(-radialExtent, radialExtent, 13)
@@ -1099,9 +1218,9 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
 
         # The frame and radial scale only depend on z, so compute them once per grid plane.
         # Axial mapping: foreshortened inside the stent, arc-length preserving beyond the stent ends.
-        # Radial scale: deployed radius inside the stent, following the spherical end cap profile near
-        # the stent ends, and no expansion (scale 1) beyond that; blended with a smoothstep so the
-        # transition is smooth while staying exact inside and far outside the stent.
+        # Radial scale: deployed radius inside the stent, following the flattened half-ellipsoid end
+        # cap profile near the stent ends, and no expansion (scale 1) beyond that; blended with a
+        # smoothstep so the transition is smooth while staying exact inside and far outside the stent.
         halfLength = 0.5 * stentLengthMm
         transitionWidth = 0.5 * startRadiusMm
         positions = np.zeros((axialNodeCount, 3))
@@ -1116,8 +1235,17 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
             else:
                 stentArcPosition = (z + halfLength) / stentLengthMm * stentAxisLength
             positions[zIndex], normals[zIndex], binormals[zIndex], _ = frameAt(stentArcPosition)
+            localCapsuleRadiusMm = capsuleRadiusMm
+            if radiusProfile is not None and stentAxisLength > 0.0:
+                normalizedArcPosition = min(max(stentArcPosition / stentAxisLength, 0.0), 1.0)
+                localCapsuleRadiusMm = capsuleRadiusMm * float(np.interp(normalizedArcPosition, radiusProfile[0], radiusProfile[1]))
+            # The end caps are flattened half ellipsoids (matching the deployment SDF), so
+            # measure the overhang in units of the reduced axial semi-axis. The transition
+            # guard keeps the expansion at its full value slightly beyond the stent ends.
             overhang = max(0.0, -stentArcPosition, stentArcPosition - stentAxisLength)
-            capsuleProfileRadius = (max(capsuleRadiusMm ** 2 - overhang ** 2, 0.0)) ** 0.5
+            overhang = max(0.0, overhang - transitionGuardMm)
+            capHeightMm = capHeightFraction * localCapsuleRadiusMm
+            capsuleProfileRadius = localCapsuleRadiusMm * (max(1.0 - (overhang / capHeightMm) ** 2, 0.0)) ** 0.5
             blend = min(max((capsuleProfileRadius - (startRadiusMm - transitionWidth)) / (2.0 * transitionWidth), 0.0), 1.0)
             blend = blend * blend * (3.0 - 2.0 * blend)  # smoothstep
             radialScales[zIndex] = (startRadiusMm + blend * max(capsuleProfileRadius - startRadiusMm, 0.0)) / startRadiusMm
@@ -1158,9 +1286,15 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
             return
         import numpy as np
         axisPointsMm = np.asarray(axisPointsCm, dtype=float) * self._cmToMm
+        radiusProfile = None
+        flareParameters = self._flareParametersFromNode(parameterNode)
+        if flareParameters:
+            fractions = self._radiusProfileFractions(axisPointsCm, flareParameters, parameterNode.targetRadius)
+            radiusProfile = (self._normalizedArcPositions(axisPointsMm), fractions)
+        capHeightFraction = float(parameterNode.flattenedCapHeightFraction)
         centerlineCurveNode = self._centerlineCurveNodeFromInput(centerlineNode)
         self._updateStentTransformNode(transformNode, centerlineCurveNode, axisPointsMm[0], axisPointsMm[-1],
-                                       capsuleRadiusCm * self._cmToMm, startRadiusMm, stentLengthMm)
+                                       capsuleRadiusCm * self._cmToMm, startRadiusMm, stentLengthMm, radiusProfile, capHeightFraction)
         if straightStentNode and straightStentNode.GetParentTransformNode() != transformNode:
             straightStentNode.SetAndObserveTransformNodeID(transformNode.GetID())
 
@@ -1311,6 +1445,8 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
         computeArrays = bool(parameterNode.computeOutputModelArrays)
         saveStep = float(parameterNode.saveStep)
         preserveTemporaryFiles = bool(parameterNode.preserveTemporaryFiles)
+        flareParameters = self._flareParametersFromNode(parameterNode)
+        flattenedCapHeightFraction = float(parameterNode.flattenedCapHeightFraction)
         computeBackend = str(parameterNode.computeBackend)
         forceCpu = bool(parameterNode.forceCpu)
 
@@ -1360,6 +1496,8 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
                 inputCenterlineCurveNode=inputCenterlineCurve,
                 params=self._workerParameters(
                     targetRadius=targetRadius, startRadius=startRadius, stentLength=stentLength,
+                    flareParameters=flareParameters,
+                    flattenedCapHeightFraction=flattenedCapHeightFraction,
                     computeBackend=computeBackend, forceCpu=forceCpu,
                     startPointId=startPointId, verboseLogging=verboseLogging,
                     enableSnapshots=enableSnapshots, computeOutputModelArrays=computeArrays,
@@ -1382,6 +1520,8 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
                 targetRadius=targetRadius,
                 startRadius=startRadius,
                 stentLength=stentLength,
+                flareParameters=flareParameters,
+                flattenedCapHeightFraction=flattenedCapHeightFraction,
                 computeBackend=computeBackend,
                 forceCpu=forceCpu,
                 enableSnapshots=enableSnapshots,
@@ -1417,12 +1557,15 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
 
         # --- Determine whether we can reuse the cached deployment state ---
 
-        # The backend and its device are part of the state key although the cached steps are the
-        # same shape whichever library computed them, and wherever: somebody who switches either
-        # and presses Update is asking how the other one does, and serving the cache would answer
-        # "instantly". It is what svmorph settled on that is compared, not what was selected:
-        # "Automatic" and the backend it chose are one answer, and so are NumPy with and without
-        # the CPU forced.
+        # For a flared stent the intermediate deployment shapes depend on the flare/target radius
+        # ratio, so the ratio (rather than the absolute flare radius) is part of the state key:
+        # changing the target radius then invalidates the cache and restarts the deployment.
+        # The backend and its device are part of it for another reason: the cached steps are the
+        # same shape whichever library computed them, and wherever, but somebody who switches
+        # either and presses Update is asking how the other one does, and serving the cache would
+        # answer "instantly". It is what svmorph settled on that is compared, not what was
+        # selected: "Automatic" and the backend it chose are one answer, and so are NumPy with
+        # and without the CPU forced.
         stateKey = (
             inputVesselSegmentation.GetID(),
             inputVesselSegmentId,
@@ -1431,6 +1574,9 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
             startPointId,
             round(startRadiusCm, 6),
             round(stentLengthCm, 6),
+            tuple((round(flare[0] / targetRadius, 6), round(flare[1], 6)) if flare else None
+                  for flare in ((flareParameters["start"], flareParameters["end"]) if flareParameters else ())),
+            round(flattenedCapHeightFraction, 6),
             svmorphBackend,
         )
 
@@ -1440,6 +1586,7 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
             ctx = state["ctx"]
             axis_pts = state["axis_pts"]
             smoothing_k = state["smoothing_k"]
+            profileFractions = state.get("profileFractions")  # per-axis-vertex radius fractions, None for uniform radius
             ptCache = state["ptCache"]  # list of (displayed_R, surf_pts, cl_pts)
 
             lastCachedR = ptCache[-1][0]
@@ -1501,6 +1648,8 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
                 sampling_direction=-1,
             )
 
+            profileFractions = self._radiusProfileFractions(axis_pts, flareParameters, targetRadius)
+
             mesh_data.compute_material_constants(1.0, 0.2)
             smoothing_k = 0.01 * L()
             cur_R = startRadiusCm - smoothing_k
@@ -1512,6 +1661,7 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
                 "ctx": ctx,
                 "axis_pts": axis_pts,
                 "smoothing_k": smoothing_k,
+                "profileFractions": profileFractions,
                 "ptCache": ptCache,
             }
             self._deploymentState = state
@@ -1527,6 +1677,10 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
             logging.info(f"Starting fresh deployment: start_R={startRadiusCm:.4f} cm, target_R={targetRadiusCm:.4f} cm")
 
         # --- Deployment loop ---
+        if profileFractions is not None:
+            import numpy as np
+            maxProfileFraction = float(np.max(profileFractions))
+
         workDir = tempfile.mkdtemp(prefix="SDFStent_") if (enableSnapshots or preserveTemporaryFiles) else None
         # Snapshots are written into the temporary folder, so deleting it would discard them unseen
         shouldDeleteTemporaryFiles = not (preserveTemporaryFiles or enableSnapshots)
@@ -1583,6 +1737,9 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
                     float(parameterNode.startRadius) != startRadiusAtStart
                     or float(parameterNode.stentLength) != stentLength
                     or currentCenterPos != centerPointPositionWorld
+                    or self._flareParametersFromNode(parameterNode) != flareParameters
+                    or (flareParameters is not None and float(parameterNode.targetRadius) != targetRadius)
+                    or float(parameterNode.flattenedCapHeightFraction) != flattenedCapHeightFraction
                     or str(parameterNode.computeBackend) != computeBackend
                     or bool(parameterNode.forceCpu) != forceCpu
                 ):
@@ -1592,12 +1749,21 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
                 if latestTargetCm > targetRadiusCm:
                     targetRadiusCm = latestTargetCm
 
+                if profileFractions is None:
+                    currentStentRadius = cur_R
+                    boundingBoxRadiusCm = targetRadiusCm
+                else:
+                    # Scale the whole radius profile proportionally with the nominal radius, keeping
+                    # the smooth-min smoothing offset constant along the stent
+                    currentStentRadius = profileFractions * (cur_R + smoothing_k) - smoothing_k
+                    boundingBoxRadiusCm = maxProfileFraction * targetRadiusCm
                 surf_disp, cl_disp, dR = deformation.compute_sdf_contact_displacements(
                     ctx.data,
                     axis_pts,
                     s=-1.0,
-                    target_stent_radius=targetRadiusCm,
-                    current_stent_radius=cur_R,
+                    target_stent_radius=boundingBoxRadiusCm,
+                    current_stent_radius=currentStentRadius,
+                    cap_height_fraction=flattenedCapHeightFraction,
                 )
                 if cur_R + dR > targetRadiusCm:
                     logging.info("Next increment would overshoot target -- done.")
@@ -1786,7 +1952,8 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
         return os.path.join(os.path.dirname(__file__), "Resources", "Scripts", "SDFStent_worker.py")
 
     @staticmethod
-    def _workerParameters(*, targetRadius, startRadius, stentLength, computeBackend, forceCpu, startPointId,
+    def _workerParameters(*, targetRadius, startRadius, stentLength, flareParameters,
+                          flattenedCapHeightFraction, computeBackend, forceCpu, startPointId,
                           verboseLogging, enableSnapshots, computeOutputModelArrays, saveStep) -> dict:
         """What the worker is asked to do, as it is written to params.json.
 
@@ -1796,6 +1963,10 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
             "targetRadius": targetRadius,
             "startRadius": startRadius,
             "stentLength": stentLength,
+            # [flare radius, flare length] in mm at each end of the centerline, None where there is none
+            "flareAtCenterlineStart": list(flareParameters["start"]) if flareParameters and flareParameters["start"] else None,
+            "flareAtCenterlineEnd": list(flareParameters["end"]) if flareParameters and flareParameters["end"] else None,
+            "flattenedCapHeightFraction": flattenedCapHeightFraction,
             "backend": SVMORPH_BACKENDS[computeBackend],
             "forceCpu": forceCpu,
             "startPointId": startPointId,
@@ -1963,6 +2134,8 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
         targetRadius: float,
         startRadius: float,
         stentLength: float,
+        flareParameters: dict | None,
+        flattenedCapHeightFraction: float,
         computeBackend: str,
         forceCpu: bool,
         enableSnapshots: bool,
@@ -1984,6 +2157,7 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
             workDirPath = pathlib.Path(workDir)
             params = self._workerParameters(
                 targetRadius=targetRadius, startRadius=startRadius, stentLength=stentLength,
+                flareParameters=flareParameters, flattenedCapHeightFraction=flattenedCapHeightFraction,
                 computeBackend=computeBackend, forceCpu=forceCpu,
                 startPointId=startPointId, verboseLogging=verboseLogging, enableSnapshots=enableSnapshots,
                 computeOutputModelArrays=computeOutputModelArrays, saveStep=saveStep)
@@ -2041,11 +2215,57 @@ class SDFStentTest(ScriptedLoadableModuleTest):
 
     def runTest(self):
         self.setUp()
+        self.test_SDFStent_stentTransformFlattenedCaps()
+        self.setUp()
         self.test_SDFStent_deployVessel01()
         self.setUp()
         self.test_SDFStent_centerlineModelWithReversedPointIds()
         self.setUp()
+        self.test_SDFStent_flaredEnds()
+        self.setUp()
+        self.test_SDFStent_deployVessel01Flared()
+        self.setUp()
         self.test_SDFStent_backends()
+
+    def test_SDFStent_stentTransformFlattenedCaps(self):
+        """The stent transform must expand the straight stent fully to the deployed radius all
+        the way to the stent ends, even when a low end cap height fraction makes the radial
+        falloff at the ends much shorter than the default B-spline grid spacing (the grid is
+        refined and the falloff delayed by a guard band so the spline cannot sag below full
+        expansion within the stent)."""
+        import numpy as np
+
+        logic = SDFStentLogic()
+        centerlineNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsCurveNode", "TestCenterline")
+        centerlineNode.SetCurveTypeToLinear()
+        for z in np.linspace(-60.0, 60.0, 25):
+            centerlineNode.AddControlPointWorld(0.0, 0.0, float(z))
+
+        stentLengthMm = 45.0
+        startRadiusMm = 3.0
+        deployedRadiusMm = 9.0
+        axisHalfLengthMm = 20.0  # deployed (foreshortened) stent axis half length
+        transformNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLTransformNode", "TestStentTransform")
+        logic._updateStentTransformNode(transformNode, centerlineNode,
+                                        [0.0, 0.0, -axisHalfLengthMm], [0.0, 0.0, axisHalfLengthMm],
+                                        deployedRadiusMm, startRadiusMm, stentLengthMm,
+                                        radiusProfile=None, capHeightFraction=0.1)
+        stentTransform = transformNode.GetTransformToParent()
+
+        def warpedRadius(zModel):
+            # The centerline is a straight line along z through the origin, so the deployed
+            # radius of a warped stent surface point is its distance from the z axis
+            transformed = np.array(stentTransform.TransformPoint([startRadiusMm, 0.0, zModel]))
+            return np.linalg.norm(transformed[:2])
+
+        # Full expansion everywhere within the stent, including at the very ends
+        for zModel in (-0.5 * stentLengthMm, -0.45 * stentLengthMm, 0.0, 0.45 * stentLengthMm, 0.5 * stentLengthMm):
+            self.assertAlmostEqual(warpedRadius(zModel), deployedRadiusMm, delta=0.5)
+        # No radial expansion well beyond the stent ends
+        for zModel in (-0.5 * stentLengthMm - 12.0, 0.5 * stentLengthMm + 12.0):
+            self.assertAlmostEqual(warpedRadius(zModel), startRadiusMm, delta=0.5)
+
+        self.delayDisplay("SDFStent transform flattened caps test passed")
 
     def test_SDFStent_deployVessel01(self):
         import numpy as np
@@ -2245,6 +2465,124 @@ class SDFStentTest(ScriptedLoadableModuleTest):
         self.assertLess(np.linalg.norm(movedCentroid - centerPosition), 0.25 * parameterNode.stentLength)
 
         self.delayDisplay("SDFStent reversed centerline model test passed")
+
+    def test_SDFStent_flaredEnds(self):
+        """Each choice of flared end must flare the stent ends it names and no other, each with
+        the radius and the length that belong to it. The module computes this profile itself,
+        for the stent transform and for a deployment in its own process, and the worker script
+        computes it with svmorph: two flares that are alike must be svmorph's own "both"."""
+        import numpy as np
+
+        logic = SDFStentLogic()
+        logic.ensureSvmorph(logCallback=self.delayDisplay)
+        from svmorph.core import geometry
+
+        parameterNode = logic.getParameterNode()
+        parameterNode.targetRadius = 10.0
+        parameterNode.flareRadius = 15.0
+        parameterNode.flareLength = 8.0
+        parameterNode.endFlareRadius = 12.0
+        parameterNode.endFlareLength = 5.0
+        # A stent axis as it is resampled: from the centerline end side toward its start (cm)
+        axisPointsCm = np.zeros((31, 3))
+        axisPointsCm[:, 2] = np.linspace(3.0, 0.0, 31)
+
+        # (radius fraction at the centerline start, at the centerline end)
+        expectedFractions = {
+            "None": None,
+            "Symmetric": (1.5, 1.5),
+            "Centerline start": (1.5, 1.0),
+            "Centerline end": (1.0, 1.5),
+            "Centerline start and end": (1.5, 1.2),
+        }
+        self.assertEqual(list(expectedFractions), FLARED_END_CHOICES)
+        for flaredEnd, expected in expectedFractions.items():
+            parameterNode.flaredEnd = flaredEnd
+            fractions = logic._radiusProfileFractions(
+                axisPointsCm, logic._flareParametersFromNode(parameterNode), parameterNode.targetRadius)
+            if expected is None:
+                self.assertIsNone(fractions)
+                continue
+            self.assertAlmostEqual(fractions[-1], expected[0], msg=flaredEnd)
+            self.assertAlmostEqual(fractions[0], expected[1], msg=flaredEnd)
+            self.assertAlmostEqual(fractions[15], 1.0, msg=flaredEnd)  # the stent body is left as it is
+            if flaredEnd == "Symmetric":
+                np.testing.assert_allclose(
+                    fractions, geometry.flared_stent_radius_profile(axisPointsCm, 1.0, 1.5, 0.8, flare_end="both"))
+
+        self.delayDisplay("SDFStent flared ends test passed")
+
+    def test_SDFStent_deployVessel01Flared(self):
+        """Deploy a stent with a flared (trumpet shaped) end and verify that the vessel is
+        expanded beyond the target radius at the flared end only."""
+        import numpy as np
+        from vtk.util.numpy_support import vtk_to_numpy
+
+        SDFStentLogic().ensureSvmorph(logCallback=self.delayDisplay)
+
+        self.delayDisplay("Loading Vessel01 sample data")
+        import SampleData
+        loadedNodes = SampleData.SampleDataLogic().downloadSamples("Vessel01")
+        segmentationNode = next(node for node in loadedNodes if node.IsA("vtkMRMLSegmentationNode"))
+        centerlineNode = next(node for node in loadedNodes if node.IsA("vtkMRMLMarkupsCurveNode"))
+        segmentId = segmentationNode.GetSegmentation().GetNthSegmentID(0)
+        segmentationNode.GetDisplayNode().SetOpacity3D(0.5)
+
+        logic = SDFStentLogic()
+        parameterNode = logic.getParameterNode()
+        parameterNode.inputVesselSegmentation = segmentationNode
+        parameterNode.inputVesselSegmentId = segmentId
+        parameterNode.inputCenterlineCurve = centerlineNode
+        centerPointNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsFiducialNode", "CenterPoint")
+        centerPointNode.AddControlPointWorld(-32.3214, -54.5704, 113.5213)
+        parameterNode.centerPointMarkup = centerPointNode
+
+        parameterNode.startRadius = 3.0
+        parameterNode.targetRadius = 8.0
+        parameterNode.stentLength = 40.0
+        parameterNode.flaredEnd = "Centerline start"
+        parameterNode.flareRadius = 12.0
+        parameterNode.flareLength = 12.0
+
+        self.delayDisplay("Deploying flared stent")
+        outputSurfaceNode, unusedOutputCenterlineNode = logic.process(background=False)
+        self.assertAlmostEqual(logic.getParameterNode().actualRadius, parameterNode.targetRadius, delta=0.5)
+
+        if logic._deploymentState is None:
+            self.delayDisplay("Deployment ran in an external process; skipping axis-based radius checks")
+            return
+
+        # The stent axis is resampled walking backward along the centerline, so the last axis
+        # vertex is on the flared ("Centerline start") end.
+        axisPointsMm = np.asarray(logic._deploymentState["axis_pts"], dtype=float) * 10.0
+        outputSurfacePoints = vtk_to_numpy(outputSurfaceNode.GetPolyData().GetPoints().GetData())
+
+        def deployedRadiusAt(axisIndex):
+            # Smallest radial distance from the axis point to surface points within a thin slab
+            # around the axis point's cross-section plane (the local deployed vessel radius)
+            axisPoint = axisPointsMm[axisIndex]
+            neighborIndex = axisIndex + 1 if axisIndex < len(axisPointsMm) - 1 else axisIndex - 1
+            axisDirection = axisPointsMm[neighborIndex] - axisPoint
+            axisDirection = axisDirection / np.linalg.norm(axisDirection)
+            offsets = outputSurfacePoints - axisPoint
+            axialDistances = offsets @ axisDirection
+            slab = np.abs(axialDistances) < 1.0
+            radialOffsets = offsets[slab] - np.outer(axialDistances[slab], axisDirection)
+            return np.min(np.linalg.norm(radialOffsets, axis=1))
+
+        # Radius in the middle of the stent must reach the target radius
+        radiusAtMiddle = deployedRadiusAt(len(axisPointsMm) // 2)
+        self.assertAlmostEqual(radiusAtMiddle, parameterNode.targetRadius, delta=1.0)
+
+        # A few mm inside from the flared end (where the flare profile is ~10.5-11 mm) the
+        # vessel must be expanded well beyond the target radius reached in the stent middle
+        axisSpacingMm = np.linalg.norm(axisPointsMm[1] - axisPointsMm[0])
+        insideOffset = max(int(round(4.0 / axisSpacingMm)), 1)
+        radiusNearFlaredEnd = deployedRadiusAt(len(axisPointsMm) - 1 - insideOffset)
+        self.assertGreater(radiusNearFlaredEnd, radiusAtMiddle + 1.2)
+        self.assertGreater(radiusNearFlaredEnd, parameterNode.targetRadius + 0.8)
+
+        self.delayDisplay("SDFStent flared deployment test passed")
 
     def test_SDFStent_backends(self):
         """The vessel must deploy to the same shape whichever library svmorph computes it with and

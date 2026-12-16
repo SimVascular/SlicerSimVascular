@@ -25,6 +25,19 @@ Simulate stent deployment using SDFStent algorithm (provided by [svMorph](https:
 
 ![](SDFStentAutoUpdate.jpg)
 
+## Flared (funnel/trumpet shaped) stent
+
+By default the stent radius is uniform along its length (svMorph's "pill" shape). One or both ends of the stent can be flared into a funnel/trumpet shape:
+
+- `Flared end`: which ends of the stent are flared. An end is named relative to the direction of the input centerline: `Centerline start` is the stent end that is closer to the first point of the centerline curve, `Centerline end` the opposite one. `Symmetric` flares both ends alike, with one radius and one length; `Centerline start and end` flares both, each with a radius and a length of its own. Select `None` for a uniform-radius stent. Only the inputs that the selection uses are shown.
+- `Flare radius`: stent radius at the tip of the flared end (typically larger than the `Stent target radius`, but a smaller value can be used for a tapered stent).
+- `Flare length`: length of the transition from the `Stent target radius` to the `Flare radius`, measured along the centerline from the flared stent end. The transition uses a smoothstep profile.
+- `Start flare radius`, `Start flare length`, `End flare radius`, `End flare length`: the same two for each end, with `Centerline start and end`. If the two transitions are long enough to reach each other, their radius changes add up.
+
+During deployment the whole radius profile is expanded proportionally, so when the stent body reaches the target radius, the flared end reaches the flare radius. The optional stent transform output warps the straight stent model accordingly, so a stent mesh transformed with it becomes flared as well.
+
+Internally the stent surface is modeled by svMorph's variable-radius capsule-chain signed distance field: one radius per stent axis vertex, interpolated smoothly along the stent axis, so arbitrary radius profiles (not just flares) can be produced programmatically via `svmorph.core.stent_radius_profile` (from control points) or `svmorph.core.flared_stent_radius_profile`. The radius is taken off the distance to the stent axis as a whole, not segment by segment, so the profile can express concave features — a narrowing between two wide parts stays a narrowing — and the stent surface does not ripple from one axis segment to the next. The two stent ends are closed by flattened half ellipsoids instead of half spheres, which rounds off a flared end smoothly without inflating a large spherical bulge around the vessel beyond the stent end. The cap height is adjustable in the Advanced section (`End cap height fraction`): the axial semi-axis of the two caps as a fraction of the stent radius at that end, 0.35 by default; 1.0 reproduces svMorph's original spherical caps (pill shape). svMorph has this shape since version 0.1.3; the module installs the svMorph it needs automatically (see [Compute backend](#compute-backend) for which).
+
 ## Compute backend
 
 The Advanced section's `Compute backend` chooses the library svMorph computes the deployment with, and `Force CPU` keeps that computation off the GPU. The deployed shape is the same whatever is selected, to within about a hundredth of a millimeter; what differs is how long it takes. A stent on the small `Vessel01` sample deploys in a little over a second with JAX and in a tenth of a second with Warp on a GPU (NVIDIA RTX 3090), and the difference grows with the mesh.
