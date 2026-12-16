@@ -7,7 +7,9 @@ Usage: python SDFStent_worker.py <workdir>
 Expects in workdir:
   surface_input.vtp    - vessel surface polydata (mm)
   centerline_input.vtp - centerline polydata (mm)
-  params.json          - computation parameters
+  params.json          - computation parameters; "backend" is the library svmorph computes with
+                         (auto, jax, warp or numpy), which must be installed in this environment,
+                         and "forceCpu" keeps the computation off the GPU. See choose_backend.
 
 Writes to workdir:
   surface_output.vtp    - deployed surface polydata (mm)
@@ -16,6 +18,7 @@ Writes to workdir:
   result.json           - {"success": bool, "error": str, "actualRadius": float}
 """
 
+import importlib.util
 import json
 import logging
 import pathlib
@@ -24,6 +27,86 @@ import traceback
 
 MM_TO_CM = 0.1
 CM_TO_MM = 10.0
+
+# What the log calls each backend, by svmorph's name for it
+BACKEND_DISPLAY_NAMES = {"auto": "Automatic", "jax": "JAX", "warp": "Warp", "numpy": "NumPy"}
+
+
+def _say(message):
+    print(message, flush=True)
+
+
+def choose_backend(backend_name, force_cpu=False, log=_say):
+    """Have svmorph compute with *backend_name* (auto, or svmorph's name for a backend) from here
+    on, off the GPU if *force_cpu*, and return what it then computes with: (svmorph's name for the
+    backend, the device it was put on).
+
+    The device is Warp's name for it (cuda:0, cpu) under Warp, "cpu" where JAX was held to the
+    CPU, and None where the library was left to its own choice - which for NumPy is the CPU, and
+    for JAX is too unless somebody installed a JAX with a GPU.
+
+    This is here and not in the Slicer module because both need it, and must agree: the module
+    calls it for a deployment in its own process, and main() for one in a process or worker.
+
+    What is asked for and what svmorph can do are not the same list. A backend the installed
+    svmorph does not have is taken for "auto", and the log says so: the selection is a way to
+    deploy faster, and failing over it would take the deployment away. That is NumPy with every
+    svmorph released so far (svmorph.core.backend.BACKENDS is jax and warp); the name is passed
+    on as soon as an svmorph lists it, with no change here.
+
+    A backend svmorph does have, and cannot load here, is an error and not a deployment computed
+    with another: there the reason to name one is to know what ran.
+
+    *force_cpu* asks for the device, and each backend takes that its own way. Warp is given its
+    "cpu" device. JAX has its default device set, which is where it puts what svmorph hands it.
+    "auto" is svmorph's choice between Warp on a GPU and JAX, so off the GPU it is JAX - the same
+    answer svmorph gives on a computer that has no GPU. Warp's CPU kernels are had by naming Warp.
+
+    :raises ImportError, ValueError: from svmorph, if the backend cannot be loaded or has no such
+      device - or, the ImportError, if svmorph is older than 0.2.0 and has no backend to choose.
+    """
+    from svmorph.core import backend
+
+    requested = backend_name
+    if requested != "auto" and requested not in backend.BACKENDS:
+        log(f"The installed svmorph has no {BACKEND_DISPLAY_NAMES.get(requested, requested)} backend: "
+            "the selection is ignored, and the deployment is computed with the backend svmorph chooses.")
+        requested = "auto"
+    if force_cpu and requested == "auto" and importlib.util.find_spec("jax") is not None:
+        requested = "jax"
+
+    if requested == "warp" and force_cpu:
+        backend.set_backend("warp", device="cpu")
+    else:
+        backend.set_backend(requested)
+    # Asked for now and not left to the first step: "auto" is settled here (which loads Warp where
+    # it is installed), so the log can say what the deployment is computed with before it starts
+    name = backend.get_backend()
+    device = backend.warp_device()
+    if name == "jax":
+        device = _hold_jax_to_cpu(force_cpu)
+
+    log(f"Computing with {BACKEND_DISPLAY_NAMES.get(name, name)}" + (f" ({device})" if device else ""))
+    return name, device
+
+
+def _hold_jax_to_cpu(hold):
+    """Set, or clear, JAX's default device, and return "cpu" if JAX is now held to the CPU.
+
+    The JAX that pip installs has no GPU, so for nearly everybody this changes nothing: it is for
+    a JAX with CUDA that somebody put into this Python by hand. Clearing matters as much as
+    setting: in Slicer the process outlives the deployment, and a JAX left on the CPU by one
+    deployment would compute the next one there too, after the box was unchecked. Only a CPU
+    default is cleared, so a GPU that somebody chose by name is left as they chose it."""
+    import jax
+
+    if hold:
+        jax.config.update("jax_default_device", jax.devices("cpu")[0])
+        return "cpu"
+    default_device = jax.config.jax_default_device
+    if default_device is not None and getattr(default_device, "platform", None) == "cpu":
+        jax.config.update("jax_default_device", None)
+    return None
 
 
 def _read_vtp(path):
@@ -141,6 +224,8 @@ def main(workdir):
         target_radius_cm = float(params["targetRadius"]) * MM_TO_CM
         start_radius_cm = float(params["startRadius"]) * MM_TO_CM
         stent_length_cm = float(params["stentLength"]) * MM_TO_CM
+        backend_name = str(params.get("backend", "auto"))
+        force_cpu = bool(params.get("forceCpu", False))
         start_point_id = int(params["startPointId"])
         verbose_logging = bool(params.get("verboseLogging", False))
         enable_snapshots = bool(params.get("enableSnapshots", False))
@@ -165,6 +250,11 @@ def main(workdir):
 
         set_unit_scale(1.0)
         svmorph_setup_logging(TIMING if verbose_logging else logging.INFO)
+
+        # After svmorph is imported, not through SVMORPH_BACKEND before it: svmorph reads that
+        # variable itself, and fails the deployment over a name it does not know, where
+        # choose_backend computes with svmorph's own choice and says so.
+        choose_backend(backend_name, force_cpu)
 
         data = vtk_io.extract_mesh_arrays(surface_pd_cm, centerline_pd_cm)
         parent_tip_map, segment_base_mask = vtk_io.build_parent_tip_map(centerline_pd_cm)
