@@ -99,8 +99,11 @@ def flowTableWaveform(tableNode):
     return bcs.Inflow(*values)
 
 # What the type column offers, the first meaning none: a cap with no condition is shown as one,
-# rather than given a default that looks like a decision.
-KIND_CHOICES = (None,) + bcs.KINDS
+# rather than given a default that looks like a decision. Listed rather than taken from `bcs.KINDS`:
+# that also holds the Coronary kind SV1DSolver writes for svOneDSolver, which this table has no
+# values to edit with (nor the intramyocardial pressure it needs), and which svMultiPhysics' writer
+# does not know.
+KIND_CHOICES = (None, bcs.INFLOW, bcs.RCR_KIND, bcs.RESISTANCE_KIND)
 NO_CONDITION_TEXT = "-"
 
 INVALID_VALUES_COLOR = qt.QColor(200, 60, 40)

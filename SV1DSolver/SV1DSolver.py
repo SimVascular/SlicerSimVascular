@@ -34,11 +34,12 @@ from SVModelingLib.models import faceColorTable, getModelFaceSettings
 
 from SVHomeLib.utils import ras_to_lps_matrix
 from SV1DSolverLib.legacy_romsimjob_io import read_legacy_job_file, write_legacy_job_file
-# svromsetup and svmeshcomplete are copied from SlicerSimVascular, and sv_rom_extract_results from SimVascular (the
-# changes are listed in the README).
+# svromsetup and svmeshcomplete are SimVascular ROM Simulation's and SimVascular Mesh Prep's, installed beside this
+# module. sv_rom_extract_results is copied from SimVascular (the changes are listed in the README), and results_1d,
+# which calls it, is kept here so that svromsetup still needs only VTK and numpy.
 from svromsetup import boundary_conditions as bcs
 from svromsetup import case
-from svromsetup import results_1d as solverResults
+from SV1DSolverLib import results_1d as solverResults
 
 # svOneDSolver's input file, written in the job's simulation folder.
 SOLVER_INPUT_NAME = "solver_1d.in"
@@ -1103,7 +1104,7 @@ class SV1DSolverLogic(ScriptedLoadableModuleLogic):
                         stopTime: float, outletSegments: bool = True, projectToCenterlines: bool = False,
                         projectToMesh: bool = False, meshNode=None) -> str:
         """Converts the fields ("area", "flow", "pressure", "wss", "Re") of the run in resultsFolder from startTime
-        to stopTime into <convertFolder>/<job>-converted-results_1d (see svromsetup.results_1d), and returns
+        to stopTime into <convertFolder>/<job>-converted-results_1d (see SV1DSolverLib.results_1d), and returns
         that folder: a CSV per field over the outlet segments, or all with outletSegments unset, and <job>.npy.
 
         With projectToCenterlines, also <job>.vtp, the job's centerlines with <field>_<time> point arrays, shown in

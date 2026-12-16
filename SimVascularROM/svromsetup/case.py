@@ -70,6 +70,7 @@ CAP_RESULTS_NAME = "cap_results.csv"
 # condition by which of them it is given.
 RCR_FILE_NAME = "rcrt.dat"
 RESISTANCE_FILE_NAME = "resistance.dat"
+CORONARY_FILE_NAME = "cort.dat"
 FLOW_LIST_FILE_NAME = "flow.dat"
 
 # The name the package gives the inlet's condition. Every other one is named after its face.
@@ -126,20 +127,24 @@ class Centerlines:
 
 
 # -- the faces ------------------------------------------------------------------
-def write_surfaces(mesh, names, case_dir, face_id_array_name: str | None = None) -> Path:
+def write_surfaces(mesh, names, case_dir, face_id_array_name: str | None = None,
+                   kinds=None) -> Path:
     """Write the surface and one file per named face into `case/mesh-complete`.
 
     `mesh` is the volume mesh SimVascular Mesh Prep names -- written through its own
     `svmeshcomplete`, checks and all, so a case set up here holds the folder Mesh Prep's Export
     would have written -- or a labelled surface, which is all a 0D model needs of the geometry
-    and is written directly.
+    and is written directly, its caps only.
 
-    :param names: `{face id: name}` for every face, `cap_*` and `wall`/`wall_*` as Mesh Prep
-      names them. The names become the face file names, and through them the boundary
-      condition names, so they are what results come back labelled with.
+    :param names: `{face id: name}` for every face. The names become the face file names, and
+      through them the boundary condition names, so they are what results come back labelled with.
+    :param kinds: `{face id: "cap" or "wall"}`. A face without one is told by its name, `cap_*`
+      and `wall`/`wall_*` as Mesh Prep names them.
     """
     directory = Path(case_dir) / MESH_COMPLETE_DIR_NAME
-    table = FaceTable([Face(int(face_id), name) for face_id, name in names.items()])
+    kinds = kinds or {}
+    table = FaceTable([Face(int(face_id), name, kinds.get(face_id) or None)
+                       for face_id, name in names.items()])
     if isinstance(mesh, vtk.vtkUnstructuredGrid):
         write_mesh_complete(mesh, table, directory, face_id_array_name=face_id_array_name)
     else:
@@ -148,6 +153,11 @@ def write_surfaces(mesh, names, case_dir, face_id_array_name: str | None = None)
 
 
 def _write_surface_faces(surface, table, directory: Path, face_id_array_name):
+    # svromutils reads every face file not named `wall*` as a cap and never reads the wall's, so
+    # only the caps are written, and a cap must not be named like a wall.
+    wall_named = [face.name for face in table.caps if face.name.lower().startswith("wall")]
+    if wall_named:
+        raise CaseError(f"A cap's name cannot start with 'wall': {wall_named}")
     surfaces_dir = directory / MESH_SURFACES_DIR_NAME
     surfaces_dir.mkdir(parents=True, exist_ok=True)
     for stale in surfaces_dir.glob("*.vtp"):
@@ -163,7 +173,7 @@ def _write_surface_faces(surface, table, directory: Path, face_id_array_name):
     cells.add_int_array(exterior, FACE_ID_ARRAY, face_ids, on_points=False)
     cells.keep_only(exterior.GetCellData(), (FACE_ID_ARRAY,))
     io.write_dataset(exterior, directory / EXTERIOR_SURFACE_NAME)
-    for face in table:
+    for face in table.caps:
         piece = cells.as_polydata(cells.extract(exterior, np.flatnonzero(face_ids == face.face_id)))
         cells.keep_only(piece.GetCellData(), (FACE_ID_ARRAY,))
         io.write_dataset(piece, surfaces_dir / f"{face.name}.vtp")
@@ -210,15 +220,16 @@ def write_boundary_conditions(case_dir, conditions_by_name, inlet_name: str) -> 
     """Write the conditions in SimVascular's files, and say which files the package is to read.
 
     The inlet's flow goes in `inflow.flow`, which is the package's own inflow; every other
-    inflow in `flow.dat` and a `.flow` file of its own; RCRs in `rcrt.dat` and resistances in
-    `resistance.dat`. Each kind's file is written only when some face has that kind, because
-    the package takes a file being named as there being outlets of that kind.
+    inflow in `flow.dat` and a `.flow` file of its own; RCRs in `rcrt.dat`, resistances in
+    `resistance.dat` and coronaries in `cort.dat`. Each kind's file is written only when some
+    face has that kind, because the package takes a file being named as there being outlets of
+    that kind.
 
     :return: the package's arguments for them.
     """
     case_dir = Path(case_dir)
     case_dir.mkdir(parents=True, exist_ok=True)
-    for stale in [case_dir / name for name in (RCR_FILE_NAME, RESISTANCE_FILE_NAME,
+    for stale in [case_dir / name for name in (RCR_FILE_NAME, RESISTANCE_FILE_NAME, CORONARY_FILE_NAME,
                                                FLOW_LIST_FILE_NAME, INFLOW_NAME)]:
         if stale.is_file():
             stale.unlink()
@@ -238,6 +249,7 @@ def write_boundary_conditions(case_dir, conditions_by_name, inlet_name: str) -> 
     flows = {name: c for name, c in others.items() if isinstance(c, bcs.Inflow)}
     rcrs = {name: c for name, c in others.items() if isinstance(c, bcs.RCR)}
     resistances = {name: c for name, c in others.items() if isinstance(c, bcs.Resistance)}
+    coronaries = {name: c for name, c in others.items() if isinstance(c, bcs.Coronary)}
 
     files = []
     if flows:
@@ -253,9 +265,12 @@ def write_boundary_conditions(case_dir, conditions_by_name, inlet_name: str) -> 
     if resistances:
         bcs.write_resistance(case_dir / RESISTANCE_FILE_NAME, resistances)
         files.append(RESISTANCE_FILE_NAME)
-    if not (rcrs or resistances):
-        raise CaseError("At least one outlet has to be an RCR or a resistance: with flow "
-                        "prescribed everywhere, nothing sets the pressure.")
+    if coronaries:
+        bcs.write_cort(case_dir / CORONARY_FILE_NAME, coronaries)
+        files.append(CORONARY_FILE_NAME)
+    if not (rcrs or resistances or coronaries):
+        raise CaseError("At least one outlet has to be an RCR, a resistance or a coronary: with "
+                        "flow prescribed everywhere, nothing sets the pressure.")
     return {
         "inflow_input_file": str(case_dir / INFLOW_NAME),
         "outflow_bc_type": ",".join(files),

@@ -13,6 +13,9 @@ cap. Three kinds cover what a vascular model takes, and each is what svZeroDSolv
   because svMultiPhysics' Resistance condition has none (it is `P = R Q`), and the same
   conditions are written for the 0D and the 3D solver: an outlet that needs a pressure to drain
   to is an RCR.
+- **Coronary**, SimVascular's coronary outlet (Kim et al. 2010): resistances Ra, Ra-micro and Rv
+  and compliances Ca and Cim, with the intramyocardial pressure Pim squeezing the vessels over the
+  cycle. Written for svOneDSolver, as SimVascular's `cort.dat`.
 
 Units are cgs throughout, as both solvers take them: flow in mL/s, resistance in dyn·s/cm⁵,
 compliance in cm⁵/dyn, pressure in dyn/cm². Nothing here converts; the panel says so beside
@@ -36,7 +39,8 @@ from typing import Mapping
 INFLOW = "Inflow"
 RCR_KIND = "RCR"
 RESISTANCE_KIND = "Resistance"
-KINDS = (INFLOW, RCR_KIND, RESISTANCE_KIND)
+CORONARY_KIND = "Coronary"
+KINDS = (INFLOW, RCR_KIND, RESISTANCE_KIND, CORONARY_KIND)
 
 # What one mmHg is in dyn/cm², for the panel to report pressures in the unit they are read in.
 MMHG = 1333.22
@@ -123,6 +127,33 @@ class Resistance:
     kind = RESISTANCE_KIND
 
 
+@dataclass(frozen=True)
+class Coronary:
+    """A coronary outlet: Ra, Ca, Ra-micro (`Ram`), Cim and Rv, and the intramyocardial pressure
+    `pressure` at `time`, as read from its file. `pim_period` respreads the pressure's times over
+    that period (0 keeps the file's own), and `pim_scaling` multiplies its values."""
+
+    Ra: float
+    Ca: float
+    Ram: float
+    Cim: float
+    Rv: float
+    pim_period: float
+    pim_scaling: float
+    time: tuple
+    pressure: tuple
+    source: str = field(default="", compare=False)
+    """The name of the file the pressure was read from, as an inflow's `source`."""
+    kind = CORONARY_KIND
+
+    def __post_init__(self):
+        # The solver recovers these values from the constants written for them, dividing by each.
+        if any(value <= 0 for value in (self.Ra, self.Ca, self.Ram, self.Cim, self.Rv)):
+            raise BoundaryConditionError("A coronary's Ra, Ca, Ra-micro, Cim and Rv have to be positive.")
+        if len(self.time) != len(self.pressure) or len(self.time) < 2:
+            raise BoundaryConditionError("A coronary needs two intramyocardial pressure points at least.")
+
+
 # -- as typed in the table ----------------------------------------------------
 # What each kind's values are, in the order they are typed. The panel shows these as the cell's
 # hint, so the order is the one thing to get right and is said once, here.
@@ -130,6 +161,7 @@ VALUE_ORDER = {
     INFLOW: ("Q",),
     RCR_KIND: ("Rp", "C", "Rd", "Pd"),
     RESISTANCE_KIND: ("R",),
+    CORONARY_KIND: ("Ra", "Ca", "Ra-micro", "Cim", "Rv", "Pim period", "Pim scaling"),
 }
 
 
@@ -155,6 +187,9 @@ def to_text(condition) -> str:
                                                       condition.Pd))
     if isinstance(condition, Resistance):
         return _number(condition.R)
+    if isinstance(condition, Coronary):
+        values = (condition.Ra, condition.Ca, condition.Ram, condition.Cim, condition.Rv)
+        return ", ".join(_number(value) for value in values) + f", Pim {condition.source or 'waveform'}"
     raise BoundaryConditionError(f"Not a boundary condition: {condition!r}")
 
 
@@ -171,6 +206,8 @@ def from_text(kind: str, text: str, previous=None, period: float = 1.0):
         return None
     if previous is not None and getattr(previous, "kind", None) == kind and text == to_text(previous):
         return previous
+    if kind == CORONARY_KIND:
+        raise BoundaryConditionError("A coronary needs its intramyocardial pressure loaded from a file.")
     try:
         values = [float(value) for value in _SEPARATORS.split(text) if value]
     except ValueError:
@@ -199,8 +236,9 @@ def _number(value: float) -> str:
 
 
 # -- as typed in the table's boxes, one to a value --------------------------------
-# The values a condition can be given without: an RCR's distal pressure, which is then 0.
-OPTIONAL_VALUES = {RCR_KIND: ("Pd",)}
+# The values a condition can be given without: an RCR's distal pressure, which is then 0, and a
+# coronary's Pim period and scaling, which then leave the pressure as its file has it.
+OPTIONAL_VALUES = {RCR_KIND: ("Pd",), CORONARY_KIND: ("Pim period", "Pim scaling")}
 
 
 class FieldError(BoundaryConditionError):
@@ -228,6 +266,10 @@ def fields_of(condition) -> list:
         return [_field(value) for value in (condition.Rp, condition.C, condition.Rd, condition.Pd)]
     if isinstance(condition, Resistance):
         return [_field(condition.R)]
+    if isinstance(condition, Coronary):
+        values = (condition.Ra, condition.Ca, condition.Ram, condition.Cim, condition.Rv)
+        return ([_field(value) for value in values]
+                + [_field(condition.pim_period) if condition.pim_period else "", _field(condition.pim_scaling)])
     raise BoundaryConditionError(f"Not a boundary condition: {condition!r}")
 
 
@@ -238,14 +280,14 @@ def missing_fields(kind: str, fields) -> list:
             if not (text or "").strip() and name not in OPTIONAL_VALUES.get(kind, ())]
 
 
-def from_fields(kind: str, fields, period: float = 1.0):
+def from_fields(kind: str, fields, period: float = 1.0, pressure=None):
     """A condition of `kind` from its values typed one to a box, in `VALUE_ORDER`'s order; None
     while a value it needs is left empty, for the table to say which.
 
     One box to a value rather than one cell for them all, so that the order is the boxes' labels'
     and no longer something to remember, and a value that cannot be read is shown as the one
     value it is, by a `FieldError` naming it. `period` is what a steady inflow is spread over, as
-    for `from_text`.
+    for `from_text`. `pressure` is a coronary's intramyocardial pressure, `(time, pressure, source)`.
     """
     names = VALUE_ORDER[kind]
     fields = [(text or "").strip() for text in fields] + [""] * (len(names) - len(fields))
@@ -268,6 +310,12 @@ def from_fields(kind: str, fields, period: float = 1.0):
     if kind == RCR_KIND:
         Rp, C, Rd, Pd = values
         return RCR(Rp, C, Rd, 0.0 if Pd is None else Pd)
+    if kind == CORONARY_KIND:
+        if pressure is None:
+            raise BoundaryConditionError("A coronary needs its intramyocardial pressure loaded from a file.")
+        *resistances, pim_period, pim_scaling = values
+        return Coronary(*resistances, pim_period or 0.0, 1.0 if pim_scaling is None else pim_scaling,
+                        tuple(pressure[0]), tuple(pressure[1]), pressure[2])
     return Resistance(values[0])
 
 
@@ -295,6 +343,12 @@ def to_json(conditions: Mapping[int, object]) -> str:
                      "Pd": condition.Pd}
         elif isinstance(condition, Resistance):
             entry = {"type": RESISTANCE_KIND, "R": condition.R}
+        elif isinstance(condition, Coronary):
+            entry = {"type": CORONARY_KIND, "Ra": condition.Ra, "Ca": condition.Ca, "Ram": condition.Ram,
+                     "Cim": condition.Cim, "Rv": condition.Rv, "period": condition.pim_period,
+                     "scaling": condition.pim_scaling, "t": list(condition.time), "Pim": list(condition.pressure)}
+            if condition.source:
+                entry["file"] = file_name(condition.source)
         else:
             raise BoundaryConditionError(f"Not a boundary condition: {condition!r}")
         stored[str(face_id)] = entry
@@ -324,6 +378,10 @@ def from_json(text: str) -> dict:
                                 float(entry.get("Pd", 0.0)))
             elif kind == RESISTANCE_KIND:
                 condition = Resistance(float(entry["R"]))
+            elif kind == CORONARY_KIND:
+                condition = Coronary(*(float(entry[name]) for name in ("Ra", "Ca", "Ram", "Cim", "Rv", "period", "scaling")),
+                                     tuple(float(t) for t in entry["t"]), tuple(float(p) for p in entry["Pim"]),
+                                     file_name(entry.get("file", "")))
             else:
                 continue
             conditions[int(face_id)] = condition
@@ -364,9 +422,9 @@ def problems(conditions: Mapping[int, object], cap_names: Mapping[int, str],
                      "start there and its flow is what is prescribed on them.")
     given = {face_id: condition for face_id, condition in conditions.items()
              if face_id in cap_names and condition is not None}
-    if given and not any(isinstance(condition, (RCR, Resistance)) for condition in given.values()):
-        found.append("At least one cap has to be an RCR or a resistance: with flow prescribed "
-                     "everywhere, nothing sets the pressure.")
+    if given and not any(isinstance(condition, (RCR, Resistance, Coronary)) for condition in given.values()):
+        found.append("At least one cap has to be an RCR, a resistance or a coronary: with flow "
+                     "prescribed everywhere, nothing sets the pressure.")
     periods = sorted({condition.period for condition in given.values()
                       if isinstance(condition, Inflow) and not condition.is_steady})
     if len(periods) > 1:
@@ -519,6 +577,34 @@ def write_rcrt(path, conditions: Mapping[str, RCR]) -> Path:
         blocks += ["2", name, f"{rcr.Rp:.10g}", f"{rcr.C:.10g}", f"{rcr.Rd:.10g}",
                    f"0.0 {rcr.Pd:.10g}", f"1.0 {rcr.Pd:.10g}"]
     path.write_text("\n".join(blocks) + "\n")
+    return path
+
+
+def write_cort(path, conditions: Mapping[str, Coronary]) -> Path:
+    """SimVascular's `cort.dat`: per face, the constants of its coronary model's equation, then its
+    intramyocardial pressure, respread over its period and scaled.
+
+    Ported from SimVascular's `sv4guiROMSimulationUtils::CreateCORTFileContent`, with dQ/dt and
+    dP/dt at the start of 0 and 100. Every block opens with the file's first line, the most
+    pressure points of any face, since svromutils finds the blocks by that line. Values are written
+    in full: svromutils recovers the resistances and compliances from the constants and refuses
+    them if they disagree.
+    """
+    path = Path(path)
+    count = str(max(len(coronary.time) for coronary in conditions.values()))
+    lines = [count]
+    for name, c in conditions.items():
+        q0 = c.Ra + c.Ram + c.Rv
+        q1 = c.Ra * c.Ca * (c.Ram + c.Rv) + c.Cim * (c.Ra + c.Ram) * c.Rv
+        q2 = c.Ca * c.Cim * c.Ra * c.Ram * c.Rv
+        p1 = c.Ram * c.Ca + c.Rv * (c.Ca + c.Cim)
+        p2 = c.Ca * c.Cim * c.Ram * c.Rv
+        b1 = c.Cim * c.Rv
+        lines += [count, name] + [f"{value:.17g}" for value in (q0, q1, q2, 1.0, p1, p2, 0.0, b1, 0.0, 0.0, 100.0)]
+        time_factor = c.pim_period / c.time[-1] if c.pim_period > 0 else 1.0
+        scaling = c.pim_scaling or 1.0
+        lines += [f"{time_factor * t:.17g} {scaling * p:.17g}" for t, p in zip(c.time, c.pressure)]
+    path.write_text("\n".join(lines) + "\n")
     return path
 
 
