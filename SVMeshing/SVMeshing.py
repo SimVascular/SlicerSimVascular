@@ -346,12 +346,17 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._onParameterNodeModified()
 
     def onSVHomeParameterNodeModified(self, caller=None, event=None) -> None:
-        """Limits the model and mesh selectors to the active project's models and meshes."""
+        """Limits the model and mesh selectors to the active project's models and meshes, selecting
+        the first model as input if none is and no mesh is selected."""
         projectItemID = slicer.util.getModuleLogic("SVHome").get_active_project_item_id()
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         projectID = shNode.GetItemAttribute(projectItemID, "SVProjectID") if projectItemID else ""
-        self.ui.inputModelSelector.addAttribute("vtkMRMLModelNode", "SVModeling", projectID)
+        comboBox = self.ui.inputModelSelector
+        comboBox.addAttribute("vtkMRMLModelNode", "SVModeling", projectID)
         self.ui.meshSelector.addAttribute("vtkMRMLModelNode", MESH_ATTRIBUTE, projectID)
+        p = self._parameterNode
+        if p and p.mesh is None and comboBox.currentNode() is None and comboBox.nodeCount():
+            p.inputModel = comboBox.nodeFromIndex(0)
 
     def _meshType(self) -> str:
         """The selected mesh type. One no longer offered, such as SegmentMesher's Cleaver in a
@@ -491,7 +496,8 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _loadMeshSettings(self, meshNode) -> None:
         """Sets the panel to the mesh type, input and options meshNode was made with. A mesh's
-        local edge sizes and spheres are written to its model, where the tables edit them."""
+        local edge sizes and spheres are written to its model, where the tables edit them. A mesh
+        saved without an edge size, such as a legacy one, gets its model's estimate."""
         p = self._parameterNode
         meshType, options = self.logic.get_mesh_options(meshNode)
         sourceNode = meshNode.GetNodeReference("SVMeshingSource")
@@ -503,8 +509,14 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             p.inputSegmentation = sourceNode
         p.meshName = self.logic.mesh_name(meshNode)
 
+        if options is not None and options.global_edge_size > 0:
+            self._setGlobalEdgeSize(options.global_edge_size, _("Saved with the mesh {name}").format(name=p.meshName))
+        elif isinstance(sourceNode, vtkMRMLModelNode):
+            self._setGlobalEdgeSize(
+                self.logic.estimate_edge_size(sourceNode), _("Estimated from the model {name}").format(name=sourceNode.GetName())
+            )
+
         if isinstance(options, TetGenMeshingOptions):
-            p.globalEdgeSize = options.global_edge_size
             p.surfaceMeshing = options.surface_meshing
             p.volumeMeshing = options.volume_meshing
             p.fastMeshing = options.fast_meshing
@@ -531,14 +543,13 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 self._populateFaceSizeTable()
                 self._populateSphereTable()
         elif isinstance(options, SegmentMesherOptions):
-            p.globalEdgeSize = options.global_edge_size
             p.smTetGenRatio = options.tetgen_ratio
             p.smTetGenAngle = options.tetgen_angle
             p.smTetGenAdditional = options.tetgen_additional
 
     def _onInputModelChanged(self, modelNode) -> None:
-        """Fills in the tables, the name of a new mesh and, if unset, the edge size for a newly
-        selected model."""
+        """Fills in the tables, the name of a new mesh and the estimated edge size for a newly
+        selected model. A selected mesh's own edge size is set after this (see _loadMeshSettings)."""
         self._observedModelNode = modelNode
         self._populateFaceSizeTable()
         self._populateSphereTable()
@@ -547,8 +558,16 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             return
         if self._parameterNode.mesh is None:
             self._parameterNode.meshName = modelNode.GetName()
-        if not self._parameterNode.globalEdgeSize > 0:
-            self._parameterNode.globalEdgeSize = self.logic.estimate_edge_size(modelNode)
+        self._setGlobalEdgeSize(
+            self.logic.estimate_edge_size(modelNode), _("Estimated from the model {name}").format(name=modelNode.GetName())
+        )
+
+    def _setGlobalEdgeSize(self, size: float, source: str) -> None:
+        """Sets the global max edge size, noting in its tooltip where the value came from."""
+        self._parameterNode.globalEdgeSize = size
+        self.ui.globalEdgeSizeSpinBox.toolTip = (
+            _("The largest edge length of the mesh, in the model's units (mm).") + "\n" + f"{source}: {size:.4g}"
+        )
 
     def onBoundaryLayerToggled(self, checked: bool) -> None:
         if self._parameterNode:
@@ -558,9 +577,14 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         p = self._parameterNode
         if self._meshType() == MESH_TYPE_SV_TETGEN:
             if p.inputModel:
-                p.globalEdgeSize = self.logic.estimate_edge_size(p.inputModel)
+                self._setGlobalEdgeSize(
+                    self.logic.estimate_edge_size(p.inputModel), _("Estimated from the model {name}").format(name=p.inputModel.GetName())
+                )
         elif p.inputSegmentation:
-            p.globalEdgeSize = self.logic.estimate_segment_edge_size(p.inputSegmentation, self._selectedSegmentIDs())
+            self._setGlobalEdgeSize(
+                self.logic.estimate_segment_edge_size(p.inputSegmentation, self._selectedSegmentIDs()),
+                _("Estimated from the selected segments"),
+            )
 
     def onCreateModelFromSegment(self) -> None:
         """Creates an SVModeling model from the selected segment and selects it as the input."""
@@ -568,7 +592,6 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         segmentIDs = self._selectedSegmentIDs()
         with slicer.util.tryWithErrorDisplay(_("Failed to create a model from the segment."), waitCursor=True):
             modelNode = self.logic.create_model_from_segment(p.inputSegmentation, segmentIDs[0], p.faceFeatureAngle)
-            p.globalEdgeSize = 0.0  # re-estimated for the new model
             p.inputModel = modelNode
             faces = getModelFaceSettings(modelNode)
             self.ui.meshInfoLabel.text = _("Created model {name} with {walls} wall and {caps} cap faces.").format(
@@ -805,9 +828,9 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
 
     @staticmethod
     def estimate_edge_size(modelNode) -> float:
-        """A starting global max edge size for modelNode: a fifth of the equivalent radius,
-        sqrt(area / pi), of its smallest cap, or 2% of its bounding box diagonal if it has no
-        faces typed cap."""
+        """A starting global max edge size for modelNode: the equivalent radius, sqrt(area / pi),
+        of its smallest cap divided by 2.5, or 2% of its bounding box diagonal if it has no faces
+        typed cap."""
         surface = modelNode.GetPolyData()
         faceTypes = json.loads(modelNode.GetAttribute("SVModeling.FaceTypes") or "{}")
         capIDs = [int(faceID) for faceID, faceType in faceTypes.items() if faceType == "cap"]
@@ -822,7 +845,7 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
             capAreas = [areas[faceIDs == capID].sum() for capID in capIDs]
             capAreas = [area for area in capAreas if area > 0]
             if capAreas:
-                return round(math.sqrt(min(capAreas) / math.pi) / 5, 4)
+                return round(math.sqrt(min(capAreas) / math.pi) / 2.5, 4)
         bounds = [0.0] * 6
         modelNode.GetRASBounds(bounds)
         return round(math.dist(bounds[0::2], bounds[1::2]) / 50, 4)
@@ -1653,7 +1676,7 @@ class SVMeshingTest(ScriptedLoadableModuleTest):
         run again with the same name."""
         modelNode = self._cylinderModel()
         logic = SVMeshingLogic()
-        self.assertAlmostEqual(logic.estimate_edge_size(modelNode), 0.2, places=2)
+        self.assertAlmostEqual(logic.estimate_edge_size(modelNode), 0.4, places=2)
         surfaceNode, volumeNode = logic.create_mesh(modelNode, TetGenMeshingOptions(global_edge_size=0.3), "cylinder")
         self.assertIsNotNone(volumeNode)
         self.assertEqual(surfaceNode.GetName(), "cylinder surface")
