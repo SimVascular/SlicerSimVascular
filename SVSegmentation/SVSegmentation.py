@@ -841,7 +841,7 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._setResliceLayoutActive(bool(groupItemID))
         self._updateReslice()
         self.ui.loftingParametersPushButton.enabled = bool(groupItemID)
-        self._syncLoftingPreviewCheckBox(groupItemID)
+        self._observeLoftPreview()
         self._updateLoftPreview()
         if groupItemID:
             self.logic.undo_history(groupItemID).reset()
@@ -849,20 +849,24 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._updateUndoRedoButtonStates()
 
     def _updateContourVisibility(self, groupItemID: int) -> None:
-        """Shows the selected contour group's folder and hides every other group's folder. The contour
-        nodes themselves are kept visible."""
-        for contourNode in slicer.util.getNodesByClass("vtkMRMLMarkupsNode") + slicer.util.getNodesByClass("vtkMRMLModelNode"):
-            displayNode = contourNode.GetDisplayNode()
-            if contourNode.GetAttribute("SVContour") == "1" and displayNode is not None:
-                displayNode.SetVisibility(True)
+        """Shows the selected contour group's folder and contour nodes, and leaves every other group
+        as it is.
+
+        Other groups are deliberately not hidden: segmenting a branch at a junction means checking
+        its first contours against the parent vessel's contours and lofted surface, and the lofts
+        live under their group's folder, so hiding a folder hides its preview with it. Hiding each
+        other group's contour nodes instead was rejected, since getting them back would then mean
+        toggling every node. A whole group is hidden with its folder's eye icon in
+        segmentationSHTreeViewSelector, which the next selection of another group leaves alone."""
+        if not groupItemID:
+            return
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        for contourNode in find_group_contour_nodes(shNode.GetItemName(groupItemID)):
+            displayNode = contourNode.GetDisplayNode()
+            if displayNode is not None:
+                displayNode.SetVisibility(True)
         folderPlugin = slicer.qSlicerSubjectHierarchyPluginHandler.instance().pluginByName("Folder")
-        itemIDs = vtk.vtkIdList()
-        shNode.GetItemChildren(shNode.GetSceneItemID(), itemIDs, True)
-        for i in range(itemIDs.GetNumberOfIds()):
-            itemID = itemIDs.GetId(i)
-            if shNode.GetItemAttribute(itemID, "SVContourGroup") == "1":
-                folderPlugin.setDisplayVisibility(itemID, itemID == groupItemID)
+        folderPlugin.setDisplayVisibility(groupItemID, True)
 
     def _updateContourGroupTreeRoot(self, groupItemID: int) -> None:
         """Roots contourGroupSHTreeView at the selected contour group's folder so it shows only that
@@ -911,7 +915,17 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             itemID = shNode.GetItemParent(itemID)
 
     def onLoftingPreviewToggled(self, checked: bool) -> None:
-        self._updateLoftPreview()
+        """Shows or hides the selected group's lofted preview, and only that group's: the other
+        groups' previews stay as they were (see _updateLoftPreview)."""
+        if checked:
+            self._updateLoftPreview()
+            return
+        groupItemID = self._currentContourGroup()
+        loftNode = self._groupLoftNode(groupItemID)
+        displayNode = loftNode.GetDisplayNode() if loftNode is not None else None
+        if displayNode is not None:
+            displayNode.SetVisibility(False)
+            displayNode.SetVisibility2D(False)
 
     def onLoftingParametersButtonClicked(self) -> None:
         """Edits the selected contour group's lofting parameters, then re-lofts the preview with them."""
@@ -923,38 +937,57 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic.set_lofting_parameters(groupItemID, parameters)
         self._updateLoftPreview()
 
-    def _syncLoftingPreviewCheckBox(self, groupItemID: int) -> None:
-        """If the selected contour group has not already been lofted, the preview
-        checkbox should be toggled off by default (if currently checked when the group is selected)."""
+    @staticmethod
+    def _groupLoftNode(groupItemID: int) -> "slicer.vtkMRMLModelNode | None":
+        """The contour group's lofted preview, or None if no group is given or it was never lofted."""
+        if not groupItemID:
+            return None
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        groupName = shNode.GetItemName(groupItemID) if groupItemID else None
-        alreadyLofted = groupName is not None and find_group_loft_node(groupName) is not None
-        wasBlocked = self.ui.loftingPreviewCheckBox.blockSignals(True)
-        self.ui.loftingPreviewCheckBox.checked = alreadyLofted and self.ui.loftingPreviewCheckBox.checked
-        self.ui.loftingPreviewCheckBox.blockSignals(wasBlocked)
+        return find_group_loft_node(shNode.GetItemName(groupItemID))
+
+    def _observeLoftPreview(self) -> None:
+        """Keeps Lofting preview in step with the selected group's lofted preview, so hiding it with
+        its eye icon unchecks the box. Without that, the box would stay checked and the next contour
+        edit would re-loft the surface and show it again."""
+        self.removeObservers(self._syncLoftingPreviewCheckBox)
+        loftNode = self._groupLoftNode(self._currentContourGroup())
+        displayNode = loftNode.GetDisplayNode() if loftNode is not None else None
+        if displayNode is not None:
+            self.addObserver(displayNode, vtk.vtkCommand.ModifiedEvent, self._syncLoftingPreviewCheckBox)
+        self._syncLoftingPreviewCheckBox()
+
+    def _syncLoftingPreviewCheckBox(self, caller=None, event=None) -> None:
+        """Reflects whether the selected group's lofted preview is shown in loftingPreviewCheckBox,
+        without re-triggering onLoftingPreviewToggled. A group never lofted starts unchecked; other
+        groups' previews have no bearing on it."""
+        loftNode = self._groupLoftNode(self._currentContourGroup())
+        displayNode = loftNode.GetDisplayNode() if loftNode is not None else None
+        checkBox = self.ui.loftingPreviewCheckBox
+        wasBlocked = checkBox.blockSignals(True)
+        checkBox.checked = displayNode is not None and bool(displayNode.GetVisibility())
+        checkBox.blockSignals(wasBlocked)
 
     def _updateLoftPreview(self) -> None:
-        """Lofts the selected contour group's surface when Lofting preview is checked, and leaves only
-        that group's preview visible. unchecking hides every lofted surface in the scene. Also shows
-        in loftModelStatusLabel whether the selected group has a lofted model.
+        """Re-lofts the selected contour group's surface while Lofting preview is checked, and shows
+        in loftModelStatusLabel whether the group has a lofted model.
+
+        Only the selected group's preview is touched. The others are left showing, so the first
+        contours of a branch can be checked against its parent vessel's surface at the junction;
+        each group's preview is hidden with Lofting preview while it is selected, or with its eye
+        icon.
 
         Contour edits re-loft through _recordContourEdit and _restoreContours, so a drag re-lofts
         once on release."""
-        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         groupItemID = self._currentContourGroup()
-        showPreview = self.ui.loftingPreviewCheckBox.checked
-        if groupItemID and showPreview:
+        lofting = groupItemID and self.ui.loftingPreviewCheckBox.checked
+        if lofting:
             self.logic.loft_contour_group(groupItemID)
-        selectedGroupName = shNode.GetItemName(groupItemID) if groupItemID else None
-        for loftNode in slicer.util.getNodesByClass("vtkMRMLModelNode"):
-            if loftNode.GetAttribute("SVLoftPreview") != "1":
-                continue
-            displayNode = loftNode.GetDisplayNode()
-            if displayNode is not None:
-                node_visible = showPreview and loftNode.GetAttribute("SVSegmentation.ContourGroupName") == selectedGroupName
-                displayNode.SetVisibility(node_visible)
-                displayNode.SetVisibility2D(node_visible)
-        loftNode = find_group_loft_node(selectedGroupName) if groupItemID else None
+        loftNode = self._groupLoftNode(groupItemID)
+        if lofting and loftNode is not None:
+            # The first loft of a group creates its node, which had nothing to observe until now. Not
+            # re-synced while there is no node: a group with fewer than two contours lofts nothing,
+            # and the box must stay checked so its preview appears once the second contour is placed.
+            self._observeLoftPreview()
         if not groupItemID:
             self.ui.loftModelStatusLabel.text = ""
         elif loftNode is None:

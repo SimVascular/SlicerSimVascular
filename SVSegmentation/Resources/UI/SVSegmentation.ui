@@ -131,6 +131,9 @@
        <property name="layoutDirection">
         <enum>Qt::LeftToRight</enum>
        </property>
+       <property name="toolTip">
+        <string>Loft the selected contour group into a surface and show it. Each group keeps its own preview: other groups' previews stay shown when another group is selected.</string>
+       </property>
        <property name="text">
         <string>Lofting preview</string>
        </property>
