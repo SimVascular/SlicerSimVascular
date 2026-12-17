@@ -671,6 +671,12 @@
       </item>
       <item>
        <widget class="QTableWidget" name="sphereTableWidget">
+        <property name="toolTip">
+         <string>Select a sphere to move and scale it with the box in the views.</string>
+        </property>
+        <property name="selectionMode">
+         <enum>QAbstractItemView::SingleSelection</enum>
+        </property>
         <property name="selectionBehavior">
          <enum>QAbstractItemView::SelectRows</enum>
         </property>
