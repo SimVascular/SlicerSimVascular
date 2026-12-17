@@ -356,6 +356,9 @@ class SVSegmentationWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         # Make sure parameter node exists and observed
         self.initializeParameterNode()
         self._registerShortcuts()
+        # The project's image may have been replaced in another module, e.g. by a drop in the data tree
+        currentVolume = self._currentInputVolume()
+        self._populateInputVolumeSelector(selectNodeID=currentVolume.GetID() if currentVolume else None)
 
         # The reslice layout only makes sense once a contour group (and its path) is selected;
         # otherwise leave the layout as-is.
