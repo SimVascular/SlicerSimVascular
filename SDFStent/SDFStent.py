@@ -520,6 +520,10 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             stentLengthAtStart = float(self.ui.stentLengthSpinBox.value)
             restartParametersAtStart = self._currentRestartParameters()
             cancelledByUser = False
+            # Set where the deployment goes on in a worker of the page after this method returns:
+            # it is then _onDeploymentFinished that ends it, and not the finally below, which
+            # would turn Cancel back into Update while the worker is still running.
+            continuesInWorker = False
             try:
                 self._ensureSvmorphInstalled()
                 centerPointMarkupNode = self.ui.startPointPlaceWidget.currentNode()
@@ -546,6 +550,7 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                         onFinished=lambda error: self._onDeploymentFinished(
                             error, targetRadiusAtStart, startRadiusAtStart, stentLengthAtStart,
                             restartParametersAtStart, centerPointPositionAtStart))
+                    continuesInWorker = True
                     return
 
                 self.logic.process(processMessageCallback=self._handleProcessMessage)
@@ -563,11 +568,12 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 self._setStatus(_("Failed"))
                 raise
             finally:
-                self._isProcessing = False
-                self._checkCanApply()
-                if not cancelledByUser:
-                    self._restartIfInputsChanged(targetRadiusAtStart, startRadiusAtStart, stentLengthAtStart,
-                                                 restartParametersAtStart, centerPointPositionAtStart)
+                if not continuesInWorker:
+                    self._isProcessing = False
+                    self._checkCanApply()
+                    if not cancelledByUser:
+                        self._restartIfInputsChanged(targetRadiusAtStart, startRadiusAtStart, stentLengthAtStart,
+                                                     restartParametersAtStart, centerPointPositionAtStart)
 
 
     def _onDeploymentFinished(self, error, targetRadiusAtStart, startRadiusAtStart, stentLengthAtStart,
