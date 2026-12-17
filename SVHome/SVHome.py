@@ -1007,9 +1007,20 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
         there, since a project has one image. A .vti is read with the .vti.hdr beside it, if any,
         and other formats by Slicer. The old volume is removed once the new one has loaded.
         scaleFactor scales the image's origin and spacing, for unit conversion."""
-        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        oldVolumes = self.list_project_volumes(shNode.GetItemParent(imagesFolderItemID))
         volumeNode = self.read_image(filePath, filePath.with_name(filePath.name + ".hdr"))
+        volumeNode.SetName(name)
+        self.set_image(volumeNode, imagesFolderItemID, scaleFactor)
+        return volumeNode
+
+    def set_image(
+        self, volumeNode: vtkMRMLScalarVolumeNode, imagesFolderItemID: int, scaleFactor: float = 1.0
+    ) -> None:
+        """Makes volumeNode the image of imagesFolderItemID's project, removing the volume there, since a
+        project has one image. scaleFactor scales the image's origin and spacing, for unit conversion."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        oldVolumes = [
+            v for v in self.list_project_volumes(shNode.GetItemParent(imagesFolderItemID)) if v is not volumeNode
+        ]
         if scaleFactor != 1.0:
             ijkToRAS = vtk.vtkMatrix4x4()
             volumeNode.GetIJKToRASMatrix(ijkToRAS)
@@ -1022,10 +1033,8 @@ class SVHomeLogic(ScriptedLoadableModuleLogic):
             volumeNode.RemoveAttribute("SVImageFile")
         for oldVolume in oldVolumes:
             slicer.mrmlScene.RemoveNode(oldVolume)
-        volumeNode.SetName(name)
-        shNode.CreateItem(imagesFolderItemID, volumeNode)
+        shNode.SetItemParent(shNode.GetItemByDataNode(volumeNode), imagesFolderItemID)
         slicer.util.setSliceViewerLayers(background=volumeNode, fit=True)
-        return volumeNode
 
     def _load_image_folder(self, folder_dir: Path, shNode, imagesFolderItemID) -> vtkMRMLScalarVolumeNode | None:
         """Loads the Images folder. If Images/image_information.xml

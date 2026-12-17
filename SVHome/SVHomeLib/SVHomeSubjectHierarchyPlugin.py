@@ -100,6 +100,36 @@ class SVHomeSubjectHierarchyPlugin(AbstractScriptedSubjectHierarchyPlugin):
         with slicer.util.tryWithErrorDisplay(f"Failed to load {filePath.name}.", waitCursor=True):
             slicer.util.getModuleLogic("SVHome").add_image(filePath, folderItemID, name, scaleFactor)
 
+    # Dropping a volume onto a project's Images folder
+
+    def canReparentItemInsideSubjectHierarchy(self, itemID, parentItemID):
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        node = shNode.GetItemDataNode(itemID)
+        projectItemID = self._svHomeProjectItemID(parentItemID)
+        isImagesFolder = (
+            projectItemID is not None
+            and shNode.GetItemParent(itemID) != parentItemID
+            and shNode.GetItemParent(parentItemID) == projectItemID
+            and shNode.GetItemName(parentItemID) == "Images"
+        )
+        return 1.0 if isImagesFolder and node is not None and node.IsA("vtkMRMLScalarVolumeNode") else 0.0
+
+    def reparentItemInsideSubjectHierarchy(self, itemID, parentItemID):
+        """Makes the dropped volume the project's image, replacing the one there if the user confirms."""
+        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+        volumeNode = shNode.GetItemDataNode(itemID)
+        logic = slicer.util.getModuleLogic("SVHome")
+        oldVolumes = [v for v in logic.list_project_volumes(shNode.GetItemParent(parentItemID)) if v is not volumeNode]
+        if oldVolumes and not slicer.util.confirmYesNoDisplay(
+            f"Replace the project image '{oldVolumes[0].GetName()}' with '{volumeNode.GetName()}'?",
+            windowTitle="Replace Image",
+        ):
+            return False
+        scaleFactor = self._askImageScaleFactor()
+        with slicer.util.tryWithErrorDisplay(f"Failed to set {volumeNode.GetName()} as the project image."):
+            logic.set_image(volumeNode, parentItemID, scaleFactor)
+        return True
+
     @staticmethod
     def _askImageScaleFactor() -> float:
         """Asks whether to scale the image, and by what factor. Returns 1 if not."""
