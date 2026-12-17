@@ -20,7 +20,7 @@ Simulate stent deployment using SDFStent algorithm (provided by [svMorph](https:
 ![](SDFStentCenterPoint.jpg)
 
 - Click the `Update` button to expand the vessel (deploy the stent). The generated expanded vessel model should be visible in about 10-20 seconds. First time it may take a few minutes to download require Python packages.
-- Click the checkbox on the `Update` button to make the model update automatically whenever any parameter is changed.
+- Click the checkbox on the `Update` button to make the model update automatically whenever any parameter is changed. The checkbox is saved with the scene: a scene saved with it on opens with it on, and the stent then follows the center point as soon as it is moved (nothing is deployed just for opening the scene).
 - Increase and decrease the `Stent target radius` and other parameters. The generated mesh will be updated accordingly.
 
 ![](SDFStentAutoUpdate.jpg)
