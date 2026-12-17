@@ -477,14 +477,18 @@ class SVModelingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onSVHomeParameterNodeModified(self, caller=None, event=None) -> None:
         """Called when the active SimVascular project changes. Limits inputModelSelector to model nodes
-        whose SVModeling attribute is the active project's SVProjectID (see set_model_project). Models
-        created from the selector get the same attribute. The Trim tab's path combo boxes list the
-        project's paths."""
+        whose SVModeling attribute is the active project's SVProjectID (see set_model_project), selecting
+        the first if none is. Models created from the selector get the same attribute. The Trim tab's
+        path combo boxes list the project's paths."""
         svHomeLogic = slicer.util.getModuleLogic("SVHome")
         projectItemID = svHomeLogic.get_active_project_item_id()
         shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
         projectID = shNode.GetItemAttribute(projectItemID, "SVProjectID") if projectItemID else ""
-        self.ui.inputModelSelector.addAttribute("vtkMRMLModelNode", "SVModeling", projectID)
+        comboBox = self.ui.inputModelSelector
+        comboBox.addAttribute("vtkMRMLModelNode", "SVModeling", projectID)
+        # Nodes are being removed while the scene closes.
+        if not slicer.mrmlScene.IsClosing() and comboBox.currentNode() is None and comboBox.nodeCount():
+            comboBox.setCurrentNode(comboBox.nodeFromIndex(0))
 
         pathNodes = svHomeLogic.list_project_paths(projectItemID) if projectItemID else []
         for comboBox in (self.ui.selectPathByPlaneComboBox, self.ui.selectPathByBoxComboBox):
