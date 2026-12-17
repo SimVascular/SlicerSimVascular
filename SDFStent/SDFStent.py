@@ -190,6 +190,10 @@ class SDFStentParameterNode:
     computeOutputModelArrays: bool = False
     saveStep: Annotated[float, WithinRange(0.0001, 100.0)] = 1.0
     preserveTemporaryFiles: bool = False
+    # Deploy again whenever an input changes: the check box in the Update button. Kept here, and
+    # not only in the button, so that it is saved with the scene: a scene saved with it on opens
+    # ready to be tried, and the stent follows the center point as soon as it is dragged.
+    autoUpdate: bool = False
     outputMeshFileName: str = "deployed_surface.vtp"
     outputCenterlineFileName: str = "deployed_centerline.vtp"
     outputSurfaceModel: Optional[vtkMRMLModelNode] = None
@@ -210,6 +214,13 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._centerPointMarkupNode = None
         self._isProcessing = False
         self._svmorphEnsured = False
+        # While a scene is being loaded the selectors do not write into the parameter node, see
+        # onSceneStartImport
+        self._sceneImportInProgress = False
+        # The center point node this panel made because there was none, see _onSceneImportSettled
+        self._createdCenterPointMarkupNode = None
+        # While the panel is set from the parameter node nothing is deployed, see _autoUpdateIfEnabled
+        self._settingUpPanel = False
 
     def setup(self) -> None:
         ScriptedLoadableModuleWidget.setup(self)
@@ -222,6 +233,8 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartCloseEvent, self.onSceneStartClose)
         self.addObserver(slicer.mrmlScene, slicer.mrmlScene.EndCloseEvent, self.onSceneEndClose)
+        self.addObserver(slicer.mrmlScene, slicer.mrmlScene.StartImportEvent, self.onSceneStartImport)
+        self.addObserver(slicer.mrmlScene, slicer.mrmlScene.EndImportEvent, self.onSceneEndImport)
 
         self.ui.updateButton.clicked.connect(self.onApplyButton)
         self.ui.updateButton.checkBoxToggled.connect(self._onUpdateButtonToggled)
@@ -268,7 +281,60 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if self.parent.isEntered:
             self.initializeParameterNode()
 
+    def onSceneStartImport(self, caller, event) -> None:
+        """A scene that is loaded brings this module's parameter node with it, naming the vessel,
+        the centerline and the center point it was saved with. The selectors of the panel that
+        are not bound to the parameter node in the .ui file write what they show into it, and
+        while the nodes arrive they show whatever came first: a selector without a "None" entry
+        makes the first node it can list its current one. That went into the parameter node over
+        what the scene had saved - the straight stent model in the place of the centerline, with
+        Update then disabled, since that model is no centerline. So until the scene is in, the
+        selectors are not listened to, and afterwards they are set from the parameter node
+        (_onSceneImportSettled)."""
+        self._sceneImportInProgress = True
+
+    def onSceneEndImport(self, caller, event) -> None:
+        # Not yet: the selectors list the new nodes when the scene ends its batch processing, which
+        # is after this event, and what they select then must not be listened to either
+        qt.QTimer.singleShot(0, self._onSceneImportSettled)
+
+    def _onSceneImportSettled(self) -> None:
+        if not self._sceneImportInProgress:
+            return
+        # Nothing here is a change of the inputs, so nothing is deployed for it (_autoUpdateIfEnabled)
+        self._settingUpPanel = True
+        try:
+            # This panel, while it is open, makes itself a center point node in a scene that has
+            # none - an empty scene at startup, or one just closed to load a scene file. The scene
+            # that followed brought its own, and the empty one would be left beside it under the
+            # same name. It goes while the selectors are still not listened to, since a selector
+            # reports a change of its current node also when another node leaves its list. The one
+            # selector that is bound in the .ui file is listened to regardless, hence the check
+            # that the parameter node still names what the scene saved.
+            parameterNode = self.logic.getParameterNode()
+            centerPointMarkupNode = parameterNode.centerPointMarkup
+            createdNode = self._createdCenterPointMarkupNode
+            self._createdCenterPointMarkupNode = None
+            if (createdNode and createdNode.GetScene() and createdNode.GetNumberOfControlPoints() == 0
+                    and createdNode != centerPointMarkupNode):
+                slicer.mrmlScene.RemoveNode(createdNode)
+                if parameterNode.centerPointMarkup != centerPointMarkupNode:
+                    parameterNode.centerPointMarkup = centerPointMarkupNode
+            self._sceneImportInProgress = False
+            if self.parent.isEntered:
+                self._setPanelFromParameterNode()
+        finally:
+            self._sceneImportInProgress = False
+            self._settingUpPanel = False
+
     def initializeParameterNode(self) -> None:
+        self._settingUpPanel = True
+        try:
+            self._setPanelFromParameterNode()
+        finally:
+            self._settingUpPanel = False
+
+    def _setPanelFromParameterNode(self) -> None:
         self.setParameterNode(self.logic.getParameterNode())
 
         if not self._parameterNode.inputVesselSegmentation:
@@ -276,8 +342,19 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             if firstSegmentationNode:
                 self._parameterNode.inputVesselSegmentation = firstSegmentationNode
 
-        if not self.ui.inputSurfaceSelector.currentNode() and self._parameterNode.inputVesselSegmentation:
-            self.ui.inputSurfaceSelector.setCurrentNode(self._parameterNode.inputVesselSegmentation)
+        # The parameter node is what a scene saves, so the selector follows it wherever the two
+        # differ, not only while it shows nothing: after a scene is loaded it shows the first node
+        # that arrived. The segment is read before the node is set, because setting the node
+        # writes the selector's segment - none yet, or the first one - into the parameter node.
+        inputVesselSegmentation = self._parameterNode.inputVesselSegmentation
+        inputVesselSegmentId = self._parameterNode.inputVesselSegmentId
+        if inputVesselSegmentation and self.ui.inputSurfaceSelector.currentNode() != inputVesselSegmentation:
+            self.ui.inputSurfaceSelector.setCurrentNode(inputVesselSegmentation)
+        if (inputVesselSegmentation and inputVesselSegmentId
+                and inputVesselSegmentation.GetSegmentation()
+                and inputVesselSegmentation.GetSegmentation().GetSegment(inputVesselSegmentId)
+                and self.ui.inputSurfaceSelector.currentSegmentID() != inputVesselSegmentId):
+            self.ui.inputSurfaceSelector.setCurrentSegmentID(inputVesselSegmentId)
 
         if self.ui.inputSurfaceSelector.currentNode() and not self.ui.inputSurfaceSelector.currentSegmentID():
             segmentation = self.ui.inputSurfaceSelector.currentNode().GetSegmentation()
@@ -298,16 +375,16 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.onSnapshotToggleChanged(self.ui.enableSnapshotsCheckBox.checked)
 
     def _onInputSurfaceChanged(self, *unused) -> None:
-        if self._parameterNode:
+        if self._parameterNode and not self._sceneImportInProgress:
             self._parameterNode.inputVesselSegmentation = self.ui.inputSurfaceSelector.currentNode()
             self._parameterNode.inputVesselSegmentId = self.ui.inputSurfaceSelector.currentSegmentID() or ""
 
     def _onInputCenterlineNodeChanged(self, node: vtkMRMLNode | None) -> None:
-        if self._parameterNode:
+        if self._parameterNode and not self._sceneImportInProgress:
             self._parameterNode.inputCenterlineCurve = node
 
     def _onCenterPointMarkupSelectorChanged(self, node: vtkMRMLNode | None) -> None:
-        if not self._parameterNode:
+        if not self._parameterNode or self._sceneImportInProgress:
             return
         centerPointMarkupNode = node if (node and node.IsA("vtkMRMLMarkupsFiducialNode")) else None
         self._parameterNode.centerPointMarkup = centerPointMarkupNode
@@ -320,7 +397,7 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self._setCenterPointMarkupNode(None)
 
     def _ensureCenterPointMarkupNode(self) -> vtkMRMLMarkupsFiducialNode | None:
-        if not self._parameterNode or slicer.mrmlScene.IsClosing():
+        if not self._parameterNode or slicer.mrmlScene.IsClosing() or self._sceneImportInProgress:
             return None
 
         centerPointMarkupNode = self._parameterNode.centerPointMarkup
@@ -328,6 +405,7 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if (not centerPointMarkupNode) or (centerPointMarkupNode.GetScene() is None):
             centerPointMarkupNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsFiducialNode", "CenterPoint")
             self._parameterNode.centerPointMarkup = centerPointMarkupNode
+            self._createdCenterPointMarkupNode = centerPointMarkupNode
 
         self._configureCenterPointMarkupNode(centerPointMarkupNode)
         if self.ui.startPointPlaceWidget.currentNode() != centerPointMarkupNode:
@@ -361,14 +439,42 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._autoUpdateIfEnabled()
 
     def _onParameterNodeModified(self, caller=None, event=None) -> None:
+        self._updateAutoUpdateCheckBox()
         self._checkCanApply()
         self._autoUpdateIfEnabled()
 
     def _onUpdateButtonToggled(self, checked: bool) -> None:
-        if checked:
+        if self._parameterNode and self._parameterNode.autoUpdate != bool(checked):
+            # Deploys through _onParameterNodeModified, as a change of any other parameter does.
+            # Deploying here as well would deploy twice where the deployment blocks.
+            self._parameterNode.autoUpdate = bool(checked)
+        elif checked:
             self._autoUpdateIfEnabled()
 
+    def _updateAutoUpdateCheckBox(self) -> None:
+        """The check box of the Update button shows the autoUpdate parameter. It is set here and
+        not through the binding of the .ui file, which knows check boxes and checkable buttons
+        but not the check box that this button carries beside its own action."""
+        if not self._parameterNode:
+            return
+        checkState = qt.Qt.Checked if self._parameterNode.autoUpdate else qt.Qt.Unchecked
+        if self.ui.updateButton.checkState != checkState:
+            # The button reports this as it reports a press of its check box, which deploys
+            # (_onUpdateButtonToggled). Whoever changed the parameter decides that instead.
+            wasSettingUpPanel = self._settingUpPanel
+            self._settingUpPanel = True
+            try:
+                self.ui.updateButton.checkState = checkState
+            finally:
+                self._settingUpPanel = wasSettingUpPanel
+
     def _autoUpdateIfEnabled(self) -> None:
+        # Not while a scene is being loaded or the panel is set up from the parameter node: both
+        # change the parameter node and the selectors without anything having been asked for. A
+        # scene saved with auto-update on holds the stent that was deployed for it, and deploying
+        # it again on opening would only make its reader wait for what is already there.
+        if self._sceneImportInProgress or self._settingUpPanel:
+            return
         if self.ui.updateButton.checkState == qt.Qt.Checked and not self._isProcessing and self.ui.updateButton.enabled:
             self.onApplyButton()
 
@@ -381,6 +487,7 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self._parameterNodeGuiTag = self._parameterNode.connectGui(self.ui)
             # After every connection, which fills the list anew
             self._updateBackendChoices()
+            self._updateAutoUpdateCheckBox()
             self.addObserver(self._parameterNode, vtk.vtkCommand.ModifiedEvent, self._onParameterNodeModified)
             if self.ui.inputCenterlineSelector.currentNode() != self._parameterNode.inputCenterlineCurve:
                 self.ui.inputCenterlineSelector.setCurrentNode(self._parameterNode.inputCenterlineCurve)
