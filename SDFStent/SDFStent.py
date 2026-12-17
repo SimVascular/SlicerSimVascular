@@ -30,18 +30,21 @@ from slicer import vtkMRMLMarkupsCurveNode, vtkMRMLMarkupsFiducialNode, vtkMRMLM
 # versions of this module installed, are 0.1.2 by their metadata.
 SVMORPH_PIP_SPEC = "svmorph>=0.2.0"
 
-# What the panel calls each library svmorph can compute with, and what svmorph calls it.
-# "Automatic" leaves the choice to svmorph: Warp where it is installed and finds a CUDA GPU, and
-# JAX everywhere else.
+# What the panel calls each way svmorph can compute, and what the worker script calls it: a
+# library and where it runs, in one name (BACKEND_CHOICES in the worker script says what each asks
+# of svmorph, and why there is no separate setting for the device). "Automatic" leaves the choice
+# to svmorph: Warp where it is installed and finds a CUDA GPU, and its reference implementation
+# everywhere else - JAX, or NumPy where there is no JAX. "Warp" is Warp where Warp would run, a
+# GPU if it finds one; "Warp (CPU)" is its CPU kernels on a computer that has a GPU too.
 #
 # NumPy is here although svmorph.core.backend.BACKENDS of 0.2.0 is jax and warp alone: it is the
-# only one of the three that a browser (SlicerWeb) can load, and the one to compare the others
-# against. The panel lists it only where the installed svmorph has it (see
+# one a browser (SlicerWeb) can always load, and the one to compare the others against. The
+# panel lists it only where the installed svmorph has it (see
 # SDFStentWidget._updateBackendChoices), so it appears with the first svmorph that does. Selected
 # all the same - by a script, or by a scene saved where it could be - it is not an error: the
 # deployment is computed with svmorph's own choice, and the log says so (see choose_backend in
 # the worker script).
-SVMORPH_BACKENDS = {"Automatic": "auto", "JAX": "jax", "Warp": "warp", "NumPy": "numpy"}
+SVMORPH_BACKENDS = {"Automatic": "auto", "Warp": "warp", "Warp (CPU)": "warp-cpu", "JAX": "jax", "NumPy": "numpy"}
 
 # The backends of the svmorph that SVMORPH_PIP_SPEC installs. The panel lists these whatever is
 # installed, and before anything is: the first deployment installs an svmorph that has them.
@@ -179,12 +182,10 @@ class SDFStentParameterNode:
     # Axial semi-axis of the flattened half-ellipsoid capsule end caps, as a fraction of the
     # local stent radius (1.0 = spherical caps, svMorph's original pill shape)
     flattenedCapHeightFraction: Annotated[float, WithinRange(0.05, 1.0)] = 0.35
-    # The library svmorph computes with, one of SVMORPH_BACKENDS. The deployed shape is the same
-    # with all of them to about single precision; what differs is how long it takes.
+    # What svmorph computes with, one of SVMORPH_BACKENDS: the library, and for Warp whether it is
+    # kept off the GPU. The deployed shape is the same with all of them to about single precision;
+    # what differs is how long it takes.
     computeBackend: Annotated[str, Choice(list(SVMORPH_BACKENDS))] = "Automatic"
-    # Keep the computation off the GPU, whichever backend is selected: to see what a computer
-    # without one would do, or to leave the GPU to something else that is using it
-    forceCpu: bool = False
     enableSnapshots: bool = False
     verboseLogging: bool = False
     computeOutputModelArrays: bool = False
@@ -516,7 +517,8 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if not (hasattr(comboBox, "view") and hasattr(comboBox, "model")):
             return
         offeredBackends = self.logic.svmorphBackendNames() if self.logic else ()
-        for row, svmorphBackend in enumerate(SVMORPH_BACKENDS.values()):
+        for row, backendChoice in enumerate(SVMORPH_BACKENDS.values()):
+            svmorphBackend = SDFStentLogic.svmorphBackendOf(backendChoice)
             offered = (svmorphBackend == "auto" or svmorphBackend in SVMORPH_PIP_SPEC_BACKENDS
                        or svmorphBackend in offeredBackends)
             comboBox.view().setRowHidden(row, not offered)
@@ -600,14 +602,13 @@ class SDFStentWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def _currentRestartParameters(self) -> tuple | None:
         """What a deployment is compared against, besides the radii, the length and the center
         point, to tell whether it was overtaken by a change made while it ran: the flare, the cap
-        height, and the backend and its device - a run that finishes on the library that was chosen
+        height, and the backend - a run that finishes on the library or the device that was chosen
         before is not the run that was asked for, even though its shape is the same."""
         if not self._parameterNode:
             return None
         return (self.logic._flareParametersFromNode(self._parameterNode),
                 float(self._parameterNode.flattenedCapHeightFraction),
-                self._parameterNode.computeBackend,
-                bool(self._parameterNode.forceCpu))
+                self._parameterNode.computeBackend)
 
     def _setStatus(self, text: str) -> None:
         self.ui.statusLabel.text = text
@@ -916,13 +917,22 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
             pass
         return ()
 
-    def ensureSvmorphBackend(self, backendName: str, forceCpu: bool = False, logCallback=None) -> tuple:
-        """Have svmorph compute with *backendName* (a key of SVMORPH_BACKENDS) in this process, off
-        the GPU if *forceCpu*, installing the library that takes, and return what svmorph now
-        computes with: (svmorph's name for the backend, the device it was put on). choose_backend
-        in the worker script says what each of those is, and what happens to a backend the
-        installed svmorph does not have - in short, the deployment is computed with svmorph's own
-        choice and the log says so.
+    @staticmethod
+    def svmorphBackendOf(backendChoice: str) -> str:
+        """svmorph's name for the library that a backend choice computes with (a value of
+        SVMORPH_BACKENDS): "warp" for "warp-cpu", and the choice itself where it names no device.
+
+        Asked of the worker script, which is where a choice is taken apart: what the installed
+        svmorph offers and what has to be installed go by the library, and a second table of
+        which choice means which library would be one to keep in step with the first."""
+        return SDFStentLogic._workerScript().BACKEND_CHOICES.get(backendChoice, (backendChoice, None))[0]
+
+    def ensureSvmorphBackend(self, backendName: str, logCallback=None) -> tuple:
+        """Have svmorph compute with *backendName* (a key of SVMORPH_BACKENDS) in this process,
+        installing the library that takes, and return what svmorph now computes with: (svmorph's
+        name for the library, the device it was put on). choose_backend in the worker script says
+        what each of those is, and what happens to a backend the installed svmorph does not have -
+        in short, the deployment is computed with svmorph's own choice and the log says so.
 
         What is added here is the installing. Warp is not something svmorph depends on, so nobody
         has it until they ask: it is installed when it is selected and the library is missing.
@@ -941,7 +951,7 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
             if logCallback:
                 logCallback(message)
 
-        if requested == "warp" and not importlib.util.find_spec("warp"):
+        if self.svmorphBackendOf(requested) == "warp" and not importlib.util.find_spec("warp"):
             log(_("{backend} is not installed. Installing {package}...").format(
                 backend=backendName, package=SVMORPH_WARP_PIP_SPEC))
             try:
@@ -953,7 +963,7 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
             importlib.invalidate_caches()
 
         try:
-            return self._workerScript().choose_backend(requested, forceCpu, log)
+            return self._workerScript().choose_backend(requested, log)
         except (ImportError, ValueError) as exc:
             # Installed, and still not usable: a Warp older than svmorph takes, or one whose
             # native library does not load on this computer
@@ -1555,7 +1565,6 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
         flareParameters = self._flareParametersFromNode(parameterNode)
         flattenedCapHeightFraction = float(parameterNode.flattenedCapHeightFraction)
         computeBackend = str(parameterNode.computeBackend)
-        forceCpu = bool(parameterNode.forceCpu)
 
         if not inputVesselSegmentation or not inputVesselSegmentId or not inputCenterlineCurve:
             raise ValueError("Input surface segmentation/segment and centerline node are required")
@@ -1605,7 +1614,7 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
                     targetRadius=targetRadius, startRadius=startRadius, stentLength=stentLength,
                     flareParameters=flareParameters,
                     flattenedCapHeightFraction=flattenedCapHeightFraction,
-                    computeBackend=computeBackend, forceCpu=forceCpu,
+                    computeBackend=computeBackend,
                     startPointId=startPointId, verboseLogging=verboseLogging,
                     enableSnapshots=enableSnapshots, computeOutputModelArrays=computeArrays,
                     saveStep=saveStep),
@@ -1630,7 +1639,6 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
                 flareParameters=flareParameters,
                 flattenedCapHeightFraction=flattenedCapHeightFraction,
                 computeBackend=computeBackend,
-                forceCpu=forceCpu,
                 enableSnapshots=enableSnapshots,
                 verboseLogging=verboseLogging,
                 computeOutputModelArrays=computeArrays,
@@ -1649,7 +1657,7 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
 
         # Says in the log what the deployment is computed with, or that the selection was not used
         svmorphBackend = self.ensureSvmorphBackend(
-            computeBackend, forceCpu,
+            computeBackend,
             logCallback=(lambda message: processMessageCallback(message, False)) if processMessageCallback else None)
 
         from svmorph.core import deformation, geometry, mesh_data
@@ -1848,7 +1856,6 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
                     or (flareParameters is not None and float(parameterNode.targetRadius) != targetRadius)
                     or float(parameterNode.flattenedCapHeightFraction) != flattenedCapHeightFraction
                     or str(parameterNode.computeBackend) != computeBackend
-                    or bool(parameterNode.forceCpu) != forceCpu
                 ):
                     raise SDFStentRestartError("Parameters changed during deployment")
 
@@ -2060,12 +2067,12 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
 
     @staticmethod
     def _workerParameters(*, targetRadius, startRadius, stentLength, flareParameters,
-                          flattenedCapHeightFraction, computeBackend, forceCpu, startPointId,
+                          flattenedCapHeightFraction, computeBackend, startPointId,
                           verboseLogging, enableSnapshots, computeOutputModelArrays, saveStep) -> dict:
         """What the worker is asked to do, as it is written to params.json.
 
-        The backend goes in under svmorph's name for it, not the panel's: the worker knows nothing
-        of this module."""
+        The backend goes in under the worker's name for it, not the panel's: the worker knows
+        nothing of this module."""
         return {
             "targetRadius": targetRadius,
             "startRadius": startRadius,
@@ -2075,7 +2082,6 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
             "flareAtCenterlineEnd": list(flareParameters["end"]) if flareParameters and flareParameters["end"] else None,
             "flattenedCapHeightFraction": flattenedCapHeightFraction,
             "backend": SVMORPH_BACKENDS[computeBackend],
-            "forceCpu": forceCpu,
             "startPointId": startPointId,
             "verboseLogging": verboseLogging,
             "enableSnapshots": enableSnapshots,
@@ -2191,7 +2197,7 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
         required = [
             ("from svmorph.core.backend import set_backend", SVMORPH_PIP_SPEC),
         ]
-        if svmorphBackend == "warp":
+        if self.svmorphBackendOf(svmorphBackend) == "warp":
             # svmorph brings JAX along but not Warp, which is there only for those who ask for it
             required.append(("import warp", SVMORPH_WARP_PIP_SPEC))
         for checkStatement, pipRequirement in required:
@@ -2244,7 +2250,6 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
         flareParameters: dict | None,
         flattenedCapHeightFraction: float,
         computeBackend: str,
-        forceCpu: bool,
         enableSnapshots: bool,
         verboseLogging: bool,
         computeOutputModelArrays: bool,
@@ -2265,7 +2270,7 @@ class SDFStentLogic(ScriptedLoadableModuleLogic):
             params = self._workerParameters(
                 targetRadius=targetRadius, startRadius=startRadius, stentLength=stentLength,
                 flareParameters=flareParameters, flattenedCapHeightFraction=flattenedCapHeightFraction,
-                computeBackend=computeBackend, forceCpu=forceCpu,
+                computeBackend=computeBackend,
                 startPointId=startPointId, verboseLogging=verboseLogging, enableSnapshots=enableSnapshots,
                 computeOutputModelArrays=computeOutputModelArrays, saveStep=saveStep)
             self._writeWorkerInputs(workDirPath, inputSurfacePolyDataMm, inputCenterlinePolyDataMm, params)
@@ -2697,15 +2702,16 @@ class SDFStentTest(ScriptedLoadableModuleTest):
         precision except NumPy, so the shapes agree closely rather than exactly.
 
         Selecting a backend installs what it needs, so on a desktop every backend the installed
-        svmorph has is required to work. In a browser neither JAX nor Warp can be loaded, and they
-        are required to say so.
+        svmorph has is required to work. In a browser JAX cannot be loaded, and Warp only where
+        SlicerWeb stands in for it and WebGPU reaches a GPU: there the two may be refused, and are
+        required to say so rather than be computed with another.
 
         A backend the installed svmorph does not list, which NumPy is in svmorph 0.2.0, must
         deploy all the same, with svmorph's own choice, and say that the selection was not used.
 
-        With the CPU forced, a backend that could have used a GPU must report that it was kept
-        off it. That is all a computer with no GPU can be asked: there the forced and the unforced
-        runs are the same computation."""
+        A choice that names a device, which "Warp (CPU)" does, must report that it ran there. That
+        is all a computer with no GPU can be asked: there "Warp" and "Warp (CPU)" are the same
+        computation."""
         import sys
         import numpy as np
         from vtk.util.numpy_support import vtk_to_numpy
@@ -2739,54 +2745,58 @@ class SDFStentTest(ScriptedLoadableModuleTest):
         # svmorph: that reading must agree with svmorph itself
         self.assertEqual(SDFStentLogic._svmorphBackendNamesFromSource(), tuple(offeredBackends))
         self.assertEqual(SDFStentLogic.svmorphBackendNames(), tuple(offeredBackends))
+        # Every choice the panel offers is one the worker script knows how to take apart
+        workerScript = SDFStentLogic._workerScript()
+        self.assertEqual(set(SVMORPH_BACKENDS.values()), set(workerScript.BACKEND_CHOICES))
         deployedPoints = {}
         messages = []
         previousBackend = "none yet"
-        # Forced first, so that the process is not left with JAX held to the CPU: the unforced
-        # runs that follow are what releases it
-        for forceCpu in (True, False):
-            for backendName, svmorphBackend in SVMORPH_BACKENDS.items():
-                caseName = backendName + (", CPU forced" if forceCpu else "")
-                self.delayDisplay(f"Deploying stent with backend: {caseName}")
-                parameterNode.computeBackend = backendName
-                parameterNode.forceCpu = forceCpu
-                del messages[:]
-                isOffered = svmorphBackend == "auto" or svmorphBackend in offeredBackends
-                mustWork = not (inBrowser and isOffered and svmorphBackend in ("jax", "warp"))
-                try:
-                    outputSurfaceNode, unusedCenterlineNode = logic.process(
-                        processMessageCallback=lambda text, isError=False: messages.append(text), background=False)
-                except RuntimeError:
-                    if mustWork:
-                        raise
-                    # Named, not to be had here, and said so rather than computed with another
-                    continue
-                self.assertTrue(mustWork, f"{backendName} cannot be loaded in a browser, yet a deployment ran")
+        for backendName, backendChoice in SVMORPH_BACKENDS.items():
+            svmorphBackend, requestedDevice = workerScript.BACKEND_CHOICES[backendChoice]
+            self.assertEqual(SDFStentLogic.svmorphBackendOf(backendChoice), svmorphBackend)
+            self.delayDisplay(f"Deploying stent with backend: {backendName}")
+            parameterNode.computeBackend = backendName
+            del messages[:]
+            isOffered = svmorphBackend == "auto" or svmorphBackend in offeredBackends
+            # In a browser JAX cannot be loaded, and Warp only where SlicerWeb stands in for it,
+            # on a GPU that WebGPU reaches and with no CPU kernels: there a named JAX or Warp may
+            # be refused, and what is asked of it is that it says so. A deployment that does run
+            # is held to everything below - computed with the library and on the device named.
+            mayBeRefused = inBrowser and isOffered and svmorphBackend in ("jax", "warp")
+            try:
+                outputSurfaceNode, unusedCenterlineNode = logic.process(
+                    processMessageCallback=lambda text, isError=False: messages.append(text), background=False)
+            except RuntimeError:
+                if not mayBeRefused:
+                    raise
+                # Named, not to be had here, and said so rather than computed with another
+                continue
 
-                usedBackend = logic._deploymentState["key"][-1]
-                usedName, usedDevice = usedBackend
-                if not isOffered:
-                    # Computed with svmorph's own choice, and told that this is not what was selected
-                    self.assertTrue(any(f"no {backendName} backend" in message for message in messages), messages)
-                    self.assertIn(usedName, offeredBackends)
-                elif svmorphBackend == "auto":
-                    self.assertIn(usedName, offeredBackends)
-                else:
-                    # The run was computed with the library that was asked for
-                    self.assertEqual(usedName, svmorphBackend)
-                if usedName == "warp":
-                    self.assertTrue(usedDevice, "Warp did not say which device it computes on")
-                if forceCpu and usedName in ("jax", "warp"):
-                    self.assertEqual(usedDevice, "cpu")
-                self.assertTrue(any(message.startswith("Computing with ") for message in messages), messages)
-                # ... and not served from the steps another library or device left behind. Selecting
-                # by name what "Automatic" had settled on is no change, and the cache answers that one.
-                if usedBackend != previousBackend:
-                    self.assertTrue(any(message.startswith("Step ") for message in messages), messages)
-                previousBackend = usedBackend
+            usedBackend = logic._deploymentState["key"][-1]
+            usedName, usedDevice = usedBackend
+            if not isOffered:
+                # Computed with svmorph's own choice, and told that this is not what was selected
+                libraryName = workerScript.BACKEND_DISPLAY_NAMES[svmorphBackend]
+                self.assertTrue(any(f"no {libraryName} backend" in message for message in messages), messages)
+                self.assertIn(usedName, offeredBackends)
+            elif svmorphBackend == "auto":
+                self.assertIn(usedName, offeredBackends)
+            else:
+                # The run was computed with the library that was asked for, where it was asked to be
+                self.assertEqual(usedName, svmorphBackend)
+                if requestedDevice:
+                    self.assertEqual(usedDevice, requestedDevice)
+            if usedName == "warp":
+                self.assertTrue(usedDevice, "Warp did not say which device it computes on")
+            self.assertTrue(any(message.startswith("Computing with ") for message in messages), messages)
+            # ... and not served from the steps another library or device left behind. Selecting
+            # by name what "Automatic" had settled on is no change, and the cache answers that one.
+            if usedBackend != previousBackend:
+                self.assertTrue(any(message.startswith("Step ") for message in messages), messages)
+            previousBackend = usedBackend
 
-                self.assertAlmostEqual(parameterNode.actualRadius, parameterNode.targetRadius, delta=0.5)
-                deployedPoints[caseName] = vtk_to_numpy(outputSurfaceNode.GetPolyData().GetPoints().GetData()).copy()
+            self.assertAlmostEqual(parameterNode.actualRadius, parameterNode.targetRadius, delta=0.5)
+            deployedPoints[backendName] = vtk_to_numpy(outputSurfaceNode.GetPolyData().GetPoints().GetData()).copy()
 
         referenceName, referencePoints = next(iter(deployedPoints.items()))
         inputPoints = vtk_to_numpy(

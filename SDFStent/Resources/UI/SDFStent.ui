@@ -458,10 +458,11 @@
        <widget class="QComboBox" name="computeBackendComboBox">
         <property name="toolTip">
          <string>The library svMorph computes the deployment with. The deployed shape is the same with all of them; what differs is how long it takes.
-- Automatic: Warp if it is installed and finds a CUDA GPU, JAX otherwise.
-- JAX: compiled for the CPU. Compiles its kernels the first time they run.
+- Automatic: Warp if it is installed and finds a CUDA GPU, JAX otherwise (NumPy where there is no JAX).
 - Warp: NVIDIA Warp. Computes the deployment on a CUDA GPU if there is one - by far the fastest, the more so the larger the mesh - and on one CPU core otherwise. Installed the first time it is selected.
-- NumPy: needs nothing else, and is the only one that can be loaded in a web browser. Listed only where the installed svMorph has a NumPy backend, which svMorph 0.2.0 does not.
+- Warp (CPU): Warp kept off the GPU, on one CPU core: to see how long a deployment takes on a computer without a GPU, or to leave the GPU to something else.
+- JAX: compiled for the CPU. Compiles its kernels the first time they run.
+- NumPy: needs nothing else, and can always be loaded in a web browser. Listed only where the installed svMorph has a NumPy backend, which svMorph 0.2.0 does not.
 A backend that cannot be installed or loaded on this computer fails the deployment rather than running it with another.</string>
         </property>
         <property name="SlicerParameterName" stdset="0">
@@ -470,37 +471,13 @@ A backend that cannot be installed or loaded on this computer fails the deployme
        </widget>
       </item>
       <item row="3" column="0">
-       <widget class="QLabel" name="labelForceCpu">
-        <property name="text">
-         <string>Force CPU:</string>
-        </property>
-       </widget>
-      </item>
-      <item row="3" column="1">
-       <widget class="QCheckBox" name="forceCpuCheckBox">
-        <property name="toolTip">
-         <string>Keep the computation off the GPU, whichever backend is selected: to see how long a deployment takes on a computer without one, or to leave the GPU to something else.
-- Warp computes with its CPU kernels, on one CPU core.
-- Automatic computes with JAX, as it does on a computer that has no GPU.
-- JAX is held to the CPU. The JAX that Slicer installs has no GPU to begin with.
-- NumPy always computes on the CPU.</string>
-        </property>
-        <property name="text">
-         <string/>
-        </property>
-        <property name="SlicerParameterName" stdset="0">
-         <string>forceCpu</string>
-        </property>
-       </widget>
-      </item>
-      <item row="4" column="0">
        <widget class="QLabel" name="labelEnableSnapshots">
         <property name="text">
          <string>Enable snapshots:</string>
         </property>
        </widget>
       </item>
-      <item row="4" column="1">
+      <item row="3" column="1">
        <widget class="QCheckBox" name="enableSnapshotsCheckBox">
         <property name="text">
          <string/>
@@ -510,14 +487,14 @@ A backend that cannot be installed or loaded on this computer fails the deployme
         </property>
        </widget>
       </item>
-      <item row="5" column="0">
+      <item row="4" column="0">
        <widget class="QLabel" name="labelSaveStep">
         <property name="text">
          <string>Save step:</string>
         </property>
        </widget>
       </item>
-      <item row="5" column="1">
+      <item row="4" column="1">
        <widget class="ctkDoubleSpinBox" name="saveStepSpinBox">
         <property name="decimals">
          <number>4</number>
@@ -536,14 +513,14 @@ A backend that cannot be installed or loaded on this computer fails the deployme
         </property>
        </widget>
       </item>
-      <item row="6" column="0">
+      <item row="5" column="0">
        <widget class="QLabel" name="labelVerboseLogging">
         <property name="text">
          <string>Verbose logging:</string>
         </property>
        </widget>
       </item>
-      <item row="6" column="1">
+      <item row="5" column="1">
        <widget class="QCheckBox" name="verboseLoggingCheckBox">
         <property name="text">
          <string/>
@@ -553,14 +530,14 @@ A backend that cannot be installed or loaded on this computer fails the deployme
         </property>
        </widget>
       </item>
-      <item row="7" column="0">
+      <item row="6" column="0">
        <widget class="QLabel" name="labelPreserveTempFiles">
         <property name="text">
          <string>Preserve temporary files:</string>
         </property>
        </widget>
       </item>
-      <item row="7" column="1">
+      <item row="6" column="1">
        <widget class="QCheckBox" name="preserveTempFilesCheckBox">
         <property name="text">
          <string/>
@@ -570,14 +547,14 @@ A backend that cannot be installed or loaded on this computer fails the deployme
         </property>
        </widget>
       </item>
-      <item row="8" column="0">
+      <item row="7" column="0">
        <widget class="QLabel" name="labelComputeOutputModelArrays">
         <property name="text">
          <string>Compute displacement and strain:</string>
         </property>
        </widget>
       </item>
-      <item row="8" column="1">
+      <item row="7" column="1">
        <widget class="QCheckBox" name="computeOutputModelArraysCheckBox">
         <property name="toolTip">
          <string>Add data arrays to the output models:
@@ -594,14 +571,14 @@ Unlike displacement, strain is not affected by translation or rotation of the ve
         </property>
        </widget>
       </item>
-      <item row="9" column="0">
+      <item row="8" column="0">
        <widget class="QLabel" name="labelOutputStentTransform">
         <property name="text">
          <string>Output stent transform:</string>
         </property>
        </widget>
       </item>
-      <item row="9" column="1">
+      <item row="8" column="1">
        <widget class="qMRMLNodeComboBox" name="outputStentTransformSelector">
         <property name="nodeTypes">
          <stringlist notr="true">
@@ -625,14 +602,14 @@ Unlike displacement, strain is not affected by translation or rotation of the ve
         </property>
        </widget>
       </item>
-      <item row="10" column="0">
+      <item row="9" column="0">
        <widget class="QLabel" name="labelOutputStraightStent">
         <property name="text">
          <string>Output straight stent model:</string>
         </property>
        </widget>
       </item>
-      <item row="10" column="1">
+      <item row="9" column="1">
        <widget class="qMRMLNodeComboBox" name="outputStraightStentSelector">
         <property name="nodeTypes">
          <stringlist notr="true">
