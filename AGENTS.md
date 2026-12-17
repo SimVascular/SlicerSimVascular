@@ -14,6 +14,7 @@ The build is a superbuild (`SuperBuild.cmake`, `SuperBuild/`): it builds `sv` fr
 core repository at the commit `SuperBuild/External_SimVascular.cmake` pins, with the libraries it
 needs that Slicer does not provide, then builds the modules in `inner-build`. The scripted-only
 modules need none of it, and their headless suites below need no build at all.
+`Docs/Development.md` gives the edit, rebuild and launch loop for both Python modules and svCore.
 
 **Every scripted module installs into one `qt-scripted-modules` folder**, so a package beside one
 module is importable from all of them, and two modules may not ship packages of the same name.

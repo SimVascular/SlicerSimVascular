@@ -38,6 +38,8 @@ cmake --build build --config Release --parallel
 
 To build against a local SimVascular checkout instead of the pinned commit, add `-DSimVascular_LOCAL_SOURCE_DIR=/path/to/checkout`.
 
+[Docs/Development.md](Docs/Development.md) covers the development workflow: launching Slicer on the build, changing a Python module or svCore, what to rebuild for each, and running the tests.
+
 ## Copied code
 
 SV1DSolver's `sv_rom_extract_results` is SimVascular's results converter, copied from
