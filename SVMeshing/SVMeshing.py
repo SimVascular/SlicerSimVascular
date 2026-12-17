@@ -292,6 +292,7 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.addSpherePushButton.connect("clicked(bool)", self.onAddSphere)
         self.ui.removeSpherePushButton.connect("clicked(bool)", self.onRemoveSphere)
         self.ui.sphereTableWidget.connect("cellChanged(int,int)", self.onSphereCellChanged)
+        self.ui.sphereTableWidget.itemSelectionChanged.connect(self._updateSphereDisplay)
 
         self.initializeParameterNode()
 
@@ -309,6 +310,7 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self._parameterNode.disconnectGui(self._parameterNodeGuiTag)
             self._parameterNodeGuiTag = None
             self.removeObserver(self._parameterNode, vtk.vtkCommand.ModifiedEvent, self._onParameterNodeModified)
+        self.logic.hide_spheres()
 
     def onSceneStartClose(self, caller, event) -> None:
         """Called just before the scene is closed."""
@@ -413,6 +415,7 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         self._updateMeshTypeSections()
         self._updateButtons()
+        self._updateSphereDisplay()
 
     def _askToCancelMeshing(self) -> None:
         """Asks to cancel meshing whose input was deleted."""
@@ -651,6 +654,7 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._updatingTables = False
         self.ui.addSpherePushButton.enabled = self._observedModelNode is not None
         self.ui.removeSpherePushButton.enabled = len(spheres) > 0
+        self._updateSphereDisplay()
 
     def _saveSphereTable(self) -> None:
         """Stores the sphere table on the model, skipping rows that are not all numbers."""
@@ -676,6 +680,7 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         modelNode.SetAttribute(SPHERES_ATTRIBUTE, json.dumps(spheres))
         self._parameterNode.sphereRefinement = True
         self._populateSphereTable()
+        self.ui.sphereTableWidget.selectRow(len(spheres) - 1)
 
     def onRemoveSphere(self) -> None:
         rows = sorted({index.row() for index in self.ui.sphereTableWidget.selectedIndexes()}, reverse=True)
@@ -691,6 +696,44 @@ class SVMeshingWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def onSphereCellChanged(self, row: int, column: int) -> None:
         if not self._updatingTables and self._observedModelNode:
             self._saveSphereTable()
+            self._updateSphereDisplay()
+
+    def _selectedSphere(self) -> tuple[list[list[float]], int | None]:
+        """The model's spheres, and the selected row of the sphere table or None."""
+        spheres = get_spheres(self._observedModelNode) if self._observedModelNode else []
+        rows = self.ui.sphereTableWidget.selectionModel().selectedRows()
+        # A row that is not all numbers is not stored, so it has no sphere.
+        row = rows[0].row() if rows and rows[0].row() < len(spheres) else None
+        return spheres, row
+
+    def _updateSphereDisplay(self) -> None:
+        """Shows the model's refinement spheres, and the box editing the selected one, while
+        Sphere refinement is on."""
+        p = self._parameterNode
+        if not (p and p.sphereRefinement and self._meshType() == MESH_TYPE_SV_TETGEN and self._observedModelNode):
+            self.logic.hide_spheres()
+            return
+        spheres, row = self._selectedSphere()
+        self.logic.show_spheres(spheres)
+        boxNode = self.logic.show_sphere_box(spheres[row] if row is not None else None)
+        if not self.hasObserver(boxNode, vtk.vtkCommand.ModifiedEvent, self._onSphereBoxModified):
+            self.addObserver(boxNode, vtk.vtkCommand.ModifiedEvent, self._onSphereBoxModified)
+
+    def _onSphereBoxModified(self, caller=None, event=None) -> None:
+        """Writes the sphere of the moved or scaled box into the selected row and redraws the
+        spheres, leaving the box where the user put it."""
+        spheres, row = self._selectedSphere()
+        if row is None:
+            return
+        center, radius = self.logic.fit_sphere_to_box(spheres[row][3])
+        # Blocked so that cellChanged does not move the box.
+        table = self.ui.sphereTableWidget
+        wasBlocked = table.blockSignals(True)
+        for column, value in enumerate([*center, radius]):
+            table.item(row, column).setText(f"{value:g}")
+        table.blockSignals(wasBlocked)
+        self._saveSphereTable()
+        self.logic.show_spheres(get_spheres(self._observedModelNode))
 
     #
     # Meshing
@@ -822,9 +865,79 @@ class SVMeshingLogic(ScriptedLoadableModuleLogic):
         self._meshingProcess = None
         # Whether cancel_meshing stopped the current or last meshing.
         self.meshingCancelled = False
+        # Helper nodes showing the refinement spheres, added the first time, not saved with the scene.
+        self.sphereBoxNode = None
+        self.spheresModelNode = None
 
     def getParameterNode(self):
         return SVMeshingParameterNode(super().getParameterNode())
+
+    #
+    # Refinement spheres
+    #
+
+    def show_spheres(self, spheres: list[list[float]]) -> None:
+        """Draws spheres, each [r, a, s, radius, max edge size], as a translucent model."""
+        if self.spheresModelNode is None or not slicer.mrmlScene.IsNodePresent(self.spheresModelNode):
+            self.spheresModelNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", "Refinement spheres")
+            self.spheresModelNode.SetSaveWithScene(False)
+            self.spheresModelNode.SetHideFromEditors(True)
+            self.spheresModelNode.CreateDefaultDisplayNodes()
+            self.spheresModelNode.GetDisplayNode().SetOpacity(0.3)
+            self.spheresModelNode.GetDisplayNode().SetColor(1.0, 0.8, 0.2)
+        append = vtk.vtkAppendPolyData()
+        for r, a, s, radius, _size in spheres:
+            source = vtk.vtkSphereSource()
+            source.SetCenter(r, a, s)
+            source.SetRadius(radius)
+            source.SetThetaResolution(32)
+            source.SetPhiResolution(16)
+            append.AddInputConnection(source.GetOutputPort())
+        polyData = vtk.vtkPolyData()
+        if spheres:
+            append.Update()
+            polyData.DeepCopy(append.GetOutput())
+        self.spheresModelNode.SetAndObservePolyData(polyData)
+        self.spheresModelNode.GetDisplayNode().SetVisibility(True)
+
+    def show_sphere_box(self, sphere: list[float] | None):
+        """Places a box on sphere, [r, a, s, radius, max edge size], for the user to move and scale
+        it, or hides the box when sphere is None. Returns the box (vtkMRMLMarkupsROINode)."""
+        if self.sphereBoxNode is None or not slicer.mrmlScene.IsNodePresent(self.sphereBoxNode):
+            self.sphereBoxNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLMarkupsROINode", "Refinement sphere box")
+            self.sphereBoxNode.SetSaveWithScene(False)
+            self.sphereBoxNode.SetHideFromEditors(True)
+            self.sphereBoxNode.CreateDefaultDisplayNodes()
+            self.sphereBoxNode.GetDisplayNode().SetHandlesInteractive(True)
+            self.sphereBoxNode.GetDisplayNode().SetRotationHandleVisibility(False)
+            # Faint, so that the sphere inside it shows.
+            self.sphereBoxNode.GetDisplayNode().SetFillOpacity(0.1)
+        boxDisplayNode = self.sphereBoxNode.GetDisplayNode()
+        if sphere is None:
+            boxDisplayNode.SetVisibility(False)
+        else:
+            r, a, s, radius, _size = sphere
+            self.sphereBoxNode.SetCenter(r, a, s)
+            self.sphereBoxNode.SetSize(2 * radius, 2 * radius, 2 * radius)
+            boxDisplayNode.SetVisibility(True)
+        return self.sphereBoxNode
+
+    def hide_spheres(self) -> None:
+        for node in (self.spheresModelNode, self.sphereBoxNode):
+            if node is not None and slicer.mrmlScene.IsNodePresent(node):
+                node.GetDisplayNode().SetVisibility(False)
+
+    def fit_sphere_to_box(self, previousRadius: float) -> tuple[list[float], float]:
+        """Returns the center and radius of the sphere the box encloses. Slicer's scale handles
+        resize one side at a time, so the side furthest from the previous diameter is the new
+        one, and the box is made a cube of that side."""
+        size = self.sphereBoxNode.GetSize()
+        side = max(size, key=lambda length: abs(length - 2 * previousRadius))
+        if any(length != side for length in size):
+            self.sphereBoxNode.SetSize(side, side, side)
+        center = [0.0] * 3
+        self.sphereBoxNode.GetCenter(center)
+        return center, side / 2
 
     @staticmethod
     def estimate_edge_size(modelNode) -> float:
