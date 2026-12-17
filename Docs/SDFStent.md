@@ -40,20 +40,22 @@ Internally the stent surface is modeled by svMorph's variable-radius capsule-cha
 
 ## Compute backend
 
-The Advanced section's `Compute backend` chooses the library svMorph computes the deployment with, and `Force CPU` keeps that computation off the GPU. The deployed shape is the same whatever is selected, to within about a hundredth of a millimeter; what differs is how long it takes. A stent on the small `Vessel01` sample deploys in a little over a second with JAX and in a tenth of a second with Warp on a GPU (NVIDIA RTX 3090), and the difference grows with the mesh.
+The Advanced section's `Compute backend` chooses what svMorph computes the deployment with: the library, and for Warp whether it is kept off the GPU. The deployed shape is the same whatever is selected, to within about a hundredth of a millimeter; what differs is how long it takes. A stent on the small `Vessel01` sample deploys in a little over a second with JAX and in a tenth of a second with Warp on a GPU (NVIDIA RTX 3090), and the difference grows with the mesh.
 
 The choice takes svMorph 0.2.0, which the module installs from PyPI at the first deployment, replacing an older svMorph.
 
-| Backend | What it is | With `Force CPU` |
-|---|---|---|
-| `Automatic` | svMorph's own choice: Warp if it is installed and finds a CUDA GPU, JAX otherwise. The default. | JAX |
-| `JAX` | svMorph's reference implementation. Slicer installs the CPU build of JAX. | No change, unless a JAX with CUDA was installed by hand |
-| `Warp` | [NVIDIA Warp](https://github.com/NVIDIA/warp). On a CUDA GPU the whole deployment step runs on the GPU. | Warp's CPU kernels |
-| `NumPy` | Nothing compiled, and the only one a web browser (SlicerWeb) can load. Listed only where the installed svMorph has a NumPy backend, which svMorph 0.2.0 does not. | No change |
+| Backend | What it is |
+|---|---|
+| `Automatic` | svMorph's own choice: Warp if it is installed and finds a CUDA GPU, and its reference implementation otherwise, which is JAX, or NumPy where JAX is not installed. The default. |
+| `Warp` | [NVIDIA Warp](https://github.com/NVIDIA/warp). On a CUDA GPU the whole deployment step runs on the GPU; on a computer without one, Warp's CPU kernels, on one CPU core. |
+| `Warp (CPU)` | Warp kept off the GPU: its CPU kernels on a computer that has a GPU too. To see how long a deployment takes without one, or to leave the GPU to something else. |
+| `JAX` | svMorph's reference implementation. Slicer installs the CPU build of JAX. |
+| `NumPy` | Nothing compiled, and the one a web browser (SlicerWeb) can always load. Listed only where the installed svMorph has a NumPy backend, which svMorph 0.2.0 does not. |
 
+- **A choice is a library and where it runs, in one name.** They used to be two settings, the library and a `Force CPU` check box, and half of what the two could say together meant nothing — NumPy has no GPU to be kept off, and the JAX that Slicer installs has none either — or something roundabout: `Automatic` with the box checked was JAX, and where there was no JAX it was left to svMorph, which settled on Warp and the GPU with the box checked. A list whose entries name the device cannot say that. There is no `JAX (CPU)` entry: whoever installed a JAX with CUDA by hand and wants it kept off the GPU can set `JAX_PLATFORMS=cpu`. A scene saved with the check box loads with the box forgotten and the library as it was.
 - **Warp is installed the first time it is selected** (the `warp-lang` package, a download of about 150 MB; it depends on nothing but NumPy, so it does not replace any package Slicer came with). From then on `Automatic` uses it too on a computer with a CUDA GPU.
 - **A selected backend that cannot be loaded fails the deployment** and says why, instead of quietly running with another. The log shows what ran: `Computing with Warp (cuda:0)`. A backend that the installed svMorph does not have at all — `NumPy` from a scene saved elsewhere, say — is computed with svMorph's automatic choice, and the log says that the selection was ignored.
-- **In a web browser neither JAX nor Warp can be loaded.** SlicerWeb builds the extension with the `SlicerWeb` branch of [lassoan/svMorph](https://github.com/lassoan/svMorph), which is svMorph's main branch with a NumPy backend added; there `Automatic` computes with NumPy.
+- **In a web browser JAX cannot be loaded, and neither can Warp unless SlicerWeb supplies one.** SlicerWeb builds the extension with the `SlicerWeb` branch of [lassoan/svMorph](https://github.com/lassoan/svMorph), which is svMorph's main branch with a NumPy backend added; there `Automatic` computes with NumPy, and a named `JAX` or `Warp` that cannot be loaded fails the deployment as it does anywhere.
 - **The views are updated at most ten times a second during a deployment**, not after every step: updating the models and redrawing takes longer than a whole step does with JAX or Warp.
 
 ## References
