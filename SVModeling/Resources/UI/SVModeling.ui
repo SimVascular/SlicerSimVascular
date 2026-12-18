@@ -1,0 +1,1515 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>SVModeling</class>
+ <widget class="qMRMLWidget" name="SVModeling">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>617</width>
+    <height>1962</height>
+   </rect>
+  </property>
+  <layout class="QVBoxLayout" name="verticalLayout">
+   <item>
+    <layout class="QHBoxLayout" name="horizontalLayout">
+     <item>
+      <widget class="QLabel" name="inputSegmentationLabel">
+       <property name="text">
+        <string>Model:</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="qMRMLNodeComboBox" name="inputModelSelector">
+       <property name="toolTip">
+        <string>Pick the input to the algorithm.</string>
+       </property>
+       <property name="nodeTypes">
+        <stringlist notr="true">
+         <string>vtkMRMLModelNode</string>
+        </stringlist>
+       </property>
+       <property name="showChildNodeTypes">
+        <bool>false</bool>
+       </property>
+       <property name="addEnabled">
+        <bool>true</bool>
+       </property>
+       <property name="removeEnabled">
+        <bool>false</bool>
+       </property>
+       <property name="renameEnabled">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="segmentationsHorizontalLayout">
+     <item>
+      <widget class="QLabel" name="segmentationsLabel">
+       <property name="text">
+        <string>Segmentations:</string>
+       </property>
+       <property name="alignment">
+        <set>Qt::AlignLeading|Qt::AlignLeft|Qt::AlignTop</set>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLabel" name="modelSegmentationsLabel">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Ignored" vsizetype="Preferred">
+         <horstretch>1</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="toolTip">
+        <string>Segmentations the selected model was generated from.</string>
+       </property>
+       <property name="text">
+        <string/>
+       </property>
+       <property name="alignment">
+        <set>Qt::AlignLeading|Qt::AlignLeft|Qt::AlignTop</set>
+       </property>
+       <property name="wordWrap">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="ctkPushButton" name="createModelPushButton">
+       <property name="enabled">
+        <bool>false</bool>
+       </property>
+       <property name="toolTip">
+        <string>Choose the segmentations to generate the selected model from.</string>
+       </property>
+       <property name="text">
+        <string>Create Model...</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="undoRedoLayout">
+     <item>
+      <spacer name="undoRedoSpacer">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>0</width>
+         <height>0</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QToolButton" name="undoToolButton">
+       <property name="toolTip">
+        <string>Undo the last model operation.</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QToolButton" name="redoToolButton">
+       <property name="toolTip">
+        <string>Redo the last undone model operation.</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="displayGroupBox">
+     <property name="title">
+      <string>Display Settings</string>
+     </property>
+     <layout class="QFormLayout" name="displayFormLayout">
+      <item row="0" column="0" colspan="2">
+       <widget class="QCheckBox" name="modelVisibilityCheckBox">
+        <property name="toolTip">
+         <string>Show the selected model in the 3D views.</string>
+        </property>
+        <property name="text">
+         <string>Visible</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="modelOpacityLabel">
+        <property name="text">
+         <string>Opacity:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="ctkSliderWidget" name="modelOpacitySliderWidget">
+        <property name="toolTip">
+         <string>Opacity of the selected model. A face hidden in the face list stays hidden.</string>
+        </property>
+        <property name="decimals">
+         <number>2</number>
+        </property>
+        <property name="singleStep">
+         <double>0.100000000000000</double>
+        </property>
+        <property name="maximum">
+         <double>1.000000000000000</double>
+        </property>
+        <property name="value">
+         <double>1.000000000000000</double>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="0">
+       <widget class="QLabel" name="modelRepresentationLabel">
+        <property name="text">
+         <string>Representation:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="1">
+       <widget class="QComboBox" name="modelRepresentationComboBox">
+        <property name="toolTip">
+         <string>How the surface of the selected model is drawn.</string>
+        </property>
+        <item>
+         <property name="text">
+          <string>Points</string>
+         </property>
+        </item>
+        <item>
+         <property name="text">
+          <string>Wireframe</string>
+         </property>
+        </item>
+        <item>
+         <property name="text">
+          <string>Surface</string>
+         </property>
+        </item>
+        <item>
+         <property name="text">
+          <string>Surface with edges</string>
+         </property>
+        </item>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="ctkCollapsibleButton" name="faceListCollapsibleButton">
+     <property name="text">
+      <string>Face List</string>
+     </property>
+     <layout class="QHBoxLayout" name="horizontalLayout_2">
+      <item>
+       <widget class="QTableWidget" name="faceListTableWidget">
+        <property name="toolTip">
+         <string>Faces of the selected model. Edit a name, tick V to show a face, double-click C to change its color. Selected faces are shown yellow on the model.
+
+Selecting faces in the 3D view (click in the view first):
+Move the cursor to a face, then
+Press "S" to select a single face.
+Press "Shift + S" to select multiple faces.
+Press "D" to deselect a face.
+Press "S" outside of any face to deselect all faces.</string>
+        </property>
+        <property name="selectionMode">
+         <enum>QAbstractItemView::ExtendedSelection</enum>
+        </property>
+        <property name="selectionBehavior">
+         <enum>QAbstractItemView::SelectRows</enum>
+        </property>
+        <column>
+         <property name="text">
+          <string>Name</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>Type</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>V</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>C</string>
+         </property>
+        </column>
+       </widget>
+      </item>
+      <item>
+       <widget class="QTabWidget" name="faceListOperationsTabWidget">
+        <property name="currentIndex">
+         <number>1</number>
+        </property>
+        <widget class="QWidget" name="faceOpsTab">
+         <attribute name="title">
+          <string>Face Ops</string>
+         </attribute>
+         <layout class="QFormLayout" name="formLayout_10">
+          <item row="0" column="1">
+           <widget class="ctkPushButton" name="deletePushButton">
+            <property name="toolTip">
+             <string>Delete the faces selected in the face list, leaving holes in the model.</string>
+            </property>
+            <property name="text">
+             <string>Delete</string>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="1">
+           <widget class="ctkPushButton" name="fillHoleswIDsPushButton">
+            <property name="toolTip">
+             <string>Fill every hole in the model. Each fill becomes a new cap face.</string>
+            </property>
+            <property name="text">
+             <string>Fill Holes with IDs</string>
+            </property>
+           </widget>
+          </item>
+          <item row="2" column="1">
+           <widget class="ctkPushButton" name="combinePushButton">
+            <property name="toolTip">
+             <string>Merge the faces selected in the face list into the first of them.</string>
+            </property>
+            <property name="text">
+             <string>Combine</string>
+            </property>
+           </widget>
+          </item>
+          <item row="3" column="1">
+           <widget class="ctkCollapsibleGroupBox" name="remeshGroupBox">
+            <property name="title">
+             <string>Remesh</string>
+            </property>
+            <property name="collapsed">
+             <bool>true</bool>
+            </property>
+            <layout class="QGridLayout" name="gridLayout_4">
+             <item row="0" column="1">
+              <widget class="QLineEdit" name="edgeSizeLineEdit">
+               <property name="toolTip">
+                <string>Edge size to remesh the selected faces to.</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="0">
+              <widget class="ctkPushButton" name="estimateSizePushButton">
+               <property name="text">
+                <string>Estimate size</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0" colspan="2">
+              <widget class="ctkPushButton" name="remeshPushButton">
+               <property name="text">
+                <string>Remesh</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item row="4" column="1">
+           <widget class="ctkCollapsibleGroupBox" name="extractGroupBox">
+            <property name="title">
+             <string>Extract</string>
+            </property>
+            <property name="collapsed">
+             <bool>true</bool>
+            </property>
+            <layout class="QFormLayout" name="formLayout_9">
+             <item row="0" column="0">
+              <widget class="QLabel" name="sepAngleLabel">
+               <property name="text">
+                <string>Sep. Angle:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="ctkDoubleSpinBox" name="sepAngleDoubleSpinBox">
+               <property name="toolTip">
+                <string>Angle in degrees between neighboring cells above which they are in different faces.</string>
+               </property>
+               <property name="decimals">
+                <number>0</number>
+               </property>
+               <property name="minimum">
+                <double>1.000000000000000</double>
+               </property>
+               <property name="maximum">
+                <double>90.000000000000000</double>
+               </property>
+               <property name="singleStep">
+                <double>10.000000000000000</double>
+               </property>
+               <property name="value">
+                <double>45.000000000000000</double>
+               </property>
+              </widget>
+             </item>
+             <item row="2" column="0" colspan="2">
+              <widget class="ctkPushButton" name="extractFacesPushButton">
+               <property name="toolTip">
+                <string>Replace the faces of the model with the regions its surface divides into at the separation angle.</string>
+               </property>
+               <property name="text">
+                <string>Extract faces</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item row="5" column="1">
+           <spacer name="verticalSpacer_6">
+            <property name="orientation">
+             <enum>Qt::Vertical</enum>
+            </property>
+            <property name="sizeHint" stdset="0">
+             <size>
+              <width>20</width>
+              <height>40</height>
+             </size>
+            </property>
+           </spacer>
+          </item>
+         </layout>
+        </widget>
+        <widget class="QWidget" name="GlobalOpsTab">
+         <attribute name="title">
+          <string>Global Ops</string>
+         </attribute>
+         <layout class="QVBoxLayout" name="verticalLayout_3">
+          <item>
+           <widget class="ctkPushButton" name="fillHolesWOIDPushButton">
+            <property name="text">
+             <string>Fill holes w/o ID</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="ctkPushButton" name="selLgConnectedPushButton">
+            <property name="text">
+             <string>Select Largest Connected Component</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="ctkCollapsibleGroupBox" name="remeshGlobalGroupBox">
+            <property name="toolTip">
+             <string>Remeshing: remeshes the whole surface to triangles of about the target edge size.</string>
+            </property>
+            <property name="title">
+             <string>Remesh</string>
+            </property>
+            <property name="collapsed">
+             <bool>true</bool>
+            </property>
+            <layout class="QFormLayout" name="formLayout_12">
+             <item row="0" column="0">
+              <widget class="QLabel" name="targetEdgeSizeLabel">
+               <property name="text">
+                <string>Target edge size:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="QLineEdit" name="targetEdgeSizeLineEdit">
+               <property name="text">
+                <string>0.25</string>
+               </property>
+              </widget>
+             </item>
+             <item row="2" column="0" colspan="2">
+              <widget class="ctkPushButton" name="remeshGlobalPushButton">
+               <property name="text">
+                <string>Remesh</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0" colspan="2">
+              <widget class="ctkPushButton" name="estimateSizeGlobalPushButton">
+               <property name="text">
+                <string>Estimate size</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="ctkCollapsibleGroupBox" name="decimationGroupBox">
+            <property name="toolTip">
+             <string>Decimation: removes the target fraction of the triangles.</string>
+            </property>
+            <property name="title">
+             <string>Decimation</string>
+            </property>
+            <property name="collapsed">
+             <bool>true</bool>
+            </property>
+            <layout class="QFormLayout" name="formLayout_13">
+             <item row="0" column="0">
+              <widget class="QLabel" name="targetRateLabel">
+               <property name="text">
+                <string>Target rate:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="ctkDoubleSpinBox" name="targetRateDoubleSpinBox">
+               <property name="decimals">
+                <number>2</number>
+               </property>
+               <property name="maximum">
+                <double>1.000000000000000</double>
+               </property>
+               <property name="singleStep">
+                <double>0.100000000000000</double>
+               </property>
+               <property name="value">
+                <double>0.250000000000000</double>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0" colspan="2">
+              <widget class="ctkPushButton" name="decimatePushButton">
+               <property name="text">
+                <string>Decimate</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="ctkCollapsibleGroupBox" name="laplacianSmoothingGroupBox">
+            <property name="toolTip">
+             <string>Laplacian smoothing: moves each point towards the mean of its neighbors.</string>
+            </property>
+            <property name="title">
+             <string>Laplacian Smoothing</string>
+            </property>
+            <property name="collapsed">
+             <bool>true</bool>
+            </property>
+            <layout class="QFormLayout" name="formLayout_14">
+             <item row="0" column="0">
+              <widget class="QLabel" name="numItersLabel">
+               <property name="text">
+                <string>Num iters:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0">
+              <widget class="QLabel" name="relaxFactorLabel">
+               <property name="text">
+                <string>Relax factor:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="2" column="0" colspan="2">
+              <widget class="ctkPushButton" name="lapSmoothPushButton">
+               <property name="text">
+                <string>Smooth</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="QSpinBox" name="numItersSpinBox">
+               <property name="minimum">
+                <number>1</number>
+               </property>
+               <property name="maximum">
+                <number>1000</number>
+               </property>
+               <property name="singleStep">
+                <number>10</number>
+               </property>
+               <property name="value">
+                <number>100</number>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="1">
+              <widget class="ctkDoubleSpinBox" name="relaxFactorDoubleSpinBox">
+               <property name="decimals">
+                <number>3</number>
+               </property>
+               <property name="minimum">
+                <double>0.010000000000000</double>
+               </property>
+               <property name="maximum">
+                <double>0.050000000000000</double>
+               </property>
+               <property name="singleStep">
+                <double>0.010000000000000</double>
+               </property>
+               <property name="value">
+                <double>0.010000000000000</double>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="ctkCollapsibleGroupBox" name="bfSubdivisionGroupBox">
+            <property name="toolTip">
+             <string>Butterfly subdivision: splits each triangle into four, the number of divisions times, on a smooth interpolating surface.</string>
+            </property>
+            <property name="title">
+             <string>BF Subdivision</string>
+            </property>
+            <property name="collapsed">
+             <bool>true</bool>
+            </property>
+            <layout class="QFormLayout" name="formLayout_15">
+             <item row="0" column="0">
+              <widget class="QLabel" name="numBfSubdivisionsLabel">
+               <property name="text">
+                <string>Number of divisions:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="QSpinBox" name="numBfSubdivisionsSpinBox">
+               <property name="minimum">
+                <number>1</number>
+               </property>
+               <property name="value">
+                <number>2</number>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0" colspan="2">
+              <widget class="ctkPushButton" name="bfSubdividePushButton">
+               <property name="text">
+                <string>Subdivide</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="ctkCollapsibleGroupBox" name="wsSmoothGroupBox">
+            <property name="toolTip">
+             <string>Windowed sinc smoothing: smooths with a windowed sinc filter, which shrinks the surface less than Laplacian smoothing.</string>
+            </property>
+            <property name="title">
+             <string>WS Smooth</string>
+            </property>
+            <property name="collapsed">
+             <bool>true</bool>
+            </property>
+            <layout class="QFormLayout" name="formLayout_16">
+             <item row="2" column="0">
+              <widget class="ctkPushButton" name="wsSmoothPushButton">
+               <property name="text">
+                <string>Smooth</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="0">
+              <widget class="QLabel" name="numItersWsSmoothLabel">
+               <property name="text">
+                <string>Num Iters:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0">
+              <widget class="QLabel" name="bandsLabel">
+               <property name="text">
+                <string>Band</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="QSpinBox" name="numItersWsSmoothSpinBox">
+               <property name="minimum">
+                <number>1</number>
+               </property>
+               <property name="maximum">
+                <number>200</number>
+               </property>
+               <property name="singleStep">
+                <number>10</number>
+               </property>
+               <property name="value">
+                <number>40</number>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="1">
+              <widget class="ctkDoubleSpinBox" name="bandsDoubleSpinBox">
+               <property name="decimals">
+                <number>3</number>
+               </property>
+               <property name="maximum">
+                <double>2.000000000000000</double>
+               </property>
+               <property name="singleStep">
+                <double>0.010000000000000</double>
+               </property>
+               <property name="value">
+                <double>0.010000000000000</double>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="ctkCollapsibleGroupBox" name="densifyGroupBox">
+            <property name="toolTip">
+             <string>Densification: splits each triangle into smaller ones without moving the surface.</string>
+            </property>
+            <property name="title">
+             <string>Densify</string>
+            </property>
+            <property name="collapsed">
+             <bool>true</bool>
+            </property>
+            <layout class="QFormLayout" name="formLayout_17">
+             <item row="0" column="0">
+              <widget class="QLabel" name="numDivisionsLabel">
+               <property name="text">
+                <string>Num subdivisions:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="QSpinBox" name="numDivisionsSpinBox">
+               <property name="minimum">
+                <number>1</number>
+               </property>
+               <property name="maximum">
+                <number>20</number>
+               </property>
+               <property name="value">
+                <number>2</number>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="1">
+              <widget class="ctkPushButton" name="subdividePushButton">
+               <property name="text">
+                <string>Subdivide</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <spacer name="verticalSpacer_3">
+            <property name="orientation">
+             <enum>Qt::Vertical</enum>
+            </property>
+            <property name="sizeHint" stdset="0">
+             <size>
+              <width>20</width>
+              <height>40</height>
+             </size>
+            </property>
+           </spacer>
+          </item>
+         </layout>
+        </widget>
+        <widget class="QWidget" name="localOpsTab">
+         <attribute name="title">
+          <string>Local Ops</string>
+         </attribute>
+         <layout class="QVBoxLayout" name="verticalLayout_2">
+          <item>
+           <widget class="ctkCheckBox" name="regionBoxCheckBox">
+            <property name="toolTip">
+             <string>Adds the cells whose centers are inside the box to the region, along with the faces selected in the face list.</string>
+            </property>
+            <property name="text">
+             <string>Box</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="ctkCheckBox" name="blendRegionsCheckBox">
+            <property name="enabled">
+             <bool>false</bool>
+            </property>
+            <property name="text">
+             <string>Blend Regions</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="ctkCollapsibleGroupBox" name="decimationLocalGroupBox">
+            <property name="toolTip">
+             <string>Decimates the region.</string>
+            </property>
+            <property name="title">
+             <string>Decimation</string>
+            </property>
+            <property name="collapsed">
+             <bool>true</bool>
+            </property>
+            <layout class="QFormLayout" name="formLayout_11">
+             <item row="0" column="0">
+              <widget class="QLabel" name="targetRateDecLocalLabel">
+               <property name="text">
+                <string>Target rate:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="ctkDoubleSpinBox" name="targetRateDecLocalDoubleSpinBox">
+               <property name="maximum">
+                <double>1.000000000000000</double>
+               </property>
+               <property name="singleStep">
+                <double>0.100000000000000</double>
+               </property>
+               <property name="value">
+                <double>0.250000000000000</double>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0" colspan="2">
+              <widget class="ctkPushButton" name="decimateLocalPushButton">
+               <property name="text">
+                <string>Decimate local</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="ctkCollapsibleGroupBox" name="lapSmoothingLocalGroupBox">
+            <property name="toolTip">
+             <string>Local Laplacian smoothing: smooths the region, keeping its rim and the rest of the model fixed.</string>
+            </property>
+            <property name="title">
+             <string>Laplacian smoothing</string>
+            </property>
+            <property name="collapsed">
+             <bool>true</bool>
+            </property>
+            <layout class="QFormLayout" name="formLayout_18">
+             <item row="0" column="0">
+              <widget class="QLabel" name="numItersLapLocalLabel">
+               <property name="text">
+                <string>Num iters:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="QSpinBox" name="numItersLapLocalSpinBox">
+               <property name="minimum">
+                <number>1</number>
+               </property>
+               <property name="maximum">
+                <number>1000</number>
+               </property>
+               <property name="singleStep">
+                <number>10</number>
+               </property>
+               <property name="value">
+                <number>100</number>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0">
+              <widget class="QLabel" name="relaxFactorLapLocalLabel">
+               <property name="text">
+                <string>Relax factor:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="1">
+              <widget class="ctkDoubleSpinBox" name="relaxFactorLapLocalDoubleSpinBox">
+               <property name="decimals">
+                <number>3</number>
+               </property>
+               <property name="minimum">
+                <double>0.010000000000000</double>
+               </property>
+               <property name="maximum">
+                <double>0.050000000000000</double>
+               </property>
+               <property name="singleStep">
+                <double>0.010000000000000</double>
+               </property>
+               <property name="value">
+                <double>0.010000000000000</double>
+               </property>
+              </widget>
+             </item>
+             <item row="2" column="0" colspan="2">
+              <widget class="ctkPushButton" name="smoothLapLocalPushButton">
+               <property name="text">
+                <string>Smooth local</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="ctkCollapsibleGroupBox" name="constrainedSmoothingLocalGroupBox">
+            <property name="toolTip">
+             <string>Local constrained smoothing: smooths the region while pulling points back out as it shrinks, so it shrinks less than Laplacian smoothing. Its rim and the rest of the model stay fixed.</string>
+            </property>
+            <property name="title">
+             <string>Constrained smoothing</string>
+            </property>
+            <property name="collapsed">
+             <bool>true</bool>
+            </property>
+            <layout class="QFormLayout" name="constrainedSmoothingLocalFormLayout">
+             <item row="0" column="0">
+              <widget class="QLabel" name="numItersCstrLocalLabel">
+               <property name="text">
+                <string>Num iters:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="QSpinBox" name="numItersCstrLocalSpinBox">
+               <property name="minimum">
+                <number>1</number>
+               </property>
+               <property name="value">
+                <number>3</number>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0">
+              <widget class="QLabel" name="constrainFactorLocalLabel">
+               <property name="text">
+                <string>Constrain factor:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="1">
+              <widget class="ctkDoubleSpinBox" name="constrainFactorLocalDoubleSpinBox">
+               <property name="decimals">
+                <number>2</number>
+               </property>
+               <property name="maximum">
+                <double>10.000000000000000</double>
+               </property>
+               <property name="singleStep">
+                <double>0.100000000000000</double>
+               </property>
+               <property name="value">
+                <double>0.200000000000000</double>
+               </property>
+              </widget>
+             </item>
+             <item row="2" column="0" colspan="2">
+              <widget class="ctkPushButton" name="smoothCstrLocalPushButton">
+               <property name="text">
+                <string>Smooth local</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="ctkCollapsibleGroupBox" name="linearSubdivLocalGroupBox">
+            <property name="toolTip">
+             <string>Local linear subdivision: splits the region's triangles into four, the number of subdivisions times, without moving the surface.</string>
+            </property>
+            <property name="title">
+             <string>Linear Subdivision</string>
+            </property>
+            <property name="collapsed">
+             <bool>true</bool>
+            </property>
+            <layout class="QFormLayout" name="formLayout_19">
+             <item row="1" column="0" colspan="2">
+              <widget class="ctkPushButton" name="linearSubdivLocalPushButton">
+               <property name="text">
+                <string>Subdiv. local</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="0">
+              <widget class="QLabel" name="numDivLocalLabel">
+               <property name="text">
+                <string>Num subdivisions:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="QSpinBox" name="numDivLocalSpinBox">
+               <property name="minimum">
+                <number>1</number>
+               </property>
+               <property name="value">
+                <number>2</number>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="ctkCollapsibleGroupBox" name="loopSubdivGroupBox">
+            <property name="toolTip">
+             <string>Subdivides and smooths the region.</string>
+            </property>
+            <property name="title">
+             <string>Loop subdivision</string>
+            </property>
+            <property name="collapsed">
+             <bool>true</bool>
+            </property>
+            <layout class="QFormLayout" name="formLayout_20">
+             <item row="1" column="0" colspan="2">
+              <widget class="ctkPushButton" name="subdivLoopLocalPushButton">
+               <property name="text">
+                <string>Subdiv local</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="0">
+              <widget class="QLabel" name="numSubdivLoopLocalLabel">
+               <property name="text">
+                <string>Num subdivisions:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="QSpinBox" name="numSubdivLoopLocalSpinBox">
+               <property name="minimum">
+                <number>1</number>
+               </property>
+               <property name="value">
+                <number>2</number>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <spacer name="verticalSpacer_4">
+            <property name="orientation">
+             <enum>Qt::Vertical</enum>
+            </property>
+            <property name="sizeHint" stdset="0">
+             <size>
+              <width>20</width>
+              <height>40</height>
+             </size>
+            </property>
+           </spacer>
+          </item>
+         </layout>
+        </widget>
+        <widget class="QWidget" name="trimTab">
+         <attribute name="title">
+          <string>Trim</string>
+         </attribute>
+         <layout class="QVBoxLayout" name="verticalLayout_4">
+          <item>
+           <widget class="ctkCollapsibleGroupBox" name="byPlaneGroupBox">
+            <property name="title">
+             <string>By Plane</string>
+            </property>
+            <layout class="QFormLayout" name="formLayout_21">
+             <item row="0" column="0">
+              <widget class="ctkCheckBox" name="showPlaneCheckBox">
+               <property name="text">
+                <string>Show plane</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0">
+              <widget class="QLabel" name="selectPathByPlaneLabel">
+               <property name="text">
+                <string>Select path:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="1">
+              <widget class="ctkComboBox" name="selectPathByPlaneComboBox"/>
+             </item>
+             <item row="2" column="0" colspan="2">
+              <widget class="ctkSliderWidget" name="pathByPlaneSliderWidget">
+               <property name="enabled">
+                <bool>false</bool>
+               </property>
+               <property name="decimals">
+                <number>0</number>
+               </property>
+               <property name="singleStep">
+                <double>1.000000000000000</double>
+               </property>
+              </widget>
+             </item>
+             <item row="3" column="0" colspan="2">
+              <widget class="ctkPushButton" name="keepAbovePushButton">
+               <property name="toolTip">
+                <string>Cuts the model with the plane and keeps the part behind it, opposite the plane's normal arrow.</string>
+               </property>
+               <property name="text">
+                <string>Cut - Keep Behind</string>
+               </property>
+              </widget>
+             </item>
+             <item row="4" column="0" colspan="2">
+              <widget class="ctkPushButton" name="keepBelowPushButton">
+               <property name="toolTip">
+                <string>Cuts the model with the plane and keeps the part in front of it, where the plane's normal arrow points.</string>
+               </property>
+               <property name="text">
+                <string>Cut - Keep In Front</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="ctkCollapsibleGroupBox" name="byBoxGroupBox">
+            <property name="title">
+             <string>By Box</string>
+            </property>
+            <layout class="QFormLayout" name="formLayout_22">
+             <item row="0" column="0">
+              <widget class="ctkCheckBox" name="showBoxCheckBox">
+               <property name="text">
+                <string>Show box</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0">
+              <widget class="QLabel" name="selectPathByBoxLabel">
+               <property name="text">
+                <string>Select path:</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="1">
+              <widget class="ctkComboBox" name="selectPathByBoxComboBox"/>
+             </item>
+             <item row="2" column="0" colspan="2">
+              <widget class="ctkSliderWidget" name="pathByBoxSliderWidget">
+               <property name="enabled">
+                <bool>false</bool>
+               </property>
+               <property name="decimals">
+                <number>0</number>
+               </property>
+               <property name="singleStep">
+                <double>1.000000000000000</double>
+               </property>
+              </widget>
+             </item>
+             <item row="3" column="0" colspan="2">
+              <widget class="ctkPushButton" name="cutBoxPushButton">
+               <property name="text">
+                <string>Cut within box</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <spacer name="verticalSpacer_2">
+            <property name="orientation">
+             <enum>Qt::Vertical</enum>
+            </property>
+            <property name="sizeHint" stdset="0">
+             <size>
+              <width>20</width>
+              <height>40</height>
+             </size>
+            </property>
+           </spacer>
+          </item>
+         </layout>
+        </widget>
+        <widget class="QWidget" name="extractCenterlinesTab">
+         <attribute name="title">
+          <string>Extract center lines</string>
+         </attribute>
+         <layout class="QVBoxLayout" name="verticalLayout_5">
+          <item>
+           <layout class="QHBoxLayout" name="centerlinesHorizontalLayout">
+            <item>
+             <widget class="QCheckBox" name="centerlinesVisibilityCheckBox">
+              <property name="text">
+               <string>Visible</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="centerlinesStatusLabel">
+              <property name="font">
+               <font>
+                <italic>true</italic>
+               </font>
+              </property>
+              <property name="text">
+               <string/>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+          <item>
+           <widget class="ctkPushButton" name="extractCenterlinesPushButton">
+            <property name="toolTip">
+             <string>Compute the centerlines from the caps selected in the face list to the other caps.</string>
+            </property>
+            <property name="text">
+             <string>Extract centerlines</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <spacer name="verticalSpacer_5">
+            <property name="orientation">
+             <enum>Qt::Vertical</enum>
+            </property>
+            <property name="sizeHint" stdset="0">
+             <size>
+              <width>20</width>
+              <height>40</height>
+             </size>
+            </property>
+           </spacer>
+          </item>
+         </layout>
+        </widget>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="ctkCollapsibleButton" name="blendCollapsibleButton">
+     <property name="text">
+      <string>Blend</string>
+     </property>
+     <property name="contentsFrameShape">
+      <enum>QFrame::StyledPanel</enum>
+     </property>
+     <layout class="QHBoxLayout" name="horizontalLayout_3">
+      <item>
+       <widget class="QTableWidget" name="blendTableWidget">
+        <property name="toolTip">
+         <string>Pairs of touching faces that are not caps. Select rows to select their faces, set their radius with Set Radius, and tick Use to blend a pair.</string>
+        </property>
+        <property name="selectionMode">
+         <enum>QAbstractItemView::ExtendedSelection</enum>
+        </property>
+        <property name="selectionBehavior">
+         <enum>QAbstractItemView::SelectRows</enum>
+        </property>
+        <column>
+         <property name="text">
+          <string>Use</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>Face 1</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>Face 2</string>
+         </property>
+        </column>
+        <column>
+         <property name="text">
+          <string>Radius</string>
+         </property>
+        </column>
+       </widget>
+      </item>
+      <item>
+       <layout class="QVBoxLayout" name="blendControlsLayout">
+        <item>
+         <layout class="QHBoxLayout" name="blendRadiusLayout">
+          <item>
+           <widget class="QDoubleSpinBox" name="blendRadiusDoubleSpinBox">
+            <property name="toolTip">
+             <string>Blend radius, measured from the center of the junction between the two faces. 0 clears the radius.</string>
+            </property>
+            <property name="decimals">
+             <number>3</number>
+            </property>
+            <property name="maximum">
+             <double>100.000000000000000</double>
+            </property>
+            <property name="singleStep">
+             <double>0.010000000000000</double>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="setRadiusPushButton">
+            <property name="toolTip">
+             <string>Set the radius of the rows selected in the blend table.</string>
+            </property>
+            <property name="text">
+             <string>Set Radius</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <layout class="QFormLayout" name="formLayout_2">
+          <item row="0" column="0">
+           <widget class="QLabel" name="decimationLabel">
+            <property name="text">
+             <string>Decimation:</string>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QDoubleSpinBox" name="decimationDoubleSpinBox">
+            <property name="toolTip">
+             <string>Fraction of the blend region's triangles each decimation removes.</string>
+            </property>
+            <property name="decimals">
+             <number>3</number>
+            </property>
+            <property name="maximum">
+             <double>1.000000000000000</double>
+            </property>
+            <property name="singleStep">
+             <double>0.010000000000000</double>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <widget class="QGroupBox" name="IterationsBlendGroupBox">
+          <property name="title">
+           <string>Iterations</string>
+          </property>
+          <layout class="QVBoxLayout" name="verticalLayout_6">
+           <item>
+            <widget class="QLabel" name="blendLabel">
+             <property name="text">
+              <string>Blend:</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QSpinBox" name="blendItersSpinBox">
+             <property name="minimum">
+              <number>1</number>
+             </property>
+             <property name="maximum">
+              <number>1000</number>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QLabel" name="subBlendLabel">
+             <property name="text">
+              <string>Sub. Blend:</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QSpinBox" name="subBlendItersSpinBox">
+             <property name="minimum">
+              <number>1</number>
+             </property>
+             <property name="maximum">
+              <number>1000</number>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QLabel" name="ctrSmoothBlendLabel">
+             <property name="text">
+              <string>Cstr. Smooth:</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QSpinBox" name="cstrSmoothItersSpinBox">
+             <property name="minimum">
+              <number>0</number>
+             </property>
+             <property name="maximum">
+              <number>1000</number>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QLabel" name="lapSmoothBlendLabel">
+             <property name="text">
+              <string>Lap. Smooth:</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QSpinBox" name="lapSmoothItersSpinBox">
+             <property name="minimum">
+              <number>1</number>
+             </property>
+             <property name="maximum">
+              <number>1000</number>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QLabel" name="subdivLabel">
+             <property name="text">
+              <string>Subdivision:</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QSpinBox" name="subdivisionItersSpinBox">
+             <property name="minimum">
+              <number>0</number>
+             </property>
+             <property name="maximum">
+              <number>1000</number>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </item>
+        <item>
+         <widget class="ctkPushButton" name="blendFacesPushButton">
+          <property name="text">
+           <string>Blend Faces</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <spacer name="verticalSpacer_7">
+          <property name="orientation">
+           <enum>Qt::Vertical</enum>
+          </property>
+          <property name="sizeHint" stdset="0">
+           <size>
+            <width>20</width>
+            <height>40</height>
+           </size>
+          </property>
+         </spacer>
+        </item>
+       </layout>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <spacer name="verticalSpacer">
+     <property name="orientation">
+      <enum>Qt::Vertical</enum>
+     </property>
+     <property name="sizeHint" stdset="0">
+      <size>
+       <width>20</width>
+       <height>40</height>
+      </size>
+     </property>
+    </spacer>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>qMRMLNodeComboBox</class>
+   <extends>QWidget</extends>
+   <header>qMRMLNodeComboBox.h</header>
+  </customwidget>
+  <customwidget>
+   <class>qMRMLWidget</class>
+   <extends>QWidget</extends>
+   <header>qMRMLWidget.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>ctkCheckBox</class>
+   <extends>QCheckBox</extends>
+   <header>ctkCheckBox.h</header>
+  </customwidget>
+  <customwidget>
+   <class>ctkCollapsibleButton</class>
+   <extends>QWidget</extends>
+   <header>ctkCollapsibleButton.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>ctkCollapsibleGroupBox</class>
+   <extends>QGroupBox</extends>
+   <header>ctkCollapsibleGroupBox.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>ctkComboBox</class>
+   <extends>QComboBox</extends>
+   <header>ctkComboBox.h</header>
+  </customwidget>
+  <customwidget>
+   <class>ctkDoubleSpinBox</class>
+   <extends>QWidget</extends>
+   <header>ctkDoubleSpinBox.h</header>
+  </customwidget>
+  <customwidget>
+   <class>ctkPushButton</class>
+   <extends>QPushButton</extends>
+   <header>ctkPushButton.h</header>
+  </customwidget>
+  <customwidget>
+   <class>ctkSliderWidget</class>
+   <extends>QWidget</extends>
+   <header>ctkSliderWidget.h</header>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections>
+  <connection>
+   <sender>SVModeling</sender>
+   <signal>mrmlSceneChanged(vtkMRMLScene*)</signal>
+   <receiver>inputModelSelector</receiver>
+   <slot>setMRMLScene(vtkMRMLScene*)</slot>
+   <hints>
+    <hint type="sourcelabel">
+     <x>250</x>
+     <y>901</y>
+    </hint>
+    <hint type="destinationlabel">
+     <x>270</x>
+     <y>19</y>
+    </hint>
+   </hints>
+  </connection>
+ </connections>
+</ui>
