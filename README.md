@@ -40,6 +40,17 @@ To build against a local SimVascular checkout instead of the pinned commit, add 
 
 [Docs/Development.md](Docs/Development.md) covers the development workflow: launching Slicer on the build, changing a Python module or svCore, what to rebuild for each, and running the tests.
 
+## Roadmap
+
+The plan is to publish svCore's `sv` package on PyPI, as VMTK is for SlicerVMTK. The extension would then install `sv` with pip when a module first needs it, and stop building svCore and its libraries in a superbuild. That would mean:
+
+- Building the extension only means building the Circle and Ellipse markups and copying the Python modules, which takes minutes rather than an hour or more.
+- Changing a Python module needs no build at all. You add the checkout's folders to a Slicer release, with nothing to delete from an installed extension.
+- svCore is changed and tested in its own repository. The extension moves to a new svCore release by changing the `sv` version it requires, in place of the pinned commit.
+- `sv` links against VTK and ITK, so its wheels have to work with the VTK and ITK of each Slicer release the extension supports.
+
+Until then, the superbuild above is how `sv` gets into Slicer.
+
 ## Copied code
 
 SV1DSolver's `sv_rom_extract_results` is SimVascular's results converter, copied from
